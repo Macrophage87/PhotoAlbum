@@ -462,6 +462,10 @@ private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first
     val context = LocalContext.current
     var sending by remember { mutableStateOf<AlbumItem?>(null) }
     sending?.let { one -> SendDialog(api, listOf(one), title, onClose = { sending = null }) }
+    // The Details sheet, and what the album says about an item after a change made there, so the viewer shows it.
+    var details by remember { mutableStateOf<AlbumItem?>(null) }
+    var changed by remember { mutableStateOf(mapOf<String, PhotoDetails>()) }
+    details?.let { one -> PhotoDetailsDialog(api, one, onChanged = { changed = changed + (it.id to it) }, onClose = { details = null }) }
     val pager = rememberPagerState(initialPage = first.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
     BackHandler(onBack = onClose)
     Column(Modifier.fillMaxSize().background(Color.Black)) {
@@ -476,14 +480,16 @@ private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first
                 if (item.video) Text("Video: open it on the website to play", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).background(Color(0x99000000)).padding(8.dp))
             }
         }
-        val item = items.getOrNull(pager.currentPage)
+        val item = items.getOrNull(pager.currentPage)?.let { withDetails(it, changed[it.id]) }
         if (item != null) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 (item.caption ?: item.title)?.let { Text(it, color = Color.White, fontWeight = FontWeight.Bold) }
                 val where = listOfNotNull(item.day?.let { Helpers.dayLabel(it, true) }, item.place).joinToString(" · ")
                 if (where.isNotEmpty()) Text(where, color = Color(0xFFCFD6E0), style = MaterialTheme.typography.bodySmall)
+                if (changed[item.id]?.trashed == true) Text("In the trash: an admin can put it back.", color = Color(0xFFFFB4A0), style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { sending = item }) { Text("Send to…", color = Color.White) }
+                    OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { details = item }) { Text("Details", color = Color.White) }
                     if (item.page.isNotEmpty()) {
                         OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = {
                             try {
