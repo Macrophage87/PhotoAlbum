@@ -174,7 +174,7 @@ class AlbumJsonTest {
             """{"items":[{"id":"p1","kind":"PHOTO","day":"2025-08-11","thumb":"/t1","medium":"/m1","caption":"Low tide","place":"Coast","page":"/photos/p1","mine":true},
                {"id":"p2","kind":"VIDEO","day":null,"thumb":"/t2","medium":"/m2","title":"Clip","page":"/photos/p2"}],"next":"abc"}""",
         )
-        assertEquals(AlbumItem("p1", "/t1", "2025-08-11", false, true, "/m1", null, "Low tide", "Coast", "/photos/p1"), page.items[0])
+        assertEquals(AlbumItem("p1", "/t1", "2025-08-11", false, true, "/m1", null, "Low tide", "Coast", "/photos/p1", send = "/m1"), page.items[0])
         assertEquals(AlbumItem("p2", "/t2", null, true, false, "/m2", "Clip", null, null, "/photos/p2"), page.items[1])
         assertEquals("abc", page.next)
         assertEquals("100", AlbumJson.items("""{"items":[],"next":100}""").next)
