@@ -318,4 +318,55 @@ object Helpers {
         bytes >= 1L shl 20 -> String.format(Locale.US, "%.1f MB", bytes / (1L shl 20).toDouble())
         else -> String.format(Locale.US, "%d KB", (bytes + 1023) / 1024)
     }
+
+    /** The most a photo is sent on at, along its long side: plenty for any screen, and small enough to send. */
+    const val SEND_EDGE = 4096
+
+    /** How far to shrink a picture as it is read so its long side is no more than `edge`: a power of two, as Android takes it. */
+    fun sampleSize(width: Int, height: Int, edge: Int = SEND_EDGE): Int {
+        var sample = 1
+        val long = maxOf(width, height)
+        while (long / (sample * 2) >= edge) sample *= 2
+        return sample
+    }
+
+    /** "Coast-03.jpg": the name a file is sent on under, from what it is called in the album. */
+    fun outgoingName(title: String?, index: Int, extension: String): String {
+        val base = (title ?: "").replace(Regex("[^A-Za-z0-9 _-]"), "").trim().replace(Regex("\\s+"), "-").take(40).ifEmpty { "Family-album" }
+        return String.format(Locale.US, "%s-%02d.%s", base, index + 1, extension)
+    }
+
+    /** What the album's word for who can see something means, in a line. */
+    fun visibilityLabel(visibility: String): String = when (visibility) {
+        "PUBLIC" -> "Public: anyone can find it"
+        "LINK" -> "Anyone with the link"
+        else -> "Family only"
+    }
+
+    /** The words sent with a link, so the message says what it is. */
+    fun linkMessage(title: String, link: String): String = if (title.isBlank()) link else "$title\n$link"
+
+    /**
+     * Whether a file another app has handed over is one the album can be sent by the app as it sends from the
+     * library: Android keeps the original (with its location) only for the phone's own media and documents.
+     */
+    fun canSendShared(authority: String?): Boolean = authority == "media" || authority == "com.android.providers.media.documents" || authority == "com.android.externalstorage.documents"
+
+    /**
+     * Google Photos hands a photo that is on the phone over under its own address, with the phone's own address for
+     * it written inside: "content://com.google.android.apps.photos.contentprovider/-1/1/content%3A%2F%2Fmedia%2F…/ORIGINAL/NONE/…".
+     * Returns that inner address, through which the original (with its location) can be read, or null.
+     */
+    fun embeddedMediaUri(address: String): String? {
+        val path = address.substringAfter("://", "").substringAfter('/', "")
+        for (segment in path.split('/')) {
+            val decoded = try {
+                java.net.URLDecoder.decode(segment, "UTF-8")
+            } catch (e: Exception) {
+                continue
+            }
+            if (decoded.startsWith("content://media/")) return decoded
+        }
+        return null
+    }
 }

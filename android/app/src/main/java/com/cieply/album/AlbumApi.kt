@@ -64,6 +64,24 @@ data class AlbumItem(
     val caption: String? = null,
     val place: String? = null,
     val page: String = "",
+    /** For sending it on: a copy without the file's metadata (a photo), the playable copy (a clip), or a YouTube id. */
+    val send: String? = null,
+    val clip: String? = null,
+    val youtubeId: String? = null,
+)
+
+/** One answer to "who can see this?": the album's word for it, what to call it, and what choosing it would open up. */
+data class ShareChoice(val value: String, val label: String, val help: String, val warnings: List<String>)
+
+/** Who can see a trip, a collection or an activity, its link for outsiders when it has one, and whether this member may change it. */
+data class Sharing(
+    val kind: String,
+    val title: String,
+    val visibility: String,
+    val link: String?,
+    val canChange: Boolean,
+    val choices: List<ShareChoice>,
+    val stillExposed: List<String>,
 )
 
 /** One page of a trip's or a collection's items, and what to ask the next page with (null at the end). */
@@ -254,10 +272,39 @@ object AlbumJson {
                     caption = text(o, "caption"),
                     place = text(o, "place"),
                     page = o.optString("page"),
+                    send = text(o, "send") ?: if (o.optString("kind") == "PHOTO") text(o, "medium") else null,
+                    clip = text(o, "video"),
+                    youtubeId = text(o, "youtubeId"),
                 )
             },
             if (root.isNull("next")) null else root.get("next").toString(),
         )
+    }
+
+    fun sharing(body: String): Sharing {
+        val o = JSONObject(body)
+        val choices = o.optJSONArray("choices") ?: JSONArray()
+        return Sharing(
+            kind = o.getString("kind"),
+            title = o.optString("title"),
+            visibility = o.getString("visibility"),
+            link = text(o, "link"),
+            canChange = o.optBoolean("canChange", false),
+            choices = (0 until choices.length()).map { i ->
+                val c = choices.getJSONObject(i)
+                ShareChoice(c.getString("value"), c.optString("label", c.getString("value")), c.optString("help"), c.optJSONArray("warnings")?.let { strings(it).toList() } ?: emptyList())
+            },
+            stillExposed = o.optJSONArray("stillExposed")?.let { strings(it).toList() } ?: emptyList(),
+        )
+    }
+
+    /** What is sent to change who can see something, or to swap its link for a new one. */
+    fun shareRequest(kind: String, slug: String, activityId: String?, visibility: String?, newLink: Boolean): String {
+        val o = JSONObject().put("kind", kind).put("slug", slug)
+        if (activityId != null) o.put("activityId", activityId)
+        if (visibility != null) o.put("visibility", visibility)
+        if (newLink) o.put("newLink", true)
+        return o.toString()
     }
 
     fun filed(body: String): Filed = JSONObject(body).let { Filed(it.optInt("filed", 0), it.optInt("notYours", 0)) }
@@ -472,6 +519,17 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
         all
     }
 
+    /** Who can see a trip, a collection (`slug`) or one of a trip's activities (`activityId` too). */
+    fun sharing(kind: String, slug: String, activityId: String? = null): Sharing = read("sharing") {
+        val q = "kind=$kind&slug=${java.net.URLEncoder.encode(slug, "UTF-8")}" + (activityId?.let { "&activity=${java.net.URLEncoder.encode(it, "UTF-8")}" } ?: "")
+        AlbumJson.sharing(send(request("/api/v1/album/share?$q").get().build()))
+    }
+
+    /** Changes who can see it, or swaps its link for a new one; answers with how it is now. */
+    fun changeSharing(kind: String, slug: String, activityId: String?, visibility: String?, newLink: Boolean = false): Sharing = read("sharing") {
+        AlbumJson.sharing(post("/api/v1/album/share", AlbumJson.shareRequest(kind, slug, activityId, visibility, newLink)))
+    }
+
     /** Adds a YouTube link to the album: what stands in for a video too big or too long to keep there. */
     fun addVideo(url: String, day: String, tripId: String?): AddedVideo = try {
         AlbumJson.addedVideo(
@@ -519,6 +577,15 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
             val body = response.body?.bytes()
             if (!response.isSuccessful || body == null) throw AlbumException("The album would not give that picture (${response.code}).", response.code)
             return body
+        }
+    }
+
+    /** A file from one of the album's own paths, as this member, written to `to` as it comes: a clip may be large. */
+    fun download(path: String, to: java.io.File) {
+        client.newCall(request(path).get().build()).execute().use { response ->
+            val body = response.body
+            if (!response.isSuccessful || body == null) throw AlbumException("The album would not give that file (${response.code}).", response.code)
+            to.outputStream().use { out -> body.byteStream().use { it.copyTo(out) } }
         }
     }
 

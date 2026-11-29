@@ -53,7 +53,26 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="${appScheme}" android:host="connect" />
             </intent-filter>
+            <!-- "Share to Family album" from the Gallery or any other app: what is shared is sent to the album. -->
+            <intent-filter android:label="@string/share_to_album">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
         </activity>
+
+        <!-- Photos a member sends on to another app are handed over from here, one share at a time. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <service
             android:name=".ShowService"

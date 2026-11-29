@@ -161,7 +161,7 @@ internal fun NewTripDialog(api: AlbumApi, span: Pair<Long, Long>?, onMade: (Trip
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 DayButton("From", start, Modifier.fillMaxWidth()) { start = it; if (end.isBefore(it)) end = it }
                 DayButton("To", end, Modifier.fillMaxWidth()) { end = it; if (start.isAfter(it)) start = it }
-                Text("Only the family can see a new trip. Sharing it is changed on the website.", style = MaterialTheme.typography.bodySmall)
+                Text("Only the family can see a new trip. Open it and tap Share to give relatives a link.", style = MaterialTheme.typography.bodySmall)
                 problem?.let { Text(it, color = Rust) }
             }
         },
@@ -257,7 +257,7 @@ internal fun NewCollectionDialog(api: AlbumApi, onMade: (CollectionName) -> Unit
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("A collection gathers photos from any trips, such as \"Christmas mornings\". Only the family can see a new one.", style = MaterialTheme.typography.bodySmall)
+                Text("A collection gathers photos from any trips, such as \"Christmas mornings\". Only the family can see a new one; Share on its page gives relatives a link.", style = MaterialTheme.typography.bodySmall)
                 problem?.let { Text(it, color = Rust) }
             }
         },
@@ -458,8 +458,10 @@ internal fun BrowseScreen(api: AlbumApi, onBack: () -> Unit, onOpen: (Show) -> U
 
 /** One photo at a time, swiped through, with what is written on it. */
 @Composable
-private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, onClose: () -> Unit) {
+private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
     val context = LocalContext.current
+    var sending by remember { mutableStateOf<AlbumItem?>(null) }
+    sending?.let { one -> SendDialog(api, listOf(one), title, onClose = { sending = null }) }
     val pager = rememberPagerState(initialPage = first.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
     BackHandler(onBack = onClose)
     Column(Modifier.fillMaxSize().background(Color.Black)) {
@@ -480,14 +482,17 @@ private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first
                 (item.caption ?: item.title)?.let { Text(it, color = Color.White, fontWeight = FontWeight.Bold) }
                 val where = listOfNotNull(item.day?.let { Helpers.dayLabel(it, true) }, item.place).joinToString(" · ")
                 if (where.isNotEmpty()) Text(where, color = Color(0xFFCFD6E0), style = MaterialTheme.typography.bodySmall)
-                if (item.page.isNotEmpty()) {
-                    OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(baseUrl + item.page)))
-                        } catch (e: Exception) {
-                            // No browser to open it with: nothing to do.
-                        }
-                    }) { Text("Open on the website", color = Color.White) }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { sending = item }) { Text("Send to…", color = Color.White) }
+                    if (item.page.isNotEmpty()) {
+                        OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(baseUrl + item.page)))
+                            } catch (e: Exception) {
+                                // No browser to open it with: nothing to do.
+                            }
+                        }) { Text("Open on the website", color = Color.White) }
+                    }
                 }
             }
         }
@@ -499,7 +504,7 @@ private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first
  * and what is chosen can be put on a trip, an activity or a collection.
  */
 @Composable
-internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit, onTv: (Show) -> Unit) {
+internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit, onTv: (Show) -> Unit, onAdd: (Filing) -> Unit) {
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     var problem by remember { mutableStateOf<String?>(null) }
@@ -509,6 +514,13 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     var outings by remember { mutableStateOf<TripOutings?>(null) }
     var viewing by remember { mutableStateOf<Int?>(null) }
     var selecting by remember { mutableStateOf(false) }
+    // Choosing to send on, rather than to move: anybody's photo can be sent, only your own moved.
+    var forSending by remember { mutableStateOf(false) }
+    var sharingOpen by remember { mutableStateOf(false) }
+    // One of the trip's activities, tapped: to add to it from the phone, or to share it on its own.
+    var outingOpen by remember { mutableStateOf<Outing?>(null) }
+    var sharingOuting by remember { mutableStateOf<Outing?>(null) }
+    var sendingNow by remember { mutableStateOf<List<AlbumItem>?>(null) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     var filing by remember { mutableStateOf(Filing()) }
     var choosingWhere by remember { mutableStateOf(false) }
@@ -525,16 +537,34 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     val all = items ?: emptyList()
     val open = viewing
     if (open != null && all.isNotEmpty()) {
-        Viewer(api, baseUrl, all, open, onClose = { viewing = null })
+        Viewer(api, baseUrl, all, open, show.title, onClose = { viewing = null })
         return
     }
     BackHandler {
         if (selecting) {
             selecting = false
+            forSending = false
             chosen = emptySet()
         } else onBack()
     }
     if (choosingWhere) FilingDialog(api, filing, byDate = false, span = null, onChange = { filing = it }, onClose = { choosingWhere = false })
+    sharingOuting?.let { o -> ShareDialog(api, "activity", show.slug, o.id, onClose = { sharingOuting = null }) }
+    outingOpen?.let { o ->
+        AlertDialog(
+            onDismissRequest = { outingOpen = null },
+            title = { Text(o.title) },
+            text = { Text(listOf(o.label, o.start.replace('T', ' ')).filter { it.isNotBlank() }.joinToString(" · ")) },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { outingOpen = null; onAdd(Filing(trip = asTrip, outing = o)) }) { Text("Add photos from this phone") }
+                    OutlinedButton(onClick = { outingOpen = null; sharingOuting = o }) { Text("Share this activity") }
+                    OutlinedButton(onClick = { outingOpen = null }) { Text("Close") }
+                }
+            },
+        )
+    }
+    if (sharingOpen) ShareDialog(api, show.kind, show.slug, outings = outings?.outings ?: emptyList(), onClose = { sharingOpen = false })
+    sendingNow?.let { list -> SendDialog(api, list, show.title, onClose = { sendingNow = null; selecting = false; forSending = false; chosen = emptySet() }) }
     if (makingOuting) {
         NewOutingDialog(api, asTrip, outings?.kinds ?: emptyList(), null, onMade = { makingOuting = false; said = "Made the activity ${it.title}."; again++ }, onClose = { makingOuting = false })
     }
@@ -555,14 +585,25 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     if (show.detail.isNotEmpty()) Text(show.detail)
                     show.description?.let { Text(it) }
                     outings?.outings?.takeIf { it.isNotEmpty() }?.let { list ->
-                        Text("Activities: ${list.joinToString(", ") { it.title }}", style = MaterialTheme.typography.bodySmall)
+                        Text("Activities", fontWeight = FontWeight.Bold)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (o in list) OutlinedButton(onClick = { outingOpen = o }) { Text(o.title, maxLines = 1) }
+                        }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { selecting = !selecting; chosen = emptySet(); said = null }) { Text(if (selecting) "Stop selecting" else "Select photos") }
+                        OutlinedButton(onClick = { onAdd(if (isTrip) Filing(trip = asTrip) else Filing(collection = CollectionName(show.id, show.title))) }) { Text("＋ Add from this phone") }
+                        OutlinedButton(onClick = { sharingOpen = true }) { Text("Share") }
+                        if (selecting) {
+                            OutlinedButton(onClick = { selecting = false; forSending = false; chosen = emptySet(); said = null }) { Text("Stop selecting") }
+                        } else {
+                            OutlinedButton(onClick = { selecting = true; forSending = true; chosen = emptySet(); said = null }) { Text("Send photos") }
+                            OutlinedButton(onClick = { selecting = true; forSending = false; chosen = emptySet(); said = null }) { Text("Move photos") }
+                        }
                         if (isTrip && outings?.canAdd == true) OutlinedButton(onClick = { makingOuting = true }) { Text("＋ New activity") }
                         OutlinedButton(onClick = { onTv(show) }) { Text("Show on a TV") }
                     }
-                    if (selecting) Text("Tap photos to choose them, then say where they go. Only photos you added can be moved, unless you are an admin.", style = MaterialTheme.typography.bodySmall)
+                    if (selecting && forSending) Text("Tap photos to choose them, then send them to another app: Messages, WhatsApp, email. Up to $MOST_TO_SEND at a time.", style = MaterialTheme.typography.bodySmall)
+                    if (selecting && !forSending) Text("Tap photos to choose them, then say where they go. Only photos you added can be moved, unless you are an admin.", style = MaterialTheme.typography.bodySmall)
                     said?.let { Text(it, color = Good) }
                     problem?.let { Text(it, color = Rust) }
                     if (items == null) Progress("Fetching the photos…")
@@ -570,7 +611,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                 }
             }
             for ((day, ofDay) in days) {
-                val mine = ofDay.filter { it.mine }.map { it.id }
+                val mine = ofDay.filter { forSending || it.mine }.map { it.id }
                 val allChosen = mine.isNotEmpty() && mine.all { it in chosen }
                 item(key = "day-$day", span = { GridItemSpan(maxLineSpan) }, contentType = "day") {
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -582,18 +623,19 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                 }
                 items(ofDay, key = { it.id }, contentType = { "item" }) { entry ->
                     val picked = entry.id in chosen
+                    val choosable = forSending || entry.mine
                     Box(
-                        Modifier.aspectRatio(1f).background(Pale).clickable(enabled = !selecting || entry.mine) {
+                        Modifier.aspectRatio(1f).background(Pale).clickable(enabled = !selecting || choosable) {
                             if (selecting) chosen = if (picked) chosen - entry.id else chosen + entry.id
                             else viewing = all.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
                         },
                     ) {
                         AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop)
                         if (picked) Box(Modifier.fillMaxSize().background(Color(0x661F3A5F)))
-                        if (selecting && !entry.mine) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
+                        if (selecting && !choosable) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
                         val mark = when {
                             picked -> "✓ Chosen"
-                            selecting && !entry.mine -> "Not yours"
+                            selecting && !choosable -> "Not yours"
                             entry.video -> "Video"
                             else -> null
                         }
@@ -604,7 +646,14 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                 }
             }
         }
-        if (selecting) {
+        if (selecting && forSending) {
+            Button(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                enabled = chosen.isNotEmpty(),
+                onClick = { sendingNow = all.filter { it.id in chosen } },
+            ) { Text(if (chosen.isEmpty()) "Choose photos to send" else "Send ${chosen.size} to…") }
+        }
+        if (selecting && !forSending) {
             OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
                 Text(Helpers.filingLine(filing, byDate = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

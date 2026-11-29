@@ -89,7 +89,8 @@ import java.util.UUID
 private sealed interface Screen {
     data object Setup : Screen
     data object Home : Screen
-    data object Pick : Screen
+    /** Choosing from this phone what to send. `filing` is where it goes to begin with; `back` is where Back goes. */
+    data class Pick(val filing: Filing = Filing(), val back: Screen = Home) : Screen
     data object Queue : Screen
 
     /** The way round for one video too big for the album: put it on YouTube, paste its link. */
@@ -110,21 +111,36 @@ private sealed interface Screen {
     /** The remote control for one slideshow on a television. */
     data class Remote(val show: Show, val from: Screen = Shows) : Screen
     data class Item(val uri: Uri, val origin: Origin) : Screen
+
+    /** Photos or videos another app shared to this one, to send to the album. */
+    data class Incoming(val uris: List<Uri>) : Screen
 }
 
 class MainActivity : ComponentActivity() {
     /** The link the album's website handed back, until the sign-in screen has dealt with it. */
     private val handedBack = mutableStateOf<String?>(null)
 
+    /** What another app shared to this one ("Send to the family album"), until it has been looked at. */
+    private val shared = mutableStateOf<List<Uri>>(emptyList())
+
+    private fun sharedIn(intent: Intent?): List<Uri> = when (intent?.action) {
+        Intent.ACTION_SEND -> listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        Intent.ACTION_SEND_MULTIPLE -> androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: emptyList()
+        else -> emptyList()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val store = TokenStore(applicationContext)
-        if (savedInstanceState == null) handedBack.value = intent?.dataString
+        if (savedInstanceState == null) {
+            handedBack.value = intent?.dataString
+            shared.value = sharedIn(intent)
+        }
         setContent {
             AlbumTheme {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    App(store, handedBack.value, onHandled = { handedBack.value = null })
+                    App(store, handedBack.value, onHandled = { handedBack.value = null }, shared.value, onShared = { shared.value = emptyList() })
                 }
             }
         }
@@ -133,11 +149,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.dataString?.let { handedBack.value = it }
+        sharedIn(intent).takeIf { it.isNotEmpty() }?.let { shared.value = it }
     }
 }
 
 @Composable
-private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit) {
+private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, shared: List<Uri>, onShared: () -> Unit) {
     var signIn by remember { mutableStateOf(store.read()) }
     var member by remember { mutableStateOf<Member?>(null) }
     var screen by remember { mutableStateOf<Screen>(if (signIn == null) Screen.Setup else Screen.Home) }
@@ -160,6 +177,13 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit) {
     }
     val api = remember(current) { AlbumApi(current.baseUrl, current.token) }
     val context = LocalContext.current
+    // Something shared from another app opens straight onto sending it, once signed in.
+    LaunchedEffect(shared) {
+        if (shared.isNotEmpty()) {
+            screen = Screen.Incoming(shared)
+            onShared()
+        }
+    }
     // Asked for the first time something is sent, by whichever screen sends it. The answer changes nothing but
     // whether the progress is shown, so nothing waits on it.
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -182,13 +206,13 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit) {
             BackHandler { screen = Screen.More }
             ItemScreen(api, current.baseUrl, member, at, onBack = { screen = Screen.More })
         }
-        Screen.Pick -> {
-            BackHandler { screen = Screen.Home }
-            PickScreen(api, onBack = { screen = Screen.Home }, onQueued = { screen = Screen.Queue; askToNotify() })
+        is Screen.Pick -> {
+            BackHandler { screen = at.back }
+            PickScreen(api, at.filing, onBack = { screen = at.back }, onQueued = { screen = Screen.Queue; askToNotify() })
         }
         Screen.Queue -> {
             BackHandler { screen = Screen.Home }
-            QueueScreen(current.baseUrl, onBack = { screen = Screen.Home }, onPickMore = { screen = Screen.Pick }, onYouTube = { screen = Screen.YouTube(it) })
+            QueueScreen(current.baseUrl, onBack = { screen = Screen.Home }, onPickMore = { screen = Screen.Pick() }, onYouTube = { screen = Screen.YouTube(it) })
         }
         Screen.Shows -> {
             BackHandler { screen = Screen.Home }
@@ -205,11 +229,15 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit) {
         is Screen.Place -> {
             // Its own back handling comes first: leaving a photo, then leaving selecting, then this.
             val back = { screen = if (at.fromHome) Screen.Home else Screen.Browse }
-            PlaceScreen(api, current.baseUrl, at.show, onBack = back, onTv = { screen = Screen.Remote(it, at) })
+            PlaceScreen(api, current.baseUrl, at.show, onBack = back, onTv = { screen = Screen.Remote(it, at) }, onAdd = { screen = Screen.Pick(it, at) })
         }
         Screen.More -> {
             BackHandler { screen = Screen.Home }
             MoreScreen(onBack = { screen = Screen.Home }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = signOut)
+        }
+        is Screen.Incoming -> {
+            BackHandler { screen = Screen.Home }
+            IncomingScreen(api, at.uris, onBack = { screen = Screen.Home }, onQueued = { screen = Screen.Queue; askToNotify() })
         }
         is Screen.YouTube -> {
             BackHandler { screen = Screen.Queue }
@@ -220,7 +248,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit) {
             baseUrl = current.baseUrl,
             member = member,
             onMember = { member = it },
-            onUpload = { screen = Screen.Pick },
+            onUpload = { screen = Screen.Pick() },
             onQueue = { screen = Screen.Queue },
             onSlideshow = { screen = Screen.Shows },
             onBrowse = { screen = Screen.Browse },
@@ -553,9 +581,9 @@ private fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.
 
 /** The library by day, to choose what goes to the album. Sent from this phone already: ticked, and not chosen again. */
 @Composable
-private fun PickScreen(api: AlbumApi, onBack: () -> Unit, onQueued: () -> Unit) {
+private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueued: () -> Unit) {
     val context = LocalContext.current
-    var filing by remember { mutableStateOf(Filing()) }
+    var filing by remember { mutableStateOf(start) }
     var choosingWhere by remember { mutableStateOf(false) }
     val queue by UploadQueue.get(context).state.collectAsState()
     var asked by remember { mutableIntStateOf(0) }
@@ -667,31 +695,109 @@ private fun PickScreen(api: AlbumApi, onBack: () -> Unit, onQueued: () -> Unit) 
             enabled = chosen.isNotEmpty() && location,
             onClick = {
                 val picked = (all ?: emptyList()).filter { it.uri.toString() in chosen }
-                UploadQueue.get(context).add(
-                    picked.map {
-                        QueueItem(
-                            id = UUID.randomUUID().toString(),
-                            uri = it.uri.toString(),
-                            video = it.video,
-                            name = it.name,
-                            key = it.key,
-                            bytes = it.bytes,
-                            lastModifiedMs = it.modifiedSeconds?.times(1000),
-                            tripId = filing.trip?.id,
-                            tripTitle = filing.trip?.title,
-                            outingId = filing.outing?.id,
-                            outingTitle = filing.outing?.title,
-                            collectionId = filing.collection?.id,
-                            collectionTitle = filing.collection?.title,
-                            takenMs = it.takenMs,
-                        )
-                    },
-                )
+                UploadQueue.get(context).add(picked.map { queueItem(it, filing) })
                 UploadWorker.kick(context)
                 chosen = emptySet()
                 onQueued()
             },
         ) { Text(if (chosen.isEmpty()) "Choose photos to send" else "Send ${chosen.size} to the album") }
+    }
+}
+
+/** One of this phone's files, to be sent where the member said. */
+private fun queueItem(it: GridItem, filing: Filing) = QueueItem(
+    id = UUID.randomUUID().toString(),
+    uri = it.uri.toString(),
+    video = it.video,
+    name = it.name,
+    key = it.key,
+    bytes = it.bytes,
+    lastModifiedMs = it.modifiedSeconds?.times(1000),
+    tripId = filing.trip?.id,
+    tripTitle = filing.trip?.title,
+    outingId = filing.outing?.id,
+    outingTitle = filing.outing?.title,
+    collectionId = filing.collection?.id,
+    collectionTitle = filing.collection?.title,
+    takenMs = it.takenMs,
+)
+
+/**
+ * What another app shared to this one: shown, put where the member says, and sent as the library's own files are.
+ * Only the phone's own photos and videos can be sent with their location, so anything else is said and left out.
+ */
+@Composable
+private fun IncomingScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit, onQueued: () -> Unit) {
+    val context = LocalContext.current
+    var filing by remember { mutableStateOf(Filing()) }
+    var choosingWhere by remember { mutableStateOf(false) }
+    var asked by remember { mutableIntStateOf(0) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked++ }
+    val location = remember(asked) { Media.mediaLocationGranted(context) }
+    val queue by UploadQueue.get(context).state.collectAsState()
+    val found by produceState<Pair<List<GridItem>, Int>?>(initialValue = null, uris, asked) {
+        value = withContext(Dispatchers.IO) { Media.shared(context, uris) }
+    }
+    LaunchedEffect(Unit) {
+        if (!location || Media.libraryAccess(context) == LibraryAccess.NONE) permissions.launch(Media.wantedPermissions())
+    }
+    val shown = found?.first ?: emptyList()
+    val fresh = shown.filter { it.key !in queue.sent }
+    if (choosingWhere) {
+        FilingDialog(api, filing, byDate = true, span = Helpers.span(shown.map { it.takenMs }), onChange = { filing = it }, onClose = { choosingWhere = false })
+    }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onBack) { Text("‹ Back") }
+            Heading("Send to the album")
+            if (!location) {
+                Text("Android is not letting the app read the location inside photos, so nothing is sent until that is allowed.", color = Rust)
+                Button(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow location in photos") }
+            }
+            val others = found?.second ?: 0
+            if (others > 0) {
+                Text(
+                    (if (others == 1) "One of these is" else "$others of these are") +
+                        " not on this phone as a photo or video of its own (it may be in the cloud, or a copy from a message), so it would reach the album without its place. Send it from the phone's Gallery, or download it to the phone first.",
+                    color = Rust,
+                )
+            }
+            if (found != null && shown.isNotEmpty() && fresh.isEmpty()) Text("The album already has all of these.", color = Good)
+        }
+        if (found == null) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { CircularProgressIndicator() }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                items(shown, key = { it.uri.toString() }) { entry ->
+                    Box(Modifier.aspectRatio(1f).background(Color(0xFFE6E9EE))) {
+                        Thumbnail(entry.uri, Modifier.fillMaxSize())
+                        val sent = entry.key in queue.sent
+                        if (sent) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
+                        val mark = if (sent) "✓ In the album" else if (entry.video) "Video" else null
+                        if (mark != null) {
+                            Text(mark, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(if (sent) Good else Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
+                        }
+                    }
+                }
+            }
+        }
+        OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
+            Text(Helpers.filingLine(filing, byDate = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Button(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            enabled = fresh.isNotEmpty() && location,
+            onClick = {
+                UploadQueue.get(context).add(fresh.map { queueItem(it, filing) })
+                UploadWorker.kick(context)
+                onQueued()
+            },
+        ) { Text(if (fresh.isEmpty()) "Nothing to send" else if (fresh.size == 1) "Send it to the album" else "Send ${fresh.size} to the album") }
     }
 }
 

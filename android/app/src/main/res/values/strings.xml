@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Family Album</string>
+    <string name="share_to_album">Send to the family album</string>
 </resources>

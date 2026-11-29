@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the app hands to another app when a member sends photos on: only the copies it made for that (see Share.kt). -->
+<paths>
+    <cache-path name="outgoing" path="outgoing/" />
+</paths>
