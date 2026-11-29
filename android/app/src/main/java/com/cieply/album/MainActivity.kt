@@ -229,7 +229,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         is Screen.Place -> {
             // Its own back handling comes first: leaving a photo, then leaving selecting, then this.
             val back = { screen = if (at.fromHome) Screen.Home else Screen.Browse }
-            PlaceScreen(api, current.baseUrl, at.show, onBack = back, onTv = { screen = Screen.Remote(it, at) }, onAdd = { screen = Screen.Pick(it, at) })
+            PlaceScreen(api, current.baseUrl, at.show, onBack = back, onTv = { screen = Screen.Remote(it, at) }, onAdd = { screen = Screen.Pick(it, at) }, onReopen = { screen = Screen.Place(it, at.fromHome) })
         }
         Screen.More -> {
             BackHandler { screen = Screen.Home }

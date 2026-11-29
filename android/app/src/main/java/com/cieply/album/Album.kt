@@ -504,7 +504,7 @@ private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first
  * and what is chosen can be put on a trip, an activity or a collection.
  */
 @Composable
-internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit, onTv: (Show) -> Unit, onAdd: (Filing) -> Unit) {
+internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit, onTv: (Show) -> Unit, onAdd: (Filing) -> Unit, onReopen: (Show) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     var problem by remember { mutableStateOf<String?>(null) }
@@ -593,6 +593,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { onAdd(if (isTrip) Filing(trip = asTrip) else Filing(collection = CollectionName(show.id, show.title))) }) { Text("＋ Add from this phone") }
                         OutlinedButton(onClick = { sharingOpen = true }) { Text("Share") }
+                        ArrangeButtons(api, show, onReopen = onReopen, onGone = onBack, onChanged = { again++ })
                         if (selecting) {
                             OutlinedButton(onClick = { selecting = false; forSending = false; chosen = emptySet(); said = null }) { Text("Stop selecting") }
                         } else {
