@@ -458,7 +458,7 @@ internal fun BrowseScreen(api: AlbumApi, onBack: () -> Unit, onOpen: (Show) -> U
 
 /** One photo at a time, swiped through, with what is written on it. */
 @Composable
-private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
+internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     var sending by remember { mutableStateOf<AlbumItem?>(null) }
     sending?.let { one -> SendDialog(api, listOf(one), title, onClose = { sending = null }) }
@@ -504,7 +504,7 @@ private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first
  * and what is chosen can be put on a trip, an activity or a collection.
  */
 @Composable
-internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit, onTv: (Show) -> Unit, onAdd: (Filing) -> Unit) {
+internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit, onTv: (Show) -> Unit, onAdd: (Filing) -> Unit, onMap: (Show) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     var problem by remember { mutableStateOf<String?>(null) }
@@ -601,6 +601,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                         }
                         if (isTrip && outings?.canAdd == true) OutlinedButton(onClick = { makingOuting = true }) { Text("＋ New activity") }
                         OutlinedButton(onClick = { onTv(show) }) { Text("Show on a TV") }
+                        OutlinedButton(onClick = { onMap(show) }) { Text("Map") }
                     }
                     if (selecting && forSending) Text("Tap photos to choose them, then send them to another app: Messages, WhatsApp, email. Up to $MOST_TO_SEND at a time.", style = MaterialTheme.typography.bodySmall)
                     if (selecting && !forSending) Text("Tap photos to choose them, then say where they go. Only photos you added can be moved, unless you are an admin.", style = MaterialTheme.typography.bodySmall)

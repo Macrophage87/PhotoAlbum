@@ -102,6 +102,9 @@ private sealed interface Screen {
     /** One trip or one collection, and its photos. `fromHome` is where Back goes. */
     data class Place(val show: Show, val fromHome: Boolean = false) : Screen
 
+    /** A map of the whole album, a trip or a collection. `back` is where Back goes. */
+    data class OnMap(val of: MapOf, val back: Screen = Home) : Screen
+
     /** What Android allows the app, sending on Wi-Fi, trying one file, and signing out. */
     data object More : Screen
 
@@ -229,7 +232,11 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         is Screen.Place -> {
             // Its own back handling comes first: leaving a photo, then leaving selecting, then this.
             val back = { screen = if (at.fromHome) Screen.Home else Screen.Browse }
-            PlaceScreen(api, current.baseUrl, at.show, onBack = back, onTv = { screen = Screen.Remote(it, at) }, onAdd = { screen = Screen.Pick(it, at) })
+            PlaceScreen(api, current.baseUrl, at.show, onBack = back, onTv = { screen = Screen.Remote(it, at) }, onAdd = { screen = Screen.Pick(it, at) }, onMap = { screen = Screen.OnMap(MapOf(it.kind, it.slug, it.title), at) })
+        }
+        is Screen.OnMap -> {
+            BackHandler { screen = at.back }
+            MapScreen(api, current.baseUrl, at.of, onBack = { screen = at.back })
         }
         Screen.More -> {
             BackHandler { screen = Screen.Home }
@@ -255,6 +262,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             onOpen = { screen = Screen.Place(it, fromHome = true) },
             onMore = { screen = Screen.More },
             onSignOut = signOut,
+            onMap = { screen = Screen.OnMap(MapOf("album")) },
         )
     }
 }
@@ -389,6 +397,7 @@ private fun HomeScreen(
     onOpen: (Show) -> Unit,
     onMore: () -> Unit,
     onSignOut: () -> Unit,
+    onMap: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val queue by UploadQueue.get(context).state.collectAsState()
@@ -450,6 +459,7 @@ private fun HomeScreen(
         summaryOf(queue)?.let { summary ->
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onQueue) { Text(summary) }
         }
+        HomeCard("Album map", "Where the family's photos were taken, and the tracks of walks and rides.", onClick = onMap)
         HomeCard("Show a slideshow on a TV", "Pictures on the television, with this phone as the remote control.", onClick = onSlideshow)
         HomeCard("Settings", "Wi-Fi only, what Android allows the app, and signing out.", onClick = onMore)
     }
