@@ -151,7 +151,8 @@ export function decodeXml(bytes: Buffer): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   const declared = /^\s*<\?xml[^>]*encoding\s*=\s*["']([\w.-]+)["']/i.exec(bytes.subarray(0, 200).toString("latin1"))?.[1]?.toLowerCase();
-  if (declared && declared !== "utf-8" && declared !== "utf8") {
+  // A file that says UTF-16 but has no byte-order mark is nearly always UTF-8 really, so that word is not believed.
+  if (declared && !/^(utf-?8|utf-?16.*|ucs-?2|unicode)$/.test(declared)) {
     try {
       return new TextDecoder(declared).decode(bytes);
     } catch {

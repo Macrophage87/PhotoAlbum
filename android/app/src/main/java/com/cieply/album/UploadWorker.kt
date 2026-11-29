@@ -121,8 +121,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         api.me()
         true
     } catch (e: AlbumException) {
-        // It answered, if only to say no.
-        e.status > 0
+        // It answered, if only to say no. An album that is unwell for everything (a 5xx) does not count as answering.
+        e.status in 1..499
     } catch (e: IOException) {
         false
     }
