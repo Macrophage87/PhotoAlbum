@@ -78,7 +78,7 @@ export async function timelineIds(filter: GalleryFilter, tripId: string | null):
 }
 
 /** What a narrowed timeline keeps, apart from the trip: the plain columns the filter asks about, and the id list. */
-function narrowedWhere(filter: GalleryFilter, restrict: string[] | null): Prisma.PhotoWhereInput {
+export function narrowedWhere(filter: GalleryFilter, restrict: string[] | null): Prisma.PhotoWhereInput {
   return {
     ...NOT_TRASHED,
     status: "READY",
