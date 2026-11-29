@@ -88,7 +88,7 @@ object Media {
      * marked as such; Samsung's Gallery moves the file into a hidden ".Trash" folder instead. Neither belongs in a
      * list of things to send to the album, and nor does anything else kept in a hidden folder.
      */
-    private const val NOT_THROWN_AWAY =
+    internal const val NOT_THROWN_AWAY =
         "${MediaStore.MediaColumns.IS_TRASHED} = 0 AND ${MediaStore.MediaColumns.IS_PENDING} = 0" +
             " AND (${MediaStore.MediaColumns.RELATIVE_PATH} IS NULL OR (${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE '.%'" +
             " AND ${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE '%/.%'))"

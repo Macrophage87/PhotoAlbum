@@ -2,6 +2,7 @@ import { getViewer, requireUser } from "@/lib/auth/viewer";
 import { AppShell, Container } from "@/components/layout/AppShell";
 import { Button, Card, ConfirmSubmitButton, Input, Label } from "@/components/ui";
 import { db } from "@/lib/db";
+import { listPhones } from "@/lib/auth/phones";
 import { disconnectPhone, updateMyName } from "./actions";
 import { LargeTextToggle } from "@/components/layout/LargeTextToggle";
 
@@ -11,7 +12,7 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
   const me = await requireUser("/account");
   const viewer = await getViewer();
   const sp = await searchParams;
-  const phones = await db.deviceToken.findMany({ where: { userId: me.id }, orderBy: { createdAt: "desc" }, select: { id: true, name: true, createdAt: true, lastUsedAt: true } });
+  const phones = await listPhones(db, me.id);
   const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
   return (
     <AppShell viewer={viewer}>

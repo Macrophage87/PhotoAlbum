@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireUserOrThrow } from "@/lib/auth/viewer";
 import { appScheme, createPhoneLink, isChallenge } from "@/lib/auth/phone-link";
+import { signOutPhone } from "@/lib/auth/phones";
 import { rejudgeFromAction } from "@/lib/annotation/rejudge-notice";
 
 const nameSchema = z.string().trim().max(80).transform((v) => v || null);
@@ -50,6 +51,6 @@ export async function connectPhone(fd: FormData): Promise<void> {
 export async function disconnectPhone(fd: FormData): Promise<void> {
   const user = await requireUserOrThrow();
   const id = fd.get("id");
-  if (typeof id === "string") await db.deviceToken.deleteMany({ where: { id, userId: user.id } });
+  if (typeof id === "string") await signOutPhone(db, user.id, id);
   revalidatePath("/account");
 }

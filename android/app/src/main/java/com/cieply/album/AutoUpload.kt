@@ -1,0 +1,262 @@
+package com.cieply.album
+
+import android.content.ContentUris
+import android.content.Context
+import android.provider.MediaStore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/*
+ * Sending new photos and videos by themselves, for a member who switches it on. What the camera adds to the phone
+ * after that is put on the same queue, and sent by the same sender, as what is chosen by hand: the same "Wi-Fi only",
+ * the same size and length limits, the same "already in the album". What the rules are is AutoPick's; this file
+ * looks at the library, and asks Android to look again whenever the library changes, and once an hour besides.
+ */
+
+object AutoUpload {
+    private const val PREFS = "auto-upload"
+    private const val ON = "on"
+    private const val STATE = "state"
+    internal const val WATCH = "auto-upload-watch"
+    private const val HOURLY = "auto-upload-hourly"
+    private val lock = Any()
+
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** Off unless the member switches it on: sending everything they take is their choice to make, not the app's. */
+    fun isOn(context: Context): Boolean = prefs(context).getBoolean(ON, false)
+
+    /** Starts from now: what the phone already had is left for the member to choose by hand. */
+    fun turnOn(context: Context) {
+        val now = System.currentTimeMillis() / 1000
+        prefs(context).edit().putBoolean(ON, true).putString(STATE, AutoPick.write(AutoPick.start(now))).apply()
+        watch(context, ExistingWorkPolicy.REPLACE)
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            HOURLY,
+            ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<AutoUploadWorker>(1, TimeUnit.HOURS).build(),
+        )
+    }
+
+    /** Also on signing out: the next member to sign in on this phone decides for themselves. */
+    fun turnOff(context: Context) {
+        prefs(context).edit().putBoolean(ON, false).remove(STATE).apply()
+        val work = WorkManager.getInstance(context)
+        work.cancelUniqueWork(WATCH)
+        work.cancelUniqueWork(HOURLY)
+    }
+
+    /**
+     * Asks Android to run a look when the library changes. A burst of photos is one look, a little after the last.
+     * Called by a look itself with APPEND_OR_REPLACE, so the next one is waiting by the time this one ends.
+     */
+    internal fun watch(context: Context, policy: ExistingWorkPolicy) {
+        val constraints = Constraints.Builder()
+            .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+            .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+            .setTriggerContentUpdateDelay(30, TimeUnit.SECONDS)
+            .setTriggerContentMaxDelay(5, TimeUnit.MINUTES)
+            .build()
+        val request = OneTimeWorkRequestBuilder<AutoUploadWorker>()
+            .setConstraints(constraints)
+            .addTag(WATCH)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(WATCH, policy, request)
+    }
+
+    /**
+     * Looks at the library and queues what is new. Returns how many were queued. Nothing is looked at, and nothing
+     * counted as dealt with, while Android does not let the app see every photo or read their locations: once it
+     * does, what was taken meanwhile is still sent.
+     */
+    fun look(context: Context): Int = synchronized(lock) {
+        if (!isOn(context)) return 0
+        if (TokenStore(context.applicationContext).read() == null) return 0
+        if (Media.libraryAccess(context) != LibraryAccess.ALL || !Media.mediaLocationGranted(context)) return 0
+        val prefs = prefs(context)
+        val state = AutoPick.read(prefs.getString(STATE, null)) ?: AutoPick.start(System.currentTimeMillis() / 1000)
+        val found = newInLibrary(context, state.lookFrom)
+        val queue = UploadQueue.get(context)
+        val now = queue.state.value
+        val (fresh, next) = AutoPick.plan(state, found.map { it.first }, now.sent, now.items.map { it.key }.toSet())
+        val byKey = found.associate { it.first.key to it.second }
+        val items = fresh.mapNotNull { byKey[it.key] }.map { item ->
+            QueueItem(
+                id = UUID.randomUUID().toString(),
+                uri = item.uri.toString(),
+                video = item.video,
+                name = item.name,
+                key = item.key,
+                bytes = item.bytes,
+                lastModifiedMs = item.modifiedSeconds?.times(1000),
+                takenMs = item.takenMs,
+            )
+        }
+        val added = if (items.isEmpty()) 0 else queue.add(items)
+        prefs.edit().putString(STATE, AutoPick.write(next)).apply()
+        if (added > 0) UploadWorker.kick(context)
+        added
+    }
+
+    /** What the camera's folders gained from `fromSeconds` on, left out what is thrown away, hidden or still being saved. */
+    private fun newInLibrary(context: Context, fromSeconds: Long): List<Pair<Found, GridItem>> {
+        val found = ArrayList<Pair<Found, GridItem>>()
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val columns = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+        )
+        val image = MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
+        val video = MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+        val where = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN ($image, $video) AND ${Media.NOT_THROWN_AWAY}" +
+            " AND ${MediaStore.MediaColumns.DATE_ADDED} >= ?"
+        try {
+            context.contentResolver.query(collection, columns, where, arrayOf(fromSeconds.toString()), null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    if (cursor.isNull(6)) continue
+                    val path = if (cursor.isNull(7)) null else cursor.getString(7)
+                    if (!AutoPick.isCameraFolder(path)) continue
+                    val id = cursor.getLong(0)
+                    val isVideo = cursor.getInt(1) == video
+                    val base = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    val addedSeconds = cursor.getLong(6)
+                    val taken = if (cursor.isNull(5) || cursor.getLong(5) <= 0) addedSeconds * 1000 else cursor.getLong(5)
+                    val item = GridItem(
+                        uri = ContentUris.withAppendedId(base, id),
+                        video = isVideo,
+                        name = if (cursor.isNull(2)) "file-$id" else cursor.getString(2),
+                        bytes = if (cursor.isNull(3)) null else cursor.getLong(3).takeIf { it > 0 },
+                        modifiedSeconds = if (cursor.isNull(4)) null else cursor.getLong(4),
+                        takenMs = taken,
+                    )
+                    found.add(Found(item.key, addedSeconds) to item)
+                }
+            }
+        } catch (e: SecurityException) {
+            // Access was taken away between asking and looking: nothing is found, and nothing counted as dealt with.
+        }
+        return found
+    }
+}
+
+/** One look at the library: run when it changes, and once an hour in case a change was missed. */
+class AutoUploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val context = applicationContext
+        if (!AutoUpload.isOn(context)) return@withContext Result.success()
+        try {
+            AutoUpload.look(context)
+        } catch (e: Exception) {
+            // A look that fails is tried at the next change or the next hour; nothing was counted as dealt with.
+        }
+        // Switched off while looking: nothing more is asked for. Otherwise only the look started by a change asks to be
+        // told of the next one; the hourly look makes sure one is waiting.
+        if (!AutoUpload.isOn(context)) return@withContext Result.success()
+        val watching = tags.contains(AutoUpload.WATCH)
+        AutoUpload.watch(context, if (watching) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP)
+        Result.success()
+    }
+}
+
+/** "Send new photos by themselves", where it can be seen and changed. */
+@Composable
+internal fun AutoUploadSwitch() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(AutoUpload.isOn(context)) }
+    var asked by remember { mutableIntStateOf(0) }
+    // Switching on asks for what it needs first, and switches on once that is allowed.
+    var wanted by remember { mutableStateOf(false) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        asked++
+        if (wanted && Media.libraryAccess(context) == LibraryAccess.ALL && Media.mediaLocationGranted(context)) {
+            AutoUpload.turnOn(context)
+            on = true
+        }
+        wanted = false
+    }
+    val access = remember(asked) { Media.libraryAccess(context) }
+    val location = remember(asked) { Media.mediaLocationGranted(context) }
+    val allowed = access == LibraryAccess.ALL && location
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Send new photos by themselves", fontWeight = FontWeight.Bold)
+                Text(
+                    if (on) "New photos and videos from this phone's camera go to the album on their own, as if you had chosen them."
+                    else "Off: only what you choose is sent.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(
+                checked = on,
+                onCheckedChange = {
+                    if (!it) {
+                        AutoUpload.turnOff(context)
+                        on = false
+                    } else if (allowed) {
+                        AutoUpload.turnOn(context)
+                        on = true
+                    } else {
+                        wanted = true
+                        permissions.launch(Media.wantedPermissions())
+                    }
+                },
+            )
+        }
+        if (on) {
+            Text(
+                "Only what is taken from now on. Screenshots, screen recordings, pictures from other apps and anything in the bin are left out. Big videos wait in the list for you to decide.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!allowed) {
+                Text(
+                    if (access != LibraryAccess.ALL) "Android is only letting the app see some photos, so new ones cannot be sent by themselves. Allow all photos and videos."
+                    else "Android is not letting the app read the location inside photos, so nothing is sent by itself until that is allowed.",
+                    color = Rust,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow access") }
+            }
+        } else if (!allowed) {
+            Text("Switching it on asks Android to let the app see all your photos and videos, and the places inside them.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
