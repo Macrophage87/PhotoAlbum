@@ -114,6 +114,12 @@ private sealed interface Screen {
 
     /** Photos or videos another app shared to this one, to send to the album. */
     data class Incoming(val uris: List<Uri>) : Screen
+
+    /** Garmin outings waiting to be put on a trip (Garmin.kt). */
+    data object Outings : Screen
+
+    /** Track files (GPX, FIT, TCX) another app shared to this one, to send to a trip (Garmin.kt). */
+    data class SharedTracks(val uris: List<Uri>) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -136,6 +142,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handedBack.value = intent?.dataString
             shared.value = sharedIn(intent)
+            // A track file is not a photo to upload, nor a sign-in link: it opens its own screen.
+            if (IncomingTracks.take(intent)) { shared.value = emptyList(); handedBack.value = null }
         }
         setContent {
             AlbumTheme {
@@ -150,6 +158,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         intent.dataString?.let { handedBack.value = it }
         sharedIn(intent).takeIf { it.isNotEmpty() }?.let { shared.value = it }
+        if (IncomingTracks.take(intent)) { shared.value = emptyList(); handedBack.value = null }
     }
 }
 
@@ -184,6 +193,14 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             onShared()
         }
     }
+    // A track file shared from another app opens onto choosing its trip, once signed in.
+    val tracksIn = IncomingTracks.pending.value
+    LaunchedEffect(tracksIn) {
+        if (tracksIn.isNotEmpty()) {
+            screen = Screen.SharedTracks(tracksIn)
+            IncomingTracks.pending.value = emptyList()
+        }
+    }
     // Asked for the first time something is sent, by whichever screen sends it. The answer changes nothing but
     // whether the progress is shown, so nothing waits on it.
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -195,6 +212,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         // What was waiting was for this member's album; the next sign-in may be someone else's.
         UploadWorker.cancel(context)
         UploadQueue.get(context).clear()
+        Tracks.forgetAll(context)
         store.clear()
         signIn = null
         member = null
@@ -239,6 +257,14 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             BackHandler { screen = Screen.Home }
             IncomingScreen(api, at.uris, onBack = { screen = Screen.Home }, onQueued = { screen = Screen.Queue; askToNotify() })
         }
+        Screen.Outings -> {
+            BackHandler { screen = Screen.Home }
+            OutingsScreen(api, onBack = { screen = Screen.Home })
+        }
+        is Screen.SharedTracks -> {
+            BackHandler { screen = Screen.Home }
+            SharedTracksScreen(api, at.uris, onBack = { screen = Screen.Home })
+        }
         is Screen.YouTube -> {
             BackHandler { screen = Screen.Queue }
             YouTubeScreen(api, at.itemId, onBack = { screen = Screen.Queue })
@@ -255,6 +281,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             onOpen = { screen = Screen.Place(it, fromHome = true) },
             onMore = { screen = Screen.More },
             onSignOut = signOut,
+            onOutings = { screen = Screen.Outings },
         )
     }
 }
@@ -389,6 +416,7 @@ private fun HomeScreen(
     onOpen: (Show) -> Unit,
     onMore: () -> Unit,
     onSignOut: () -> Unit,
+    onOutings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val queue by UploadQueue.get(context).state.collectAsState()
@@ -450,6 +478,7 @@ private fun HomeScreen(
         summaryOf(queue)?.let { summary ->
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onQueue) { Text(summary) }
         }
+        OutingsButton(onOutings)
         HomeCard("Show a slideshow on a TV", "Pictures on the television, with this phone as the remote control.", onClick = onSlideshow)
         HomeCard("Settings", "Wi-Fi only, what Android allows the app, and signing out.", onClick = onMore)
     }
@@ -486,6 +515,7 @@ private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSign
                 OutlinedButton(onClick = onBack) { Text("‹ Back") }
                 Heading("Settings")
                 WifiOnlySwitch()
+                GarminSettings()
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("What Android allows this app", fontWeight = FontWeight.Bold)

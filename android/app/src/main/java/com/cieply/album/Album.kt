@@ -299,7 +299,7 @@ private enum class Choosing { WHERE, TRIP, OUTING, COLLECTION, NEW_TRIP, NEW_OUT
  * `span` is the first and last moments of what is being put there, which a new trip or activity starts from.
  */
 @Composable
-internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: Pair<Long, Long>?, onChange: (Filing) -> Unit, onClose: () -> Unit) {
+internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: Pair<Long, Long>?, onChange: (Filing) -> Unit, onClose: () -> Unit, tripOnly: Boolean = false) {
     var at by remember { mutableStateOf(Choosing.WHERE) }
     var problem by remember { mutableStateOf<String?>(null) }
     var trips by remember { mutableStateOf<List<Trip>?>(null) }
@@ -349,7 +349,8 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
                 problem?.let { said -> item { Text(said, color = Rust, modifier = Modifier.padding(vertical = 8.dp)) } }
                 when (at) {
                     Choosing.TRIP -> {
-                        item {
+                        // A track goes to a trip and becomes an activity of its own there (see Garmin.kt), so a trip it must be.
+                        if (!tripOnly) item {
                             if (byDate) Line("Let the album decide", "Each one goes to the trip its date falls on.", trip == null) { onChange(filing.copy(trip = null, outing = null)); at = Choosing.WHERE }
                             else Line("No trip", "Leave them on the trip they are on.", trip == null) { onChange(filing.copy(trip = null, outing = null)); at = Choosing.WHERE }
                         }
@@ -386,11 +387,11 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
                     }
                     else -> {
                         item { Line("Trip", trip?.title ?: if (byDate) "The album decides by date" else "Not chosen") { at = Choosing.TRIP } }
-                        item {
+                        if (!tripOnly) item {
                             if (trip == null) Line("Activity", "Choose a trip first") { at = Choosing.TRIP }
                             else Line("Activity", filing.outing?.title ?: "None") { at = Choosing.OUTING }
                         }
-                        item { Line("Collection", filing.collection?.title ?: "None") { at = Choosing.COLLECTION } }
+                        if (!tripOnly) item { Line("Collection", filing.collection?.title ?: "None") { at = Choosing.COLLECTION } }
                     }
                 }
             }
