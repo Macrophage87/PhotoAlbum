@@ -1,9 +1,9 @@
 import { getTheme } from "@/themes";
-import { Badge } from "@/components/ui";
+import { Badge, buttonClasses } from "@/components/ui";
 import { ShareBar } from "@/components/share/ShareBar";
 import { DescriptionEditor } from "@/components/descriptions/DescriptionEditor";
 
-export function CollectionHeader({ collection, shareUrl, save, describe, share }: { collection: { title: string; description: string | null; descriptionMembersOnly?: boolean; themeKey: string; visibility: "PRIVATE" | "LINK" | "PUBLIC"; _count: { items: number } }; shareUrl?: string | null; /** Write the description here rather than on the settings page. Absent for anyone who may not arrange the collection. */ save?: (text: string) => Promise<void>; /** Ask the helper for one, with whatever is in the box as the note. */ describe?: (note: string) => Promise<string>; /** Show the description to everyone, or keep it for the family. */ share?: (everyone: boolean) => Promise<void>; }) {
+export function CollectionHeader({ collection, shareUrl, save, describe, share, downloadUrl }: { collection: { title: string; description: string | null; descriptionMembersOnly?: boolean; themeKey: string; visibility: "PRIVATE" | "LINK" | "PUBLIC"; _count: { items: number } }; shareUrl?: string | null; /** Write the description here rather than on the settings page. Absent for anyone who may not arrange the collection. */ save?: (text: string) => Promise<void>; /** Ask the helper for one, with whatever is in the box as the note. */ describe?: (note: string) => Promise<string>; /** Show the description to everyone, or keep it for the family. */ share?: (everyone: boolean) => Promise<void>; /** Where a member downloads the whole collection as one zip. Absent for anybody else. */ downloadUrl?: string; }) {
   const theme = getTheme(collection.themeKey);
   const Art = theme.headerArt;
   return (
@@ -21,10 +21,20 @@ export function CollectionHeader({ collection, shareUrl, save, describe, share }
                 {collection._count.items} item{collection._count.items === 1 ? "" : "s"}
               </p>
             </div>
-            {collection.visibility !== "PRIVATE" && (
-              <div className="flex items-center gap-3">
-                <Badge tone={collection.visibility === "PUBLIC" ? "success" : "warning"}>{collection.visibility === "PUBLIC" ? "Public" : "Shared by link"}</Badge>
-                {shareUrl && <ShareBar url={shareUrl} what="collection" />}
+            {(collection.visibility !== "PRIVATE" || downloadUrl) && (
+              <div className="flex flex-wrap items-center gap-3">
+                {collection.visibility !== "PRIVATE" && (
+                  <>
+                    <Badge tone={collection.visibility === "PUBLIC" ? "success" : "warning"}>{collection.visibility === "PUBLIC" ? "Public" : "Shared by link"}</Badge>
+                    {shareUrl && <ShareBar url={shareUrl} what="collection" />}
+                  </>
+                )}
+                {/* A plain link, so the browser saves the zip as it arrives and shows its own progress. */}
+                {downloadUrl && (
+                  <a href={downloadUrl} download className={buttonClasses("secondary", "sm")} title="Saves every photo and clip in this collection to your computer as one zip file">
+                    Download all
+                  </a>
+                )}
               </div>
             )}
           </div>
