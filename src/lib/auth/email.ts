@@ -1,8 +1,11 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { env } from "@/lib/env";
 
-/** `html` may be left out for a plain-text message; `replyTo` is where a reply goes instead of SMTP_FROM. */
-export type Mail = { to: string; subject: string; text: string; html?: string; replyTo?: string };
+/**
+ * `html` may be left out for a plain-text message; `replyTo` is where a reply goes instead of SMTP_FROM; `headers`
+ * are extra ones, such as the List-Unsubscribe pair on the weekly email.
+ */
+export type Mail = { to: string; subject: string; text: string; html?: string; replyTo?: string; headers?: Record<string, string> };
 
 let transporter: Transporter | null | undefined;
 

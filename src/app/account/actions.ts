@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { requireUserOrThrow } from "@/lib/auth/viewer";
 import { appScheme, createPhoneLink, isChallenge } from "@/lib/auth/phone-link";
 import { rejudgeFromAction } from "@/lib/annotation/rejudge-notice";
+import { setWeeklyDigest } from "@/lib/digest/digest";
 
 const nameSchema = z.string().trim().max(80).transform((v) => v || null);
 
@@ -51,5 +52,12 @@ export async function disconnectPhone(fd: FormData): Promise<void> {
   const user = await requireUserOrThrow();
   const id = fd.get("id");
   if (typeof id === "string") await db.deviceToken.deleteMany({ where: { id, userId: user.id } });
+  revalidatePath("/account");
+}
+
+/** The weekly "what's new" email: only ever the member's own. */
+export async function changeWeeklyDigest(fd: FormData): Promise<void> {
+  const user = await requireUserOrThrow();
+  await setWeeklyDigest(user.id, fd.get("on") === "1");
   revalidatePath("/account");
 }

@@ -40,6 +40,13 @@ export default async function PrivacyPage() {
       enabled: Boolean(e.SMTP_HOST),
     },
     {
+      name: "Weekly email of what's new",
+      what: "To each member who turned it on: the titles of trips and collections that had something added, how many photos, and up to four pictures. The pictures are only ones already open to everyone on the album's public pages, fetched by the mail program from the album like a link's preview; nothing only the family can see is put in the email.",
+      when: "Once a week, on Sunday morning, and only when something is new.",
+      off: "Each member turns it off on their account page, in the app, or from the link in the email. Leave SMTP_HOST empty and it is printed to the server log instead.",
+      enabled: Boolean(e.SMTP_HOST),
+    },
+    {
       name: "Map tiles",
       what: "Your browser asks the configured tile server for map images as you pan; the server learns this site's origin, never a photo, trip or share link.",
       when: "Whenever a map is open.",

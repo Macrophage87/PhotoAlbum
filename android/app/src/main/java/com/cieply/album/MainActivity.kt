@@ -233,7 +233,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         }
         Screen.More -> {
             BackHandler { screen = Screen.Home }
-            MoreScreen(onBack = { screen = Screen.Home }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = signOut)
+            MoreScreen(api, onBack = { screen = Screen.Home }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = signOut)
         }
         is Screen.Incoming -> {
             BackHandler { screen = Screen.Home }
@@ -457,7 +457,7 @@ private fun HomeScreen(
 
 /** The settings and the testing tools: what Android allows, sending on Wi-Fi, trying one file, and signing out. */
 @Composable
-private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit) {
+private fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit) {
     val context = LocalContext.current
     // Bumped whenever a permission answer comes back, so everything below is read again.
     var asked by remember { mutableIntStateOf(0) }
@@ -486,6 +486,7 @@ private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSign
                 OutlinedButton(onClick = onBack) { Text("‹ Back") }
                 Heading("Settings")
                 WifiOnlySwitch()
+                WeeklyEmailSwitch(api)
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("What Android allows this app", fontWeight = FontWeight.Bold)
