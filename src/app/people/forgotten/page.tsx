@@ -41,6 +41,8 @@ export default async function ForgottenPage({ searchParams }: PageProps<"/people
         db.track.findMany({ where: { id: { in: (items.tracks ?? []).map((x) => x.id) } }, select: { id: true, startTime: true, trip: { select: { slug: true } }, activity: { select: { id: true } } } }),
         isAdmin ? db.takeoutImport.findMany({ where: { id: { in: (items.imports ?? []).map((x) => x.id) } }, select: { id: true, startedAt: true } }) : [],
       ]);
+      // A comment deleted since, or on a photograph deleted for good, is not listed.
+      const comments = await db.photoComment.findMany({ where: { id: { in: (items.comments ?? []).map((x) => x.id) } }, select: { id: true, photoId: true, photo: { select: { takenAt: true } } } });
       const photoFields = new Map((items.photos ?? []).map((p) => [p.id, p.fields]));
       const text: MemberText = {
         // A photograph since deleted for good is not listed; one in the trash is, for its file name or trash note.
@@ -52,6 +54,7 @@ export default async function ForgottenPage({ searchParams }: PageProps<"/people
         people: people.map((x) => ({ id: x.id, label: x.name, fields: fieldsBy(items.people)(x) })),
         tracks: tracks.map((t) => ({ id: t.id, label: `A track from ${day(t.startTime)}`, href: t.activity ? `/trips/${t.trip.slug}/activities/${t.activity.id}` : `/trips/${t.trip.slug}`, fields: fieldsBy(items.tracks)(t) })),
         imports: imports.map((i) => ({ id: i.id, label: `The import of ${day(i.startedAt)}` })),
+        comments: comments.map((c) => ({ id: c.id, photoId: c.photoId, label: `A comment on a photo from ${day(c.photo.takenAt)}` })),
       };
       return { id: l.id, createdAt: l.createdAt, text, count: memberTextCount(text) };
     }),

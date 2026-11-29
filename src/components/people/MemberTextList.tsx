@@ -40,7 +40,7 @@ function Fields({ what, fields, extra }: { what?: string; fields: readonly strin
  * report. Each says what can be done about it, by its author (or an admin).
  */
 export function MemberTextList({ text }: { text: MemberText }) {
-  if (!Object.values(text).some((list) => list.length)) return null;
+  if (!Object.values(text).some((list) => list?.length)) return null;
   return (
     <ul className="space-y-1 text-sm" data-testid="member-text">
       {text.photos.map((p) => (
@@ -78,6 +78,12 @@ export function MemberTextList({ text }: { text: MemberText }) {
         <li key={`k${t.id}`}>
           <Link className="underline" href={t.href}>{t.label}</Link>
           <Fields what="track" fields={t.fields} />
+        </li>
+      ))}
+      {(text.comments ?? []).map((c) => (
+        <li key={`m${c.id}`}>
+          <Link className="underline" href={`/photos/${c.photoId}`}>{c.label}</Link>
+          <span className="text-muted"> (family comment: whoever wrote it, or an admin, can edit or delete it on the photo&apos;s page)</span>
         </li>
       ))}
       {text.imports.map((i) => (

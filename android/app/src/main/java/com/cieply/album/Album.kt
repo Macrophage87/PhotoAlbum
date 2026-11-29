@@ -491,6 +491,7 @@ internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, firs
                     OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { sending = item }) { Text("Send to…", color = Color.White) }
                     OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { details = item }) { Text("Details", color = Color.White) }
                     WhoIsInItButton(api, item)
+                    CommentsButton(api, item)
                     if (item.page.isNotEmpty()) {
                         OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = {
                             try {

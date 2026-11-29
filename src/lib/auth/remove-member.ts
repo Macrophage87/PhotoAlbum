@@ -145,6 +145,9 @@ async function lastStep(member: string, heir: string): Promise<{ revoke: string 
     await tx.track.updateMany({ where: { uploaderId: member }, data: { uploaderId: heir } });
     await tx.trip.updateMany({ where: { createdById: member }, data: { createdById: heir } });
     await tx.collection.updateMany({ where: { createdById: member }, data: { createdById: heir } });
+    // Their comments on photographs stay, as a former member's: their own words, which are not the admin's to have
+    // written. The foreign key would empty the author anyway; said here so the rule is in one place.
+    await tx.photoComment.updateMany({ where: { authorId: member }, data: { authorId: null } });
     await tx.invite.deleteMany({ where: { invitedById: member, acceptedAt: null } });
     // Kept, sealed, until Google has been told: committed with the delete, so no crash can lose it.
     const [revoke] = await tx.$queryRaw<{ id: string }[]>`
