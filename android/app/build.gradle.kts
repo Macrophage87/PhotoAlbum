@@ -107,6 +107,8 @@ dependencies {
     // Playing the family's clips inside the app, streamed from the album with the phone's sign-in.
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
+    // The album's maps, drawn with MapLibre as the website draws them.
+    implementation("org.maplibre.gl:android-sdk:11.13.5")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

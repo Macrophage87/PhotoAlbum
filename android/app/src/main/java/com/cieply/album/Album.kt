@@ -512,7 +512,7 @@ internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, firs
  * and what is chosen can be put on a trip, an activity or a collection.
  */
 @Composable
-internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit, onTv: (Show) -> Unit, onAdd: (Filing) -> Unit) {
+internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit, onTv: (Show) -> Unit, onAdd: (Filing) -> Unit, onMap: (Show) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     var problem by remember { mutableStateOf<String?>(null) }
@@ -620,6 +620,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                         if (isTrip && outings?.canAdd == true) OutlinedButton(onClick = { makingOuting = true }) { Text("＋ New activity") }
                         if (isTrip && outings?.canAdd == true) OutlinedButton(onClick = { importingTrack = true }) { Text("Import a track") }
                         OutlinedButton(onClick = { onTv(show) }) { Text("Show on a TV") }
+                        OutlinedButton(onClick = { onMap(show) }) { Text("Map") }
                     }
                     if (selecting && forSending) Text("Tap photos to choose them, then send them to another app: Messages, WhatsApp, email. Up to $MOST_TO_SEND at a time.", style = MaterialTheme.typography.bodySmall)
                     if (selecting && !forSending) Text("Tap photos to choose them, then say where they go. Only photos you added can be moved, unless you are an admin.", style = MaterialTheme.typography.bodySmall)
