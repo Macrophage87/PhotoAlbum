@@ -114,6 +114,9 @@ private sealed interface Screen {
 
     /** Photos or videos another app shared to this one, to send to the album. */
     data class Incoming(val uris: List<Uri>) : Screen
+
+    /** One of the ways through the whole album: the timeline, search, favorites, photos without a trip, on this day. */
+    data class Explore(val kind: ExploreKind) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -243,6 +246,8 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             BackHandler { screen = Screen.Queue }
             YouTubeScreen(api, at.itemId, onBack = { screen = Screen.Queue })
         }
+        // Its own back handling comes first: leaving a photo, then leaving choosing, then this.
+        is Screen.Explore -> ExploreScreen(api, current.baseUrl, at.kind, onBack = { screen = Screen.Home })
         else -> HomeScreen(
             api = api,
             baseUrl = current.baseUrl,
@@ -255,6 +260,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             onOpen = { screen = Screen.Place(it, fromHome = true) },
             onMore = { screen = Screen.More },
             onSignOut = signOut,
+            onExplore = { screen = Screen.Explore(it) },
         )
     }
 }
@@ -389,6 +395,7 @@ private fun HomeScreen(
     onOpen: (Show) -> Unit,
     onMore: () -> Unit,
     onSignOut: () -> Unit,
+    onExplore: (ExploreKind) -> Unit = {},
 ) {
     val context = LocalContext.current
     val queue by UploadQueue.get(context).state.collectAsState()
@@ -446,6 +453,7 @@ private fun HomeScreen(
         }
 
         HomeCard("Browse the album", "Trips, collections and their photos. Make a new trip, activity or collection, and put photos on them.", strong = true, onClick = onBrowse)
+        ExploreButtons(onExplore)
         HomeCard("Upload photos and videos", "Choose from this phone, and say which trip, activity or collection they go to.", onClick = onUpload)
         summaryOf(queue)?.let { summary ->
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onQueue) { Text(summary) }

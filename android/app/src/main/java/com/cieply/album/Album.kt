@@ -458,7 +458,7 @@ internal fun BrowseScreen(api: AlbumApi, onBack: () -> Unit, onOpen: (Show) -> U
 
 /** One photo at a time, swiped through, with what is written on it. */
 @Composable
-private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
+internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     var sending by remember { mutableStateOf<AlbumItem?>(null) }
     sending?.let { one -> SendDialog(api, listOf(one), title, onClose = { sending = null }) }
