@@ -45,6 +45,8 @@ export type PhotoInfo = {
   trip: { slug: string; title: string } | null;
   /** This member's heart and the family's count. Null for anyone not signed in: a favourite belongs to a person. */
   favourite: FavouriteState | null;
+  /** Whether this viewer reads the family's comments (src/lib/comments): members only, never on a share page. */
+  comments: boolean;
 };
 
 /**
@@ -102,6 +104,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     uploadedBy: member ? uploaderLabel(photo.uploader?.name, photo.uploader?.email) : null,
     trip: tripOpen ? { slug: photo.trip!.slug, title: photo.trip!.title } : null,
     favourite: member ? (await favouritesFor("photo", [photo.id], shown)).get(photo.id) ?? { mine: false, count: 0 } : null,
+    comments: member,
   };
   return Response.json(info, { headers: { "Cache-Control": "private, max-age=0, must-revalidate" } });
 }

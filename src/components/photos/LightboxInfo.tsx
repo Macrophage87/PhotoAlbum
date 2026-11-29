@@ -12,6 +12,7 @@ import { DateTroubleshooter } from "./DateTroubleshooter";
 import type { PhotoInfo } from "@/app/api/photos/[id]/info/route";
 import { FavouriteButton } from "@/components/favourites/FavouriteButton";
 import { offsetMinutesInZone } from "@/lib/time/local-day";
+import { PhotoComments } from "./PhotoComments";
 
 const SOURCE_LABEL: Record<string, string> = { EXIF_OFFSET: "from the camera", EXIF_TZLOOKUP: "from the camera", TRIP_TZ: "from the camera, in the trip's zone", SIDECAR: "from Google Photos", FILE_NAME: "from the file name", EXIF_CREATED: "from the file\u2019s created-date tag, which may be when it was edited", FILE_MTIME: "from the file's modified time", UPLOAD_TIME: "the upload time" };
 
@@ -147,6 +148,8 @@ export function LightboxInfo({ photoId, share }: { photoId: string; share?: { to
         </p>
       )}
       {info.uploadedBy && <p className="text-white/50 text-xs">Uploaded by {info.uploadedBy}</p>}
+      {/* Members only: the info route says no to a visitor, a share link's holder and a member previewing a share page. */}
+      {info.comments && <PhotoComments photoId={info.id} dark />}
       {info.editable && (
         <Link href={`/photos/${info.id}`} className="inline-block px-3 py-1.5 rounded bg-white/15 hover:bg-white/25 text-white text-sm font-medium" data-testid="lightbox-edit">Edit details</Link>
       )}

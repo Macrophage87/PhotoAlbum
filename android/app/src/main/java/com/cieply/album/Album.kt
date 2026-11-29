@@ -484,6 +484,7 @@ private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first
                 if (where.isNotEmpty()) Text(where, color = Color(0xFFCFD6E0), style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { sending = item }) { Text("Send to…", color = Color.White) }
+                    CommentsButton(api, item)
                     if (item.page.isNotEmpty()) {
                         OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = {
                             try {
