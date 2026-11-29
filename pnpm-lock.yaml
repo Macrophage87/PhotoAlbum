@@ -95,6 +95,9 @@ importers:
       yauzl:
         specifier: ^3.4.0
         version: 3.4.0
+      yazl:
+        specifier: 3.3.1
+        version: 3.3.1
       zod:
         specifier: ^4.5.4
         version: 4.5.4
@@ -159,9 +162,6 @@ importers:
       vitest:
         specifier: ^5.0.0
         version: 5.0.0(@types/node@20.19.43)(vite@8.2.2(@types/node@20.19.43)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
-      yazl:
-        specifier: ^3.3.1
-        version: 3.3.1
 
 packages:
 

@@ -49,6 +49,7 @@
     "tz-lookup": "^6.1.25",
     "uplot": "^1.6.32",
     "yauzl": "^3.4.0",
+    "yazl": "3.3.1",
     "zod": "^4.5.4"
   },
   "devDependencies": {
@@ -71,8 +72,7 @@
     "tailwindcss": "^4",
     "tsx": "^4.23.13",
     "typescript": "^5",
-    "vitest": "^5.0.0",
-    "yazl": "^3.3.1"
+    "vitest": "^5.0.0"
   },
   "packageManager": "pnpm@10.33.0",
   "pnpm": {

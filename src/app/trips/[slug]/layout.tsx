@@ -76,6 +76,7 @@ export default async function TripLayout({ params, children }: LayoutProps<"/tri
       <TripHeader
         trip={withReadableDescription(trip, viewer.kind === "user")}
         shareUrl={shareableTripUrl(trip, env().APP_URL)}
+        downloadUrl={viewer.kind === "user" ? `/api/trips/${slug}/download` : undefined}
         {...(owns ? { save: setTripDescription.bind(null, slug), share: setTripDescriptionShared.bind(null, slug), ...((await annotationGates()).active ? { describe: describeTripWithAi.bind(null, slug) } : {}) } : {})}
       />
       <TripTabs tabs={tabs} />
