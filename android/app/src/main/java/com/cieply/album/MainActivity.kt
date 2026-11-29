@@ -123,6 +123,8 @@ private sealed interface Screen {
 
     /** One of the ways through the whole album: the timeline, search, favorites, photos without a trip, on this day. */
     data class Explore(val kind: ExploreKind) : Screen
+    /** Recording an outing's route, and adding it to a trip. */
+    data object Record : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -145,6 +147,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handedBack.value = intent?.dataString
             shared.value = sharedIn(intent)
+            if (intent?.getBooleanExtra(RecordingService.OPEN_RECORDING, false) == true) Recorder.opened.value = true
         }
         setContent {
             AlbumTheme {
@@ -159,6 +162,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         intent.dataString?.let { handedBack.value = it }
         sharedIn(intent).takeIf { it.isNotEmpty() }?.let { shared.value = it }
+        if (intent.getBooleanExtra(RecordingService.OPEN_RECORDING, false)) Recorder.opened.value = true
     }
 }
 
@@ -191,6 +195,14 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         if (shared.isNotEmpty()) {
             screen = Screen.Incoming(shared)
             onShared()
+        }
+    }
+    // The recording's notification opens the app on the recording.
+    val openRecording by Recorder.opened.collectAsState()
+    LaunchedEffect(openRecording) {
+        if (openRecording) {
+            screen = Screen.Record
+            Recorder.opened.value = false
         }
     }
     // Asked for the first time something is sent, by whichever screen sends it. The answer changes nothing but
@@ -263,6 +275,10 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         }
         // Its own back handling comes first: leaving a photo, then leaving choosing, then this.
         is Screen.Explore -> ExploreScreen(api, current.baseUrl, at.kind, onBack = { screen = Screen.Home })
+        Screen.Record -> {
+            BackHandler { screen = Screen.Home }
+            RecordScreen(api, onBack = { screen = Screen.Home })
+        }
         else -> HomeScreen(
             api = api,
             baseUrl = current.baseUrl,
@@ -277,6 +293,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             onMore = { screen = Screen.More },
             onSignOut = signOut,
             onExplore = { screen = Screen.Explore(it) },
+            onRecord = { screen = Screen.Record },
         )
     }
 }
@@ -413,6 +430,7 @@ private fun HomeScreen(
     onMore: () -> Unit,
     onSignOut: () -> Unit,
     onExplore: (ExploreKind) -> Unit = {},
+    onRecord: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val queue by UploadQueue.get(context).state.collectAsState()
@@ -476,6 +494,7 @@ private fun HomeScreen(
         summaryOf(queue)?.let { summary ->
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onQueue) { Text(summary) }
         }
+        HomeCard("Record an outing", "Record the route of a walk, a ride or a drive on this phone, then add it to a trip.", onClick = onRecord)
         HomeCard("Show a slideshow on a TV", "Pictures on the television, with this phone as the remote control.", onClick = onSlideshow)
         HomeCard("Settings", "Wi-Fi only, what Android allows the app, and signing out.", onClick = onMore)
     }
