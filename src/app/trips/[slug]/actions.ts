@@ -6,43 +6,23 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireUserOrThrow } from "@/lib/auth/viewer";
 import { fieldErrors, participantsFromForm, tripInputFromForm } from "@/lib/trips/validation";
-import { dayToDateColumn } from "@/lib/time/local-day";
 import { generateToken } from "@/lib/auth/tokens";
 import { enqueue } from "@/lib/jobs/boss";
 import { QUEUES } from "@/lib/jobs/queues";
 import type { TripFormState } from "@/app/trips/new/actions";
 import { levelOf } from "@/lib/visibility/exposure";
-import { canEditContainer, editableMediaIds, NOT_YOUR_CONTAINER } from "@/lib/auth/ownership";
 import { writeContainerDescription } from "@/lib/annotation/container";
-import { handWrittenDescription } from "@/lib/annotation/members-only";
 import { rejudgeFromAction } from "@/lib/annotation/rejudge-notice";
 import { descriptionStaysHelpers } from "@/lib/annotation/helper-text";
-import { deleteTripById } from "@/lib/trips/delete";
-import { uniqueSlug } from "@/lib/trips/slug";
+import { changeTripAddress, deleteTripAs, editableTrip, removePhotosFromTrip, saveTripDetails, setTripCover, tripGone } from "@/lib/arrange/trip";
+import { handWrittenStored } from "@/lib/arrange/common";
 import { NAME_NOT_TO_BE_SHOWN, namesSomebodyRestricted } from "@/lib/people/forget";
 import { albumNameCheck, NAME_CHECKS, nameCheckForTrip, tripNameCheck } from "@/lib/people/name-check";
-import { anyRelaxedRelease, noteRelaxedDescription } from "@/lib/annotation/relaxed-release";
-import { isCoverable } from "@/lib/photos/cover";
+import { noteRelaxedDescription } from "@/lib/annotation/relaxed-release";
 
-/** The trip, where this member may change it: whoever made it, and admins. One being deleted is gone already. */
+/** The trip, where this member may change it: whoever made it, and admins (see lib/arrange/trip). */
 async function loadEditableTrip(slug: string) {
-  const user = await requireUserOrThrow();
-  const trip = await db.trip.findUnique({ where: { slug, deletingAt: null } });
-  if (!trip) throw new Error("Trip not found");
-  if (!canEditContainer(user, trip)) throw new Error(NOT_YOUR_CONTAINER);
-  return trip;
-}
-
-/** A write that found no live trip: it was deleted, or marked for deletion, since it was read. */
-function tripGone(err: unknown): never {
-  if ((err as { code?: string }).code === "P2025") throw new Error("Trip not found");
-  throw err;
-}
-
-/** A description saved by hand, as stored; see `handWrittenDescription`. */
-async function handWrittenStored(before: Parameters<typeof handWrittenDescription>[0], text: string | null | undefined) {
-  const { descriptionMembersOnly, descriptionSharedAt } = await handWrittenDescription(before, text);
-  return { descriptionMembersOnly, descriptionSharedAt };
+  return editableTrip(await requireUserOrThrow(), slug);
 }
 
 const visibilitySchema = z.enum(["PRIVATE", "LINK", "PUBLIC"]);
@@ -55,34 +35,8 @@ export async function updateTrip(slug: string, _prev: TripFormState, fd: FormDat
   const v = parsed.data;
   const chosen = fd.has("visibility") ? visibilitySchema.safeParse(fd.get("visibility")) : null;
   if (chosen && !chosen.success) return { status: "error", message: "Pick who can see this trip." };
-  const visibility = chosen?.data;
-  const changed = visibility !== undefined && visibility !== trip.visibility;
-  const there = participantsFromForm(fd);
-  // Written only while it is not being deleted: a save that read the trip just before the mark must not share it again.
-  await db.trip.update({
-    where: { id: trip.id, deletingAt: null },
-    data: {
-      title: v.title,
-      description: v.description,
-      ...(await handWrittenStored(trip, v.description)),
-      descriptionByHelper: descriptionStaysHelpers(trip, v.description),
-      startDate: dayToDateColumn(v.startDate),
-      endDate: dayToDateColumn(v.endDate),
-      timezone: v.timezone,
-      themeKey: v.themeKey,
-      // A link is minted the first time this trip is shared that way, and dropped whenever it stops being.
-      ...(changed ? { visibility, shareToken: visibility === "LINK" ? (trip.shareToken ?? generateToken()) : null } : {}),
-      // `set` reconciles to exactly what was ticked; a form that never carried the control leaves the list alone.
-      ...(there ? { participants: { set: there.map((id) => ({ id })) } } : {}),
-    },
-  }).catch(tripGone);
-  // Whether a word of its title gives anything away depends on who may open it: judged again in the background.
-  if (changed || v.title !== trip.title) await rejudgeFromAction({ tripId: trip.id });
-  if (changed) {
-    // Bump photo versions so public caches stop matching after a change in exposure.
-    await db.photo.updateMany({ where: { tripId: trip.id }, data: { updatedAt: new Date(), imageVersion: { increment: 1 } } });
-    revalidatePath("/");
-  }
+  const { changed } = await saveTripDetails(trip, v, chosen?.data, participantsFromForm(fd));
+  if (changed) revalidatePath("/");
   revalidatePath(`/trips/${slug}`, "layout");
   redirect(`/trips/${slug}/settings?saved=1`);
 }
@@ -105,22 +59,14 @@ export async function rotateShareToken(slug: string): Promise<void> {
 export async function changeTripSlug(slug: string, fd: FormData): Promise<void> {
   const trip = await loadEditableTrip(slug);
   const wanted = z.string().trim().min(1).max(80).parse(fd.get("slug"));
-  const next = await uniqueSlug(wanted, async (s) => Boolean(await db.trip.findFirst({ where: { slug: s, id: { not: trip.id } }, select: { id: true } })));
-  if (next !== trip.slug) await db.trip.update({ where: { id: trip.id }, data: { slug: next } });
+  const next = await changeTripAddress(trip, wanted);
   revalidatePath("/", "layout");
   redirect(`/trips/${next}/settings?saved=1`);
 }
 
 /** Choose (or forget) the picture the trip is known by. The cover belongs to the trip, so it is the trip's to set. */
 export async function setCoverPhoto(slug: string, photoId: string | null): Promise<void> {
-  const trip = await loadEditableTrip(slug);
-  if (photoId) {
-    const photo = await db.photo.findFirst({ where: { id: photoId, tripId: trip.id }, select: { status: true, trashedAt: true, width: true } });
-    if (!photo) throw new Error("Photo is not on this trip");
-    // Still processing, failed, or in the trash: there is no picture to lead with.
-    if (!isCoverable(photo)) throw new Error("Only a finished photo can be the cover");
-  }
-  await db.trip.update({ where: { id: trip.id }, data: { coverPhotoId: photoId } });
+  await setTripCover(await loadEditableTrip(slug), photoId);
   revalidatePath(`/trips/${slug}`, "layout");
   revalidatePath("/");
 }
@@ -132,9 +78,7 @@ export async function setCoverPhoto(slug: string, photoId: string | null): Promi
  */
 export async function deleteTrip(slug: string): Promise<void> {
   const trip = await loadEditableTrip(slug);
-  const me = await requireUserOrThrow();
-  if (me.role !== "ADMIN") throw new Error("Only an admin can delete a trip");
-  const done = await deleteTripById(trip.id);
+  const done = await deleteTripAs(await requireUserOrThrow(), trip);
   revalidatePath("/", "layout");
   // A big one is finished by the worker; the Admin page says it is being deleted until then.
   redirect(done === "done" ? "/photos" : "/admin#being-deleted");
@@ -176,19 +120,12 @@ export async function detachExposedFromCollections(slug: string): Promise<void> 
  */
 export async function removeFromTrip(slug: string, photoIds: string[]): Promise<{ removed: number; notYours: number }> {
   const user = await requireUserOrThrow();
-  const trip = await db.trip.findUnique({ where: { slug }, select: { id: true, createdById: true, coverPhotoId: true } });
-  if (!trip) throw new Error("Trip not found");
   const asked = z.array(z.string().min(1)).min(1).max(500).parse(photoIds);
-  const list = canEditContainer(user, trip) ? asked : await editableMediaIds(user, asked);
-  if (!list.length) return { removed: 0, notYours: asked.length };
-  const r = await db.photo.updateMany({ where: { id: { in: list }, tripId: trip.id }, data: { tripId: null, activityId: null, activitySetById: null } });
-  // On no trip, its words are shown at the album's level: what the trip let out under a relaxed check is checked again.
-  if (r.count && (await anyRelaxedRelease())) await rejudgeFromAction({ recheck: {} });
-  // A cover that is no longer on the trip is no cover at all; the album picks one for itself again.
-  if (trip.coverPhotoId && list.includes(trip.coverPhotoId)) await db.trip.update({ where: { id: trip.id }, data: { coverPhotoId: null } });
+  const r = await removePhotosFromTrip(user, slug, asked);
+  if (!r.removed && r.notYours === asked.length) return r;
   revalidatePath(`/trips/${slug}`, "layout");
   revalidatePath("/", "layout");
-  return { removed: r.count, notYours: asked.length - list.length };
+  return r;
 }
 
 /** Long enough to be either: a description somebody writes out, or a note for the helper to build one around. */

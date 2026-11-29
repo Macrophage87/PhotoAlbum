@@ -6,7 +6,7 @@ import type { Viewer } from "@/lib/auth/viewer";
 import { resetTestDb } from "../helpers/reset";
 import { canonicalTimezone, isValidTimezone, normalizedTimezone, photoDay } from "@/lib/time/local-day";
 import { tripInputSchema } from "@/lib/trips/validation";
-import { COMMON_ZONES } from "@/components/trips/TripForm";
+import { COMMON_ZONES } from "@/lib/time/zones";
 import { idsInLocalYear } from "@/lib/photos/page";
 import { searchFacets, searchMedia } from "@/lib/search/query";
 import { inLocalYearSql, localTakenAtSql, tripZoneFixes } from "@/lib/time/local-day-sql";

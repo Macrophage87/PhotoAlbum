@@ -6,50 +6,10 @@ import { ThemePicker } from "./ThemePicker";
 import { confirmExposure, VisibilityChoice, type VisibilitySection } from "./VisibilityChoice";
 import type { TripFormState } from "@/app/trips/new/actions";
 import { WhoWasThere, type Member } from "@/components/people/WhoWasThere";
+import { COMMON_ZONES } from "@/lib/time/zones";
 
 export type TripFormValues = { title: string; description: string; startDate: string; endDate: string; timezone: string; themeKey: string; participants: string[] };
 
-/** The zones offered, under the names Postgres knows them by (see `canonicalTimezone`). */
-export const COMMON_ZONES = [
-  "UTC",
-  "America/New_York",
-  "America/Chicago",
-  "America/Denver",
-  "America/Phoenix",
-  "America/Los_Angeles",
-  "America/Anchorage",
-  "Pacific/Honolulu",
-  "America/Toronto",
-  "America/Vancouver",
-  "America/Mexico_City",
-  "Europe/London",
-  "Europe/Dublin",
-  "Europe/Paris",
-  "Europe/Berlin",
-  "Europe/Madrid",
-  "Europe/Rome",
-  "Europe/Amsterdam",
-  "Europe/Zurich",
-  "Europe/Stockholm",
-  "Europe/Athens",
-  "Europe/Lisbon",
-  "Asia/Tokyo",
-  "Asia/Seoul",
-  "Asia/Shanghai",
-  "Asia/Hong_Kong",
-  "Asia/Singapore",
-  "Asia/Bangkok",
-  "Asia/Kolkata",
-  "Asia/Dubai",
-  "Australia/Sydney",
-  "Australia/Melbourne",
-  "Pacific/Auckland",
-  "Africa/Johannesburg",
-  "America/Sao_Paulo",
-  "America/Argentina/Buenos_Aires",
-  "America/Lima",
-  "America/Santiago",
-];
 
 export function TripForm({ action, initial, submitLabel, visibility, members }: { action: (prev: TripFormState, fd: FormData) => Promise<TripFormState>; initial: TripFormValues; submitLabel: string; visibility?: VisibilitySection; /** The family, so the trip can say who was on it. */ members: Member[] }) {
   const [state, formAction, pending] = useActionState<TripFormState, FormData>(action, { status: "idle" });
