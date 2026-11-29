@@ -1,6 +1,7 @@
 package com.cieply.album
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -196,6 +197,30 @@ class RouteTest {
 
         // With nothing written but the start, it is closed at the start.
         assertEquals(t0, Route.read(Route.startLine(t0))!!.lastAt)
+    }
+
+    @Test
+    fun `a pause the phone made is still known when the file is read again, until it is taken up or paused by hand`() {
+        val begun = Route.startLine(t0) + "\n" + Route.fixLine(Fix(t0 + 1000, 44.0, -68.0)) + "\n"
+        // The member's own pause is not one to carry on from by itself.
+        assertFalse(Route.read(begun + Route.pauseLine(t0 + 5000) + "\n")!!.interrupted)
+
+        val byPhone = begun + Route.autoPauseLine(t0 + 5000) + "\n"
+        val paused = Route.read(byPhone)!!
+        assertEquals(RecordingState.PAUSED, paused.state)
+        assertEquals(5000L, paused.activeMs)
+        assertTrue(paused.interrupted)
+
+        // Paused by hand on top of it: it stays paused, and the time is not counted twice.
+        val byHand = Route.read(byPhone + Route.pauseLine(t0 + 9000) + "\n")!!
+        assertEquals(RecordingState.PAUSED, byHand.state)
+        assertEquals(5000L, byHand.activeMs)
+        assertFalse(byHand.interrupted)
+
+        assertFalse(Route.read(byPhone + Route.resumeLine(t0 + 9000) + "\n")!!.interrupted)
+        assertFalse(Route.read(byPhone + Route.stopLine(t0 + 9000) + "\n")!!.interrupted)
+        // Taken up and cut short again: known again.
+        assertTrue(Route.read(byPhone + Route.resumeLine(t0 + 9000) + "\n" + Route.autoPauseLine(t0 + 12_000) + "\n")!!.interrupted)
     }
 
     @Test

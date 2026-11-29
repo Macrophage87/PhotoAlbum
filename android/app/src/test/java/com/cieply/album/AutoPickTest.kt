@@ -153,4 +153,24 @@ class AutoPickTest {
         assertEquals(AutoState(1, 2, emptyMap()), AutoPick.read("{\"since\":1,\"seen\":2,\"handled\":[]}"))
         assertEquals(AutoState(1, 2, mapOf("good" to 9L)), AutoPick.read("{\"since\":1,\"seen\":2,\"handled\":{\"bad\":\"x\",\"good\":9}}"))
     }
+
+    @Test
+    fun whatTheMemberChoseByHandIsRememberedSoAnEditedCopyIsNotAddedAgain() {
+        val state = AutoPick.start(1000)
+        // One already in the album and one on the queue, both chosen by hand: neither is queued, and both are remembered.
+        val (fresh, next) = AutoPick.plan(
+            state,
+            listOf(Found("a.jpg|10|1100", 1100, "#1@1100"), Found("b.jpg|10|1100", 1100, "#2@1100"), Found("c.jpg|10|1100", 1100, "#3@1100")),
+            setOf("a.jpg|10|1100"),
+            setOf("b.jpg|10|1100"),
+        )
+        assertEquals(listOf("#3@1100"), fresh.map { it.id })
+        assertEquals(setOf("#1@1100", "#2@1100", "#3@1100"), next.handled.keys)
+        // Edited afterwards they are other files to the queue, but the same photos: left alone.
+        val (again, _) = AutoPick.plan(next, listOf(Found("a.jpg|12|1500", 1100, "#1@1100"), Found("b.jpg|12|1500", 1100, "#2@1100")), emptySet(), emptySet())
+        assertTrue(again.isEmpty())
+        // What was in the album from before it was switched on is out of reach, and not remembered.
+        val (_, old) = AutoPick.plan(state, listOf(Found("old.jpg|10|900", 900, "#9@900")), setOf("old.jpg|10|900"), emptySet())
+        assertTrue(old.handled.isEmpty())
+    }
 }

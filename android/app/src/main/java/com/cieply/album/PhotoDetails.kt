@@ -192,9 +192,12 @@ fun AlbumApi.setFavourite(id: String, on: Boolean): Heart = readPhoto { PhotoJso
 
 fun AlbumApi.moveToTrash(id: String, reason: String, note: String): PhotoAnswer = readPhoto { PhotoJson.answer(postJson("${photoPath(id)}/trash", PhotoJson.trashRequest(reason, note))) }
 
-/** The viewer's copy of an item, with the words the album now holds for it. */
+/**
+ * The viewer's copy of an item, with the words the album now holds for it. With no title of its own, the helper's
+ * is the one shown, as the album's lists send it.
+ */
 internal fun withDetails(item: AlbumItem, details: PhotoDetails?): AlbumItem =
-    if (details == null || details.id != item.id) item else item.copy(title = details.title, caption = details.caption)
+    if (details == null || details.id != item.id) item else item.copy(title = details.title ?: details.suggestedTitle, caption = details.caption)
 
 /** Keeps a full-size picture in the phone's own Pictures, in a "Family Album" folder the gallery app shows. */
 object Keep {
@@ -245,7 +248,7 @@ private fun Fact(label: String, value: String?, more: String? = null) {
 
 /**
  * The Details sheet for one item. `onChanged` is told the album's new account of it after each change (a caption,
- * the trash), so the viewer behind can show it without being left.
+ * the favorite heart, the trash), so the viewer behind can show it without being left.
  */
 @Composable
 internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (PhotoDetails) -> Unit, onClose: () -> Unit) {
@@ -327,8 +330,13 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 OutlinedButton(enabled = !busy, onClick = {
                                     val on = !photo.heart.mine
-                                    act({ api.setFavourite(photo.id, on) }) { heart -> answer = shown.copy(photo = photo.copy(heart = heart)) }
-                                }) { Text(if (photo.heart.mine) "♥ One of my favorites" else "♡ Mark as a favorite") }
+                                    act({ api.setFavourite(photo.id, on) }) { heart ->
+                                        // Told to the viewer behind as well, so its own heart stays in step.
+                                        val next = (answer ?: shown).let { it.copy(photo = it.photo.copy(heart = heart)) }
+                                        answer = next
+                                        onChanged(next.photo)
+                                    }
+                                }) { Text(if (photo.heart.mine) "♥ Favorite" else "♡ Favorite") }
                                 Text(PhotoJson.heartLine(photo.heart), style = MaterialTheme.typography.bodySmall)
                             }
                             // With no title of its own, the helper's is shown to read; it is never saved as the photo's title.

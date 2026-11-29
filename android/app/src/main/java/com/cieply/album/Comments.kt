@@ -101,9 +101,19 @@ object CommentJson {
      */
     fun landed(before: CommentThread?, after: CommentThread, text: String): Boolean {
         val had = before?.comments?.map { it.id }?.toSet() ?: emptySet()
-        val words = text.trim()
-        return words.isNotEmpty() && after.comments.any { it.mine && it.id !in had && it.body.trim() == words }
+        val words = cleaned(text)
+        return words.isNotEmpty() && after.comments.any { it.mine && it.id !in had && cleaned(it.body) == words }
     }
+
+    /**
+     * A comment's words as the album keeps them (its cleanComment): Windows and old Mac line ends made plain, other control
+     * characters dropped, three or more line breaks made two, and the ends trimmed.
+     */
+    fun cleaned(text: String): String =
+        text.replace(Regex("\r\n?"), "\n")
+            .filterNot { it.code == 0x7f || (it.code < 0x20 && it != '\n' && it != '\t') }
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
 
     /** "Pat · Tue, Aug 12, 2025 · edited": who, when, and whether it was changed since. */
     fun byline(c: Comment, zone: ZoneId = ZoneId.systemDefault()): String =
@@ -283,7 +293,7 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                             Text(c.body)
                             if (c.canChange) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(enabled = !busy, onClick = { problem = null; editText = c.body; editing = c }) { Text("Edit") }
+                                    TextButton(enabled = !busy, onClick = { problem = null; editText = c.body; editing = c }) { Text("Change") }
                                     TextButton(enabled = !busy, onClick = { deleting = c }) { Text("Delete") }
                                 }
                             }

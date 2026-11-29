@@ -66,7 +66,12 @@ class PhotoDetailsTest {
         val item = AlbumItem("p1", "/t", null, false, true, caption = "Old", title = "T")
         val details = PhotoJson.answer(body).photo
         assertEquals("Lunch", withDetails(item, details).caption)
-        assertNull(withDetails(item, details).title)
+        assertEquals(details.title ?: details.suggestedTitle, withDetails(item, details).title)
+        // With no title of its own, the helper's is kept for the viewer's heading; the photo's own wins when there is one.
+        val suggested = details.copy(title = null, suggestedTitle = "Grandma at the harbor")
+        assertEquals("Grandma at the harbor", withDetails(item, suggested).title)
+        assertEquals("Harbor", withDetails(item, suggested.copy(title = "Harbor")).title)
+        assertNull(withDetails(item, suggested.copy(suggestedTitle = null)).title)
         assertEquals("Old", withDetails(item.copy(id = "p9"), details).caption)
         assertEquals(item, withDetails(item, null))
     }

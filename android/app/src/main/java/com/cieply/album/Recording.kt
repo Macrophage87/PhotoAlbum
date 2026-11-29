@@ -10,11 +10,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,10 +48,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.util.Consumer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -155,6 +163,24 @@ internal fun RecordScreen(api: AlbumApi, onBack: () -> Unit) {
     var problem by remember { mutableStateOf<String?>(null) }
     var explaining by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
+
+    // The notification's Stop opens the app here, to be asked about first: a tap by mistake in the shade must not end
+    // the route. The link is looked at here as well as where the app opens, so it is seen whichever comes first.
+    val askStop by Recorder.askStop.collectAsState()
+    DisposableEffect(context) {
+        val activity = context as? ComponentActivity
+        RecordingService.asksStop(activity?.intent)
+        val listener = Consumer<Intent> { RecordingService.asksStop(it) }
+        activity?.addOnNewIntentListener(listener)
+        onDispose { activity?.removeOnNewIntentListener(listener) }
+    }
+    val stateNow = status?.state
+    LaunchedEffect(askStop, stateNow) {
+        if (askStop && (stateNow == RecordingState.RECORDING || stateNow == RecordingState.PAUSED)) {
+            confirmStop = true
+            Recorder.askStop.value = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { Recorder.load(context) }
@@ -291,6 +317,7 @@ private fun clockOf(ms: Long, zone: ZoneId): String {
 }
 
 /** A stopped recording: how far and how long, then which trip it goes on and what the activity is called. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SendRoute(api: AlbumApi, s: Recorder.Status, capped: Boolean, onDone: () -> Unit) {
     val context = LocalContext.current
@@ -318,9 +345,13 @@ private fun SendRoute(api: AlbumApi, s: Recorder.Status, capped: Boolean, onDone
         onDispose { if (sent) Recorder.discard(context) }
     }
     val tripId = trip?.id
-    LaunchedEffect(tripId) {
+    // Whether a route may be added to the trip is the album's to say; a failed ask can be made again.
+    var outingsProblem by remember { mutableStateOf<String?>(null) }
+    var outingsAgain by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tripId, outingsAgain) {
         outings = null
-        if (tripId != null) outings = routeAsk({ problem = it }) { api.outings(tripId) }
+        outingsProblem = null
+        if (tripId != null) outings = routeAsk({ outingsProblem = it }) { api.outings(tripId) }
     }
 
     val r = recorded
@@ -355,6 +386,7 @@ private fun SendRoute(api: AlbumApi, s: Recorder.Status, capped: Boolean, onDone
             Text("Add it to a trip", fontWeight = FontWeight.Bold)
             Line("Trip", trip?.title ?: "Choose a trip, or make a new one") { choosingTrip = true }
             val found = outings
+            outingsProblem?.let { said -> TryAgain(said) { outingsAgain++ } }
             if (trip != null && found != null && !found.canAdd) {
                 Text("Only whoever made this trip, or an admin, can add a route to it. Choose another trip, or make a new one.", color = Rust)
             }
@@ -367,12 +399,12 @@ private fun SendRoute(api: AlbumApi, s: Recorder.Status, capped: Boolean, onDone
                 modifier = Modifier.fillMaxWidth(),
             )
             Text("What kind of activity?", fontWeight = FontWeight.Bold)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val pick = { k: OutingKind? ->
                     kind = k?.type
                     if (!titleTouched) title = Route.title(k?.label, s.first?.t ?: s.startedAt, zone)
                 }
-                OutlinedButton(onClick = { pick(null) }) { Text(if (kind == null) "✓ Let the album tell" else "Let the album tell") }
+                OutlinedButton(onClick = { pick(null) }) { Text(if (kind == null) "✓ Let the album decide" else "Let the album decide") }
                 for (k in Route.KINDS) OutlinedButton(onClick = { pick(k) }) { Text(if (kind == k.type) "✓ ${k.label}" else k.label) }
             }
             problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
@@ -444,8 +476,10 @@ private fun TripChooser(api: AlbumApi, span: Pair<Long, Long>?, chosen: Trip?, o
     var trips by remember { mutableStateOf<List<Trip>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var making by remember { mutableStateOf(false) }
-    LaunchedEffect(api) {
-        trips = routeAsk({ problem = it }) { api.trips() } ?: emptyList()
+    var again by remember { mutableIntStateOf(0) }
+    LaunchedEffect(api, again) {
+        trips = null
+        trips = routeAsk({ problem = it }) { api.trips() }
     }
     if (making) {
         NewTripDialog(api, span, onMade = { onChoose(it) }, onClose = { making = false })
@@ -457,12 +491,35 @@ private fun TripChooser(api: AlbumApi, span: Pair<Long, Long>?, chosen: Trip?, o
         confirmButton = { OutlinedButton(onClick = onClose) { Text("Back") } },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                problem?.let { said -> item { Text(said, color = Rust, modifier = Modifier.padding(vertical = 8.dp).announced()) } }
                 item { Line("＋ New trip", "Starts on the day of this route.") { making = true } }
                 val list = trips
-                if (list == null) item { Text("Fetching the album's trips…", modifier = Modifier.padding(vertical = 8.dp)) }
-                else items(list, key = { it.id }) { t -> Line(t.title, Helpers.tripDays(t.startDate, t.endDate), chosen?.id == t.id) { onChoose(t) } }
+                val said = problem
+                if (list != null) {
+                    // The trips a route can be added to come first; the others are shown, so nobody wonders where they went.
+                    val (addable, closed) = list.partition { it.canAddRoute }
+                    items(addable, key = { it.id }) { t -> Line(t.title, Helpers.tripDays(t.startDate, t.endDate), chosen?.id == t.id) { onChoose(t) } }
+                    if (closed.isNotEmpty()) {
+                        item { Text("Only whoever made this trip, or an admin, can add a route.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)) }
+                        items(closed, key = { it.id }) { t -> ClosedLine(t.title, Helpers.tripDays(t.startDate, t.endDate)) }
+                    }
+                } else if (said != null) {
+                    item { TryAgain(said) { again++ } }
+                } else {
+                    item { Text("Fetching the album's trips…", modifier = Modifier.padding(vertical = 8.dp)) }
+                }
             }
         },
     )
+}
+
+/** A trip that cannot be chosen: drawn like the others, only faint, and said to be unavailable to a screen reader. */
+@Composable
+private fun ClosedLine(title: String, detail: String) {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).alpha(0.5f).border(1.dp, Navy, RoundedCornerShape(12.dp))
+            .semantics(mergeDescendants = true) { disabled() }.padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(title, fontWeight = FontWeight.Bold, color = Navy)
+        if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall)
+    }
 }

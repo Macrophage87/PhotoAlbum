@@ -64,6 +64,12 @@ class AlbumJsonTest {
     }
 
     @Test
+    fun `a trip says whether this member may add a route to it, and may when the album does not say`() {
+        val body = """{"trips":[{"id":"t1","title":"Acadia","startDate":"2024-08-10","endDate":"2024-08-16","canAddRoute":false},{"id":"t2","title":"The shore","startDate":"2025-07-01","endDate":"2025-07-04","canAddRoute":true},{"id":"t3","title":"Older album","startDate":"2025-07-01","endDate":"2025-07-04"}]}"""
+        assertEquals(listOf(false, true, true), AlbumJson.trips(body).map { it.canAddRoute })
+    }
+
+    @Test
     fun `a YouTube link is sent with its day and its trip, and the answer read`() {
         val sent = org.json.JSONObject(AlbumJson.videoRequest("  https://youtu.be/dQw4w9WgXcQ ", "2025-08-12", "t1"))
         assertEquals("https://youtu.be/dQw4w9WgXcQ", sent.getString("url"))

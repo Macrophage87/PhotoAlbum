@@ -256,7 +256,10 @@ object MapJson {
 
     /** What a screen reader says for the map itself, which it cannot look at. */
     fun mapWords(title: String, tracks: Int, photos: Int): String =
-        "$title, showing ${summary(tracks, photos)}. To see the photos, use the Photos on this map button above. To zoom, use the Zoom in and Zoom out buttons."
+        "$title, showing ${summary(tracks, photos)}. " +
+            // The button is only there when there are photos to open.
+            (if (photos > 0) "To see the photos, use the Photos on this map button above. " else "") +
+            "To zoom, use the Zoom in and Zoom out buttons."
 
     /** "1.2k", as MapLibre and the website label a group. */
     fun countLabel(n: Int): String = when {
@@ -299,7 +302,7 @@ object MapJson {
         if (distanceM == null || distanceM <= 0) return what
         val km = distanceM / 1000
         val miles = distanceM / 1609.344
-        return String.format(java.util.Locale.ROOT, "%s · %.1f km (%.1f miles)", what, km, miles)
+        return String.format(java.util.Locale.ROOT, "%s · %.1f miles (%.1f km)", what, miles, km)
     }
 
     /** "3 routes · 120 photos", as the website says under its map. */
@@ -454,6 +457,7 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
                     loaded == null && wrong != null -> TryAgain(wrong) { again++ }
                     loaded != null && loaded.total == 0 && loaded.trackCount == 0 ->
                         Text("Nothing to put on the map here yet. A photo gets its place from the camera, from a route covering the moment it was taken, or from one a family member sets on the website.")
+                    loaded != null && loaded.total == 0 -> Text("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a route to see what it is.", style = MaterialTheme.typography.bodySmall)
                     loaded != null -> Text("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a photo's pin to see it, or tap a numbered circle to zoom in. Photos on this map opens the photos in the part of the map now showing.", style = MaterialTheme.typography.bodySmall)
                 }
                 if (loaded != null && wrong != null) Text(wrong, color = Rust, modifier = Modifier.announced())

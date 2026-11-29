@@ -148,4 +148,22 @@ class ArrangeTest {
         assertEquals("You changed this trip's details and have not saved them.", Arranging.unsavedLine("trip"))
         assertEquals("You changed this collection's details and have not saved them.", Arranging.unsavedLine("collection"))
     }
+
+    @Test
+    fun `the settings are named for what they are of`() {
+        assertEquals("Trip settings", Arranging.settingsName("trip"))
+        assertEquals("Collection settings", Arranging.settingsName("collection"))
+    }
+
+    @Test
+    fun `an order is only asked about on leaving when photos were moved`() {
+        val items = listOf(OrderItem("i1", "p1", "/t1", null), OrderItem("i2", "p2", "/t2", null))
+        val fetched = items.map { it.itemId }
+        assertFalse(Arranging.orderChanged(fetched, items))
+        assertTrue(Arranging.orderChanged(fetched, Arranging.moved(items, 0, 1)))
+        // Moved and moved back is the order the album has.
+        assertFalse(Arranging.orderChanged(fetched, Arranging.moved(Arranging.moved(items, 0, 1), 1, 0)))
+        // Nothing fetched yet: nothing to save.
+        assertFalse(Arranging.orderChanged(emptyList(), null))
+    }
 }

@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -234,6 +236,15 @@ internal fun AutoUploadSwitch() {
     val context = LocalContext.current
     var on by remember { mutableStateOf(AutoUpload.isOn(context)) }
     var mobileData by remember { mutableStateOf(AutoUpload.mobileData(context)) }
+    // The other switch on this screen, "Add on Wi-Fi only", holds everything back when it is on, whatever is chosen
+    // here. It is looked at again and again, since it is flipped elsewhere on the screen.
+    var wifiOnly by remember { mutableStateOf(Settings.wifiOnly(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            wifiOnly = Settings.wifiOnly(context)
+            delay(500)
+        }
+    }
     var asked by remember { mutableIntStateOf(0) }
     // Switching on asks for what it needs first, and switches on once that is allowed.
     var wanted by remember { mutableStateOf(false) }
@@ -297,7 +308,7 @@ internal fun AutoUploadSwitch() {
             if (!allowed) {
                 Text(
                     if (access != LibraryAccess.ALL) "Android is only letting the app see some photos, so new ones cannot be added by themselves. Allow all photos and videos."
-                    else "Android is not letting the app read the location inside photos, so nothing is added by itself until that is allowed.",
+                    else "Android is not letting the app read the location inside photos, so nothing is added until that is allowed.",
                     color = Rust,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -328,6 +339,9 @@ internal fun AutoUploadSwitch() {
                         else "Off: photos added by themselves wait until this phone is on Wi-Fi. Photos you choose yourself do not wait for this.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    if (wifiOnly) {
+                        Text("\"Photos I choose: add on Wi-Fi only\" below is on, so everything waits for Wi-Fi.", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                    }
                 }
                 Switch(checked = mobileData, onCheckedChange = null)
             }

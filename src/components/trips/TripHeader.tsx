@@ -30,7 +30,7 @@ export function TripHeader({ trip, shareUrl, save, describe, share, downloadUrl 
                 )}
                 {/* A plain link, so the browser saves the zip as it arrives and shows its own progress. */}
                 {downloadUrl && (
-                  <a href={downloadUrl} download className={buttonClasses("secondary", "sm")} title="Saves every photo and clip in this trip to your computer as one zip file">
+                  <a href={downloadUrl} className={buttonClasses("secondary", "sm")} title="Saves every photo and clip in this trip to your computer as one zip file">
                     Download all
                   </a>
                 )}

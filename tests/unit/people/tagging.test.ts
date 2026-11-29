@@ -77,6 +77,20 @@ describe("tagging somebody on a photograph", () => {
     expect(faces[0].box).toEqual([0.6, 0.1, 0.16, 0.22]);
   });
 
+  it("keeps the place somebody pointed at when the same person is tagged again with the whole picture", async () => {
+    await tag({ name: "Grandma Jo" });
+    const person = await db.person.findFirstOrThrow({ where: { name: "Grandma Jo" } });
+    // "They are on this one", with nowhere pointed at, as the app sends it.
+    await tag({ personId: person.id, box: JSON.stringify([0, 0, 1, 1]) });
+    const faces = await db.face.findMany({ where: { photoId } });
+    expect(faces).toHaveLength(1);
+    expect(faces[0].box).toEqual([0.3, 0.2, 0.16, 0.22]);
+    // Somebody not yet tagged on it is still tagged with the whole picture.
+    await tag({ name: "Uncle Ray", box: JSON.stringify([0, 0, 1, 1]) });
+    const ray = await db.face.findFirstOrThrow({ where: { photoId, person: { name: "Uncle Ray" } } });
+    expect(ray.box).toEqual([0, 0, 1, 1]);
+  });
+
   it("is only for the people whose photograph it is", async () => {
     const someoneElse = await db.user.create({ data: { email: "them@example.com", role: "MEMBER" } });
     const theirs = await db.photo.create({ data: { uploaderId: someoneElse.id, originalName: "b.jpg", mimeType: "image/jpeg", storageKey: "b", originalPath: "b/o.jpg", sizeBytes: 1, status: "READY" } });

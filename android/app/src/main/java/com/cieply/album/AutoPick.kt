@@ -55,8 +55,8 @@ object AutoPick {
      * added before automatic sending was switched on.
      */
     fun plan(state: AutoState, found: List<Found>, sent: Set<String>, queued: Set<String>): Pair<List<Found>, AutoState> {
-        val fresh = found
-            .filter { it.addedSeconds >= state.since && it.addedSeconds >= state.lookFrom }
+        val inReach = found.filter { it.addedSeconds >= state.since && it.addedSeconds >= state.lookFrom }
+        val fresh = inReach
             .filter { it.key !in sent && it.key !in queued && it.key !in state.handled && it.id !in state.handled }
             .distinctBy { it.id }
             .distinctBy { it.key }
@@ -64,7 +64,10 @@ object AutoPick {
         val seen = maxOf(state.seen, found.maxOfOrNull { it.addedSeconds } ?: state.seen)
         val keepFrom = maxOf(state.since, seen - SETTLE_SECONDS)
         // Only what a later look could find again is worth remembering: the rest is older than any look reaches.
-        val handled = (state.handled + fresh.associate { it.id to it.addedSeconds }).filterValues { it >= keepFrom }
+        // One the member chose by hand (in the album, or on the queue) is remembered too: edited afterwards it is a
+        // different file to the queue, but the same photo, and is not to be added a second time by itself.
+        val known = inReach.filter { it.key in sent || it.key in queued }
+        val handled = (state.handled + (fresh + known).associate { it.id to it.addedSeconds }).filterValues { it >= keepFrom }
         return fresh to AutoState(state.since, seen, handled)
     }
 

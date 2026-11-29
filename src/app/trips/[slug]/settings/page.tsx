@@ -22,8 +22,8 @@ import { db } from "@/lib/db";
 
 const VISIBILITY = [
   { value: "PRIVATE", label: "Private", help: "Only signed-in family members can see this trip." },
-  { value: "LINK", label: "Anyone with the link", help: "A secret link lets relatives without accounts view everything on this trip: photos, activities and location traces." },
-  { value: "PUBLIC", label: "Public", help: "Anyone can browse this trip without signing in, and it appears on the front page. Location traces show where people were and when." },
+  { value: "LINK", label: "Anyone with the link", help: "A secret link lets relatives without accounts view everything on this trip: photos, activities and routes." },
+  { value: "PUBLIC", label: "Public", help: "Anyone can browse this trip without signing in, and it appears on the front page. Routes show where people were and when." },
 ] as const;
 
 export default async function TripSettingsPage({ params, searchParams }: PageProps<"/trips/[slug]/settings">) {

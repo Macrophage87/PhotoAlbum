@@ -113,6 +113,8 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
     var playing by remember { mutableStateOf(false) }
     var state by remember { mutableStateOf(Player.STATE_IDLE) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // Whether Play has been tapped for this video: until then only the still is drawn.
+    var started by remember(api, path) { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0L) }
     var length by remember { mutableLongStateOf(0L) }
     // Where the seek bar is being dragged to, until it is let go.
@@ -162,17 +164,20 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
     }
 
     Box(modifier) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    // Clear until the first frame comes, so the still stays in view while the clip starts.
-                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                }
-            },
-            update = { view -> view.player = player },
-            modifier = Modifier.fillMaxSize(),
-        )
+        // The player's surface is opaque black on top of the still, so it is only put there once Play has been tapped.
+        if (started) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        // Clear until the first frame comes, so the still stays in view while the clip starts.
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    }
+                },
+                update = { view -> view.player = player },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -189,11 +194,13 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
                                 problem != null -> {
                                     // After a failure the player must be readied again before it can play.
                                     problem = null
+                                    started = true
                                     p.prepare()
                                     p.play()
                                 }
                                 else -> {
                                     // The first Play is what starts fetching the video.
+                                    started = true
                                     if (p.playbackState == Player.STATE_IDLE) p.prepare()
                                     if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
                                     p.play()

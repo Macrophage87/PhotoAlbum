@@ -42,8 +42,8 @@ export class ShareError extends Error {
 const HELP: Record<ShareKind, Record<Visibility, string>> = {
   trip: {
     PRIVATE: "Only signed-in family members can see this trip.",
-    LINK: "A secret link lets relatives without accounts view everything on this trip: photos, activities and location traces.",
-    PUBLIC: "Anyone can browse this trip without signing in, and it appears on the front page. Location traces show where people were and when.",
+    LINK: "A secret link lets relatives without accounts view everything on this trip: photos, activities and routes.",
+    PUBLIC: "Anyone can browse this trip without signing in, and it appears on the front page. Routes show where people were and when.",
   },
   collection: {
     PRIVATE: "Only signed-in family members can see this collection.",
@@ -52,7 +52,7 @@ const HELP: Record<ShareKind, Record<Visibility, string>> = {
   },
   activity: {
     PRIVATE: "Only those who can open the trip can see this activity.",
-    LINK: "A secret link lets anyone holding it see this activity's photos, track and figures, and nothing else of the trip.",
+    LINK: "A secret link lets anyone holding it see this activity's photos, route and figures, and nothing else of the trip.",
     PUBLIC: "",
   },
 };

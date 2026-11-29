@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -463,6 +464,8 @@ private fun EditActivityDialog(api: AlbumApi, page: ActivityPage, onSaved: (Acti
     var busy by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
+        // A tap beside the form does not throw away what has been typed into it.
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("Change this activity") },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -620,7 +623,7 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
             TrackShape(shown.line, Modifier.fillMaxWidth().aspectRatio(1.3f))
             Text("The route, with north at the top. The green dot marked S is where it set off, and the orange dot marked E is where it ended.", style = MaterialTheme.typography.bodySmall)
         } else if (!shown.hasTrack) {
-            Text("This activity has no route. Importing a route file (GPX, FIT or TCX) from a watch or phone app into the trip adds the route and its figures.", style = MaterialTheme.typography.bodySmall)
+            Text("This activity has no route. Importing a route file (GPX, FIT or TCX) from a watch or phone app into the trip adds the route and its figures. On the trip's page, tap More…, then Import a route file.", style = MaterialTheme.typography.bodySmall)
         }
         Text(shown.description ?: if (shown.canEdit) "No description yet. Tap Change to write one." else "No description yet.")
         Text(if (shown.items.size == 1) "1 photo" else "${shown.items.size} photos", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
@@ -740,15 +743,26 @@ private fun firstBytes(input: java.io.InputStream): ByteArray {
  * Sends a picked file to be imported into a trip, and answers with the job to ask after. A GPX, FIT or TCX file is
  * made ready on the phone first, as one shared from another app or fetched from Garmin is (TrackFiles.prepare): heart
  * rate, cadence and power are taken out unless the member chose in Settings to send them, and a TCX file becomes GPX.
- * Anything else (a Google Timeline export) goes as it is, for the album to tell what it is. Blocks: call off the main
- * thread.
+ * Making one ready holds it in memory, so a very large one is refused with a word to use the website; a GPX or FIT
+ * file sent with everything in it needs no making ready, and goes as it is whatever its size. Anything else (a Google
+ * Timeline export) goes as it is too, for the album to tell what it is. Blocks: call off the main thread.
  */
 private fun AlbumApi.importPicked(context: Context, file: PickedFile, tripId: String): String {
     val resolver = context.contentResolver
     val head = resolver.openInputStream(file.uri)?.use { firstBytes(it) } ?: throw AlbumException("The phone would not open that file.")
     val kind = TrackFiles.detect(file.name, resolver.getType(file.uri), head) ?: return importTrack(context, file.uri, file.name, file.bytes, tripId)
-    val bytes = resolver.openInputStream(file.uri)?.use { TrackFiles.readAll(it) } ?: throw AlbumException("The phone would not open that file.")
-    return importPrepared(TrackFiles.prepare(kind, file.name, bytes, Tracks.keepHealth(context)), tripId)
+    val keepHealth = Tracks.keepHealth(context)
+    // Nothing is to be taken out of it or changed: it goes as it is, however large, without being held in memory.
+    if (TrackFiles.sentAsItIs(kind, keepHealth)) return importTrack(context, file.uri, file.name, file.bytes, tripId)
+    if ((file.bytes ?: 0L) > TrackFiles.MOST_PICKED_BYTES) throw TrackFileException(TrackFiles.TOO_LARGE_TO_PREPARE)
+    val ready = try {
+        val bytes = resolver.openInputStream(file.uri)?.use { TrackFiles.readAll(it, TrackFiles.MOST_PICKED_BYTES, TrackFiles.TOO_LARGE_TO_PREPARE) }
+            ?: throw AlbumException("The phone would not open that file.")
+        TrackFiles.prepare(kind, file.name, bytes, keepHealth)
+    } catch (e: OutOfMemoryError) {
+        throw TrackFileException(TrackFiles.TOO_LARGE_TO_PREPARE)
+    }
+    return importPrepared(ready, tripId)
 }
 
 /** How long the phone keeps asking how an import is going. The import itself carries on at the album regardless. */
@@ -826,7 +840,9 @@ internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Un
     val busy = at is Importing.Sending || at is Importing.Reading
 
     AlertDialog(
-        onDismissRequest = onClose,
+        // Not closed by the back button while the file is still on its way, nor by a tap beside it at any time.
+        onDismissRequest = { if (at !is Importing.Sending) onClose() },
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("Import a route file into ${trip.title}") },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -835,8 +851,8 @@ internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Un
                         Text("Choose a route file saved on this phone: a GPX, FIT or TCX file from a watch, bike computer or app such as Garmin Connect, Strava, Komoot or AllTrails, or a Google Timeline export (.json).")
                         Text("Each route file becomes an activity on the trip, with its route, distance, time and climb, and photos taken during it are put on it.")
                         Text(
-                            if (keepHealth) "Heart rate, cadence and power in the file go to the album with it, as chosen in Settings."
-                            else "Heart rate, cadence and power are taken out before the file goes to the album. You can change this in Settings.",
+                            if (keepHealth) "Heart rate, cadence and power in the file go to the album with it, as chosen in Settings, under Advanced."
+                            else "Heart rate, cadence and power are taken out before the file goes to the album. You can change this in Settings, under Advanced.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text("How long it takes: sending the file takes as long as your connection needs. The album then reads it, which is usually under a minute for a route file, and can be several minutes for a large Google export. The album reads one file at a time, so it may wait a little behind someone else's.", style = MaterialTheme.typography.bodySmall)
@@ -890,6 +906,9 @@ internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Un
                 }
             }
         },
-        dismissButton = { OutlinedButton(onClick = onClose) { Text(if (at is Importing.Reading) "Close (the import carries on)" else "Close") } },
+        dismissButton = {
+            // Closing while the file is still on its way stops it, so the button says so.
+            OutlinedButton(onClick = onClose) { Text(if (at is Importing.Sending) "Stop sending" else if (at is Importing.Reading) "Close (the import carries on)" else "Close") }
+        },
     )
 }

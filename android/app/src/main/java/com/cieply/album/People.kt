@@ -166,6 +166,16 @@ object PeopleJson {
     fun removeRequest(photoId: String, personId: String): String =
         JSONObject().put("action", "remove").put("photoId", photoId).put("personId", personId).toString()
 
+    /**
+     * Where the next page starts once `removed` of the photos already fetched have gone to the trash: the album
+     * counts pages from the start of the list, so each one gone moves what follows a place earlier. Null when the
+     * place is not a number, and the list has to be fetched afresh instead.
+     */
+    fun nextAfterRemoving(next: String, removed: Int): String? {
+        val n = next.toIntOrNull() ?: return null
+        return (n - removed.coerceAtLeast(0)).coerceAtLeast(0).toString()
+    }
+
     /** One page of somebody's photos: `from` is the `next` the page before gave, null for the first page. */
     fun personPath(personId: String, from: String?): String {
         val id = java.net.URLEncoder.encode(personId, "UTF-8")
@@ -320,7 +330,8 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
         }
     }
     // A page that failed is not asked for again by itself: the "Show more" button below asks.
-    LaunchedEffect(nearEnd, next) { if (nearEnd && next != null && problem == null) loadMore() }
+    // Asked again when a fetch ends too: a page dropped as belonging to the old list is then fetched from the right place.
+    LaunchedEffect(nearEnd, next, loadingMore) { if (nearEnd && next != null && problem == null) loadMore() }
 
     val all = items ?: emptyList()
     val at = viewing
@@ -329,7 +340,18 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
             api, baseUrl, all, at, person.name,
             onClose = { viewing = null },
             // What was changed while looking (words, the trash) is shown in the grid without fetching it all again.
-            onChanged = { changed -> items = all.filterNot { changed[it.id]?.trashed == true }.map { withDetails(it, changed[it.id]) } },
+            onChanged = { changed ->
+                val kept = all.filterNot { changed[it.id]?.trashed == true }
+                items = kept.map { withDetails(it, changed[it.id]) }
+                // The album counts the next page from the start of the list, which is now shorter by what was
+                // trashed: without this, that many photos would be skipped.
+                val removed = all.size - kept.size
+                val from = next
+                if (removed > 0 && from != null) {
+                    val moved = PeopleJson.nextAfterRemoving(from, removed)
+                    if (moved != null) next = moved else { next = null; again++ }
+                }
+            },
         )
         return
     }
@@ -437,6 +459,8 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
     var unplaced by remember { mutableStateOf(false) }
     var choice by remember { mutableStateOf<PersonName?>(null) }
     var fresh by rememberSaveable(photoId) { mutableStateOf("") }
+    // Whose tag is about to be taken off (their id, their name), asked about first.
+    var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(photoId, again) {
         found = askAlbum({ problem = it }) { api.photoPeople(photoId) } ?: found
     }
@@ -489,64 +513,67 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
             )
         },
         text = {
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val wrong = problem
-                if (wrong != null) {
-                    if (now == null) TryAgain(wrong) { again++ } else Text(wrong, color = Rust, modifier = Modifier.announced())
-                }
-                said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
-                if (now == null) {
-                    if (wrong == null) Progress("Asking the album who is in it…")
-                } else when (mode) {
-                    Tagging.LOOKING -> {
-                        if (now.tags.isEmpty()) Text("Nobody is tagged on this photo yet.")
-                        for (tag in now.tags) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (tag.kind == "PET") "${tag.name} (pet)" else tag.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                if (now.canEdit) {
-                                    OutlinedButton(enabled = !busy, onClick = { change("Took ${tag.name} off this photo.") { api.untagOnPhoto(now.photoId, tag.personId) } }) { Text("Take off") }
+            val wrong = problem
+            Column(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (now == null && wrong != null) TryAgain(wrong) { again++ }
+                    if (now == null) {
+                        if (wrong == null) Progress("Asking the album who is in it…")
+                    } else when (mode) {
+                        Tagging.LOOKING -> {
+                            if (now.tags.isEmpty()) Text("Nobody is tagged on this photo yet.")
+                            for (tag in now.tags) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (tag.kind == "PET") "${tag.name} (pet)" else tag.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    if (now.canEdit) {
+                                        OutlinedButton(enabled = !busy, onClick = { removing = tag.personId to tag.name }) { Text("Take off") }
+                                    }
+                                }
+                            }
+                            if (now.canEdit) {
+                                Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PERSON }) { Text("＋ Tag somebody") }
+                                OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PET }) { Text("＋ Tag a pet") }
+                            } else {
+                                Text("Only the family member who added this photo, or an admin, can change who is tagged on it.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Tagging.PERSON -> {
+                            Text(
+                                when {
+                                    placed != null -> "Tap again to move the box, then say who it is."
+                                    unplaced -> "They will be tagged without a box. Say who it is below."
+                                    else -> "Tap the picture where they are. If that is hard to do, choose “Tag without marking where”."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            TagPicture(api, now, placed) { x, y -> placed = PeopleJson.boxAround(x, y); unplaced = false }
+                            if (placed == null && !unplaced) {
+                                OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { unplaced = true }) { Text("Tag without marking where") }
+                            }
+                            if (placed != null || unplaced) {
+                                // The people the album already knows come first: most tags are of one of them.
+                                for (p in now.people) Line(p.name, "", choice?.id == p.id) { choice = p }
+                                Line("Somebody new", "Type their name below.", choice == null) { choice = null }
+                                if (choice == null) {
+                                    OutlinedTextField(
+                                        value = fresh,
+                                        onValueChange = { fresh = it.take(PeopleJson.MOST_LETTERS) },
+                                        label = { Text("Their name") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
                                 }
                             }
                         }
-                        if (now.canEdit) {
-                            Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PERSON }) { Text("＋ Tag somebody") }
-                            OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PET }) { Text("＋ Tag a pet") }
-                        } else {
-                            Text("Only the family member who added this photo, or an admin, can change who is tagged on it.", style = MaterialTheme.typography.bodySmall)
+                        Tagging.PET -> {
+                            if (now.pets.isEmpty()) Text("No pets yet. Add one on the People page of the album's website.")
+                            for (p in now.pets) Line(p.name, "", choice?.id == p.id) { choice = p }
                         }
-                    }
-                    Tagging.PERSON -> {
-                        Text(
-                            when {
-                                placed != null -> "Tap again to move the box, then say who it is."
-                                unplaced -> "They will be tagged without a box. Say who it is below."
-                                else -> "Tap the picture where they are. If that is hard to do, choose “Tag without marking where”."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        TagPicture(api, now, placed) { x, y -> placed = PeopleJson.boxAround(x, y); unplaced = false }
-                        if (placed == null && !unplaced) {
-                            OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { unplaced = true }) { Text("Tag without marking where") }
-                        }
-                        if (placed != null || unplaced) {
-                            Line("Somebody new", "Type their name below.", choice == null) { choice = null }
-                            if (choice == null) {
-                                OutlinedTextField(
-                                    value = fresh,
-                                    onValueChange = { fresh = it.take(PeopleJson.MOST_LETTERS) },
-                                    label = { Text("Their name") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            for (p in now.people) Line(p.name, "", choice?.id == p.id) { choice = p }
-                        }
-                    }
-                    Tagging.PET -> {
-                        if (now.pets.isEmpty()) Text("No pets yet. Add one on the People page of the album's website.")
-                        for (p in now.pets) Line(p.name, "", choice?.id == p.id) { choice = p }
                     }
                 }
+                // Kept out of the part that scrolls, so what went wrong, or what was done, is seen beside the buttons.
+                if (now != null && wrong != null) Text(wrong, color = Rust, modifier = Modifier.announced())
+                said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
             }
         },
         confirmButton = {
@@ -579,4 +606,19 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
             if (mode != Tagging.LOOKING) OutlinedButton(enabled = !busy, onClick = { looking() }) { Text("Back") }
         },
     )
+    val off = removing
+    if (off != null && now != null) {
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Take ${off.second} off this photo?") },
+            text = { Text("${off.second} will no longer be named on this photo. Nothing else changes, and they can be tagged again.") },
+            confirmButton = {
+                Button(onClick = {
+                    removing = null
+                    change("Took ${off.second} off this photo.") { api.untagOnPhoto(now.photoId, off.first) }
+                }) { Text("Take off") }
+            },
+            dismissButton = { OutlinedButton(onClick = { removing = null }) { Text("Keep the tag") } },
+        )
+    }
 }

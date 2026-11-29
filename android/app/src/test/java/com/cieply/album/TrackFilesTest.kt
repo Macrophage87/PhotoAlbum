@@ -182,6 +182,70 @@ class TrackFilesTest {
     }
 
     @Test
+    fun `a segment lap, a split summary, a pool length and all-day monitoring lose their health values and keep the rest`() {
+        val w = FitWriter()
+        // segment_lap (142): timestamp, total_distance (9, uint32), avg_heart_rate (15), max_heart_rate (16), avg_cadence (17),
+        // max_cadence (18), avg_power (19, uint16), max_power (20, uint16), name (29, string), normalized_power (30, uint16),
+        // left_right_balance (31, uint16), total_work (33, uint32), time_in_hr_zone (49, uint32), time_in_cadence_zone (51),
+        // time_in_power_zone (52), min_heart_rate (55), torque effectiveness and pedal smoothness (59-63, uint8),
+        // avg/max_fractional_cadence (66, 67, uint8)
+        w.define(0, 142, listOf(
+            Triple(253, 4, 0x86), Triple(9, 4, 0x86), Triple(15, 1, 0x02), Triple(16, 1, 0x02), Triple(17, 1, 0x02), Triple(18, 1, 0x02),
+            Triple(19, 2, 0x84), Triple(20, 2, 0x84), Triple(29, 2, 0x07), Triple(30, 2, 0x84), Triple(31, 2, 0x84), Triple(33, 4, 0x86),
+            Triple(49, 4, 0x86), Triple(51, 4, 0x86), Triple(52, 4, 0x86), Triple(55, 1, 0x02),
+            Triple(59, 1, 0x02), Triple(60, 1, 0x02), Triple(61, 1, 0x02), Triple(62, 1, 0x02), Triple(63, 1, 0x02), Triple(66, 1, 0x02), Triple(67, 1, 0x02),
+        ))
+        w.message(0x00, 1, 2, 3, 4, 5, 6, 7, 8, 150, 170, 80, 95, 200, 0, 250, 1, 0x41, 0, 210, 0, 50, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 110, 70, 71, 20, 21, 22, 5, 6)
+        val lap = Fit.strip(w.file())
+        assertEquals(
+            listOf(1, 2, 3, 4, 5, 6, 7, 8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x41, 0) + List(2 + 2 + 4 + 4 + 4 + 4 + 1 + 5 + 2) { 0xFF },
+            lastMessage(lap, 46),
+        )
+        assertTrue(crcOk(lap))
+
+        // split_summary (313): message_index, total_distance (5, uint32), avg_heart_rate (10), max_heart_rate (11), total_calories (13, uint32)
+        val s = FitWriter()
+        s.define(0, 313, listOf(Triple(254, 2, 0x84), Triple(5, 4, 0x86), Triple(10, 1, 0x02), Triple(11, 1, 0x02), Triple(13, 4, 0x86)))
+        s.message(0x00, 1, 0, 5, 6, 7, 8, 150, 170, 4, 3, 2, 1)
+        assertEquals(listOf(1, 0, 5, 6, 7, 8, 0xFF, 0xFF, 4, 3, 2, 1), lastMessage(Fit.strip(s.file()), 12))
+
+        // length (101): timestamp, total_strokes (5, uint16), avg_swimming_cadence (9, uint8), respiration rates (22, 23 uint16; 24, 25 uint8)
+        val l = FitWriter()
+        l.define(0, 101, listOf(Triple(253, 4, 0x86), Triple(5, 2, 0x84), Triple(9, 1, 0x02), Triple(22, 2, 0x84), Triple(23, 2, 0x84), Triple(24, 1, 0x02), Triple(25, 1, 0x02)))
+        l.message(0x00, 1, 2, 3, 4, 18, 0, 30, 1, 1, 2, 2, 14, 16)
+        assertEquals(listOf(1, 2, 3, 4, 18, 0) + List(7) { 0xFF }, lastMessage(Fit.strip(l.file()), 13))
+
+        // monitoring (55): timestamp, distance (2, uint32), heart_rate (27, uint8)
+        val m = FitWriter()
+        m.define(0, 55, listOf(Triple(253, 4, 0x86), Triple(2, 4, 0x86), Triple(27, 1, 0x02)))
+        m.message(0x00, 1, 2, 3, 4, 5, 6, 7, 8, 61)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 0xFF), lastMessage(Fit.strip(m.file()), 9))
+    }
+
+    @Test
+    fun `weight, blood pressure and the health snapshot's blood oxygen are blanked whole`() {
+        // weight_scale (30): timestamp, weight (0, uint16), percent_fat (1, uint16), bmi (13, uint16)
+        val w = FitWriter()
+        w.define(0, 30, listOf(Triple(253, 4, 0x86), Triple(0, 2, 0x84), Triple(1, 2, 0x84), Triple(13, 2, 0x84)))
+        w.message(0x00, 1, 2, 3, 4, 0x10, 0x1F, 0x20, 0x03, 0xF0, 0x00)
+        assertEquals(listOf(1, 2, 3, 4) + List(6) { 0xFF }, lastMessage(Fit.strip(w.file()), 10))
+
+        // blood_pressure (51): timestamp, systolic (0, uint16), diastolic (1, uint16), heart_rate (6, uint8)
+        val b = FitWriter()
+        b.define(0, 51, listOf(Triple(253, 4, 0x86), Triple(0, 2, 0x84), Triple(1, 2, 0x84), Triple(6, 1, 0x02)))
+        b.message(0x00, 1, 2, 3, 4, 120, 0, 80, 0, 64)
+        assertEquals(listOf(1, 2, 3, 4) + List(5) { 0xFF }, lastMessage(Fit.strip(b.file()), 9))
+
+        // hsa_spo2_data (305): timestamp, processing_interval (0, uint16), reading_spo2 (1, uint8), confidence (2, uint8)
+        val o = FitWriter()
+        o.define(0, 305, listOf(Triple(253, 4, 0x86), Triple(0, 2, 0x84), Triple(1, 1, 0x02), Triple(2, 1, 0x02)))
+        o.message(0x00, 1, 2, 3, 4, 60, 0, 97, 3)
+        val after = Fit.strip(o.file())
+        assertEquals(listOf(1, 2, 3, 4) + List(4) { 0xFF }, lastMessage(after, 8))
+        assertTrue(crcOk(after))
+    }
+
+    @Test
     fun `a developer field is blanked with its own type's no value when the file says its type`() {
         val w = FitWriter()
         // field_description: developer_data_index 0, field_definition_number 0, fit_base_type_id sint16 (0x83)
@@ -312,8 +376,118 @@ class TrackFilesTest {
         )) {
             assertEquals(point(kept), Gpx.strip(point(kept)))
         }
-        // a tag that is never closed is no element: it goes, and nothing after it is lost
-        assertEquals(point("<b>2</b>"), Gpx.strip(point("<hr><b>2</b>")))
+    }
+
+    @Test
+    fun `a GPX file whose health value or comment is never closed is refused, not sent with the value in it`() {
+        for (damaged in listOf(
+            "<gpxtpx:hr>142<b>2</b>",
+            "<hr>",
+            "<gpxtpx:hr>142<!-- </gpxtpx:hr>",
+            "<gpxtpx:hr><![CDATA[142</gpxtpx:hr>",
+            "<!-- never closed <gpxtpx:hr>142</gpxtpx:hr>",
+            "<desc><![CDATA[never closed</desc><gpxtpx:hr>142</gpxtpx:hr>",
+        )) {
+            try {
+                val out = Gpx.strip(point(damaged))
+                fail("should have been refused: $damaged -> $out")
+            } catch (e: TrackFileException) {
+                assertEquals("Heart rate could not be taken out of this file, so it was not sent.", e.message)
+            }
+        }
+        // Many unclosed tags are refused at the first, without the whole file being searched once for each.
+        val many = "<gpx>" + "<gpxtpx:hr>142".repeat(200_000) + "</gpx>"
+        val started = System.nanoTime()
+        try {
+            Gpx.strip(many)
+            fail("should have been refused")
+        } catch (e: TrackFileException) {
+            // as expected
+        }
+        assertTrue((System.nanoTime() - started) < 5_000_000_000L)
+        try {
+            TrackFiles.prepare(TrackKind.GPX, "cut.gpx", point("<gpxtpx:hr>142").toByteArray(), keepHealth = false)
+            fail("should have been refused")
+        } catch (e: TrackFileException) {
+            // as expected
+        }
+    }
+
+    @Test
+    fun `a GPX file that is not UTF-8 comes through byte for byte, but for the health values`() {
+        val named = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><gpx><trk><name>Zürich – Café Müller ñ</name><trkseg><trkpt lat=\"47.3\" lon=\"8.5\"><time>2025-08-11T10:00:00Z</time><extensions>"
+        val rest = "</extensions></trkpt></trkseg></trk></gpx>"
+        val whole = named + "<gpxtpx:hr>142</gpxtpx:hr>" + rest
+        val bare = named + rest
+        val utf16le = byteArrayOf(0xFF.toByte(), 0xFE.toByte())
+        val utf16be = byteArrayOf(0xFE.toByte(), 0xFF.toByte())
+        val written: List<Pair<ByteArray, ByteArray>> = listOf(
+            whole.toByteArray(Charsets.ISO_8859_1) to bare.toByteArray(Charsets.ISO_8859_1),
+            whole.toByteArray(Charsets.UTF_8) to bare.toByteArray(Charsets.UTF_8),
+            (byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + whole.toByteArray(Charsets.UTF_8)) to (byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + bare.toByteArray(Charsets.UTF_8)),
+            whole.toByteArray(charset("windows-1252")) to bare.toByteArray(charset("windows-1252")),
+            (utf16le + whole.toByteArray(Charsets.UTF_16LE)) to (utf16le + bare.toByteArray(Charsets.UTF_16LE)),
+            (utf16be + whole.toByteArray(Charsets.UTF_16BE)) to (utf16be + bare.toByteArray(Charsets.UTF_16BE)),
+            whole.toByteArray(Charsets.UTF_16LE) to bare.toByteArray(Charsets.UTF_16LE),
+            whole.toByteArray(Charsets.UTF_16BE) to bare.toByteArray(Charsets.UTF_16BE),
+        )
+        for ((before, after) in written) {
+            // sent with everything: not a byte changed
+            assertArrayEquals(before, TrackFiles.prepare(TrackKind.GPX, "z.gpx", before, keepHealth = true).bytes)
+            // stripped: the heart rate gone, and every other byte as it was
+            assertArrayEquals(after, TrackFiles.prepare(TrackKind.GPX, "z.gpx", before, keepHealth = false).bytes)
+            // nothing to take out: not a byte changed
+            assertArrayEquals(after, TrackFiles.prepare(TrackKind.GPX, "z.gpx", after, keepHealth = false).bytes)
+            assertEquals(TrackKind.GPX, TrackFiles.detect(null, null, before.copyOf(minOf(before.size, 4096))))
+        }
+        // bytes that are no text at all in any encoding still come back as they were
+        val odd = "<gpx><name>".toByteArray() + byteArrayOf(0x80.toByte(), 0xC3.toByte(), 0x28, 0xFF.toByte(), 0x00) + "</name></gpx>".toByteArray()
+        assertArrayEquals(odd, TrackFiles.prepare(TrackKind.GPX, "odd.gpx", odd, keepHealth = false).bytes)
+    }
+
+    @Test
+    fun `a TCX file is read in the encoding it declares`() {
+        fun doc(encoding: String?) = "<?xml version=\"1.0\"" + (if (encoding != null) " encoding=\"$encoding\"" else "") + "?><TrainingCenterDatabase><Courses><Course><Name>Zürich Café</Name><Track>" +
+            "<Trackpoint><Time>2025-08-11T10:00:00Z</Time><Position><LatitudeDegrees>47.3</LatitudeDegrees><LongitudeDegrees>8.5</LongitudeDegrees></Position></Trackpoint></Track></Course></Courses></TrainingCenterDatabase>"
+        val written = listOf(
+            doc("ISO-8859-1").toByteArray(Charsets.ISO_8859_1),
+            doc("windows-1252").toByteArray(charset("windows-1252")),
+            doc("UTF-8").toByteArray(Charsets.UTF_8),
+            doc(null).toByteArray(Charsets.UTF_8),
+            doc("no-such-encoding").toByteArray(Charsets.UTF_8),
+            byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + doc("UTF-8").toByteArray(Charsets.UTF_8),
+            byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + doc("UTF-16").toByteArray(Charsets.UTF_16LE),
+            byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + doc("UTF-16").toByteArray(Charsets.UTF_16BE),
+        )
+        for (bytes in written) {
+            val out = String(TrackFiles.prepare(TrackKind.TCX, "z.tcx", bytes, keepHealth = false).bytes, Charsets.UTF_8)
+            assertTrue(out, out.contains("<trk><name>Zürich Café</name>"))
+            assertTrue(out, out.startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"))
+        }
+    }
+
+    @Test
+    fun `a TCX file written with a prefix on every tag keeps its heart rate when that is chosen`() {
+        val prefixed = "<ns:TrainingCenterDatabase xmlns:ns=\"http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2\"><ns:Activities><ns:Activity Sport=\"Running\"><ns:Lap><ns:Track>" +
+            "<ns:Trackpoint><ns:Time>2025-08-11T10:00:00Z</ns:Time><ns:Position><ns:LatitudeDegrees>44.3</ns:LatitudeDegrees><ns:LongitudeDegrees>-68.2</ns:LongitudeDegrees></ns:Position>" +
+            "<ns:HeartRateBpm><ns:Value>151</ns:Value></ns:HeartRateBpm></ns:Trackpoint></ns:Track></ns:Lap></ns:Activity></ns:Activities></ns:TrainingCenterDatabase>"
+        assertTrue(Tcx.toGpx(prefixed, "run", keepHealth = true).contains("<gpxtpx:hr>151</gpxtpx:hr>"))
+        assertFalse(Tcx.toGpx(prefixed, "run", keepHealth = false).contains("151"))
+    }
+
+    @Test
+    fun `only a file that has to be made ready is held in memory, up to the most the phone will make ready`() {
+        assertTrue(TrackFiles.sentAsItIs(TrackKind.GPX, keepHealth = true))
+        assertTrue(TrackFiles.sentAsItIs(TrackKind.FIT, keepHealth = true))
+        assertFalse(TrackFiles.sentAsItIs(TrackKind.TCX, keepHealth = true))
+        for (kind in TrackKind.values()) assertFalse(TrackFiles.sentAsItIs(kind, keepHealth = false))
+        assertEquals(10, TrackFiles.readAll(java.io.ByteArrayInputStream(ByteArray(10)), 10, "too large").size)
+        try {
+            TrackFiles.readAll(java.io.ByteArrayInputStream(ByteArray(11)), 10, TrackFiles.TOO_LARGE_TO_PREPARE)
+            fail("more than the most allowed")
+        } catch (e: TrackFileException) {
+            assertEquals("This file is too large to make ready on the phone. Import it on the website instead.", e.message)
+        }
     }
 
     private val tcx = """<?xml version="1.0" encoding="UTF-8"?>
@@ -492,6 +666,10 @@ class TrackFilesTest {
         assertEquals("t2", TrackFiles.tripFor(trips, "2025-08-16")?.id)
         assertEquals("t1", TrackFiles.tripFor(trips, "2025-04-01")?.id)
         assertNull(TrackFiles.tripFor(trips, "2025-05-01"))
+        // a trip the member may not add a route to is not suggested; one they may, on the same days, is
+        val theirs = Trip("t9", "Somebody else's", "2025-08-01", "2025-08-31", canAddRoute = false)
+        assertNull(TrackFiles.tripFor(listOf(theirs), "2025-08-12"))
+        assertEquals("t2", TrackFiles.tripFor(listOf(theirs) + trips, "2025-08-12")?.id)
     }
 
     @Test

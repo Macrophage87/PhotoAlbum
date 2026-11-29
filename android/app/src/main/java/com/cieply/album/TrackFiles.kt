@@ -58,6 +58,14 @@ object TrackFiles {
      */
     const val MOST_BYTES = 20L * 1024 * 1024
 
+    /**
+     * The most a file picked on the phone may be when it has to be made ready here (heart rate taken out, or a TCX
+     * file turned into GPX), which holds it in memory several times over. The website takes larger ones.
+     */
+    const val MOST_PICKED_BYTES = 64L * 1024 * 1024
+
+    const val TOO_LARGE_TO_PREPARE = "This file is too large to make ready on the phone. Import it on the website instead."
+
     // ---- What a file is ----
 
     /**
@@ -66,7 +74,9 @@ object TrackFiles {
      */
     fun detect(name: String?, mime: String?, head: ByteArray): TrackKind? {
         if (head.size >= 12 && String(head, 8, 4, Charsets.US_ASCII) == ".FIT") return TrackKind.FIT
-        val text = String(head, 0, minOf(head.size, 4096), Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        // An even number of bytes, so that a UTF-16 file's last letter is not cut in half.
+        val most = minOf(head.size, 4096) and 1.inv()
+        val text = String(head, 0, if (utf16(head) != null) most else minOf(head.size, 4096), utf16(head)?.first ?: Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         if (text.startsWith("<")) {
             if (Regex("<(?:[\\w.-]+:)?gpx[\\s>]", RegexOption.IGNORE_CASE).containsMatchIn(text)) return TrackKind.GPX
             if (Regex("<(?:[\\w.-]+:)?TrainingCenterDatabase[\\s>]").containsMatchIn(text)) return TrackKind.TCX
@@ -103,8 +113,15 @@ object TrackFiles {
         }
     }
 
-    /** All of a file, up to the most any activity's file could be. */
-    fun readAll(input: java.io.InputStream): ByteArray {
+    /** Whether a file of this kind goes to the album just as it is, so that it need not be held in memory at all. */
+    fun sentAsItIs(kind: TrackKind, keepHealth: Boolean): Boolean = keepHealth && kind != TrackKind.TCX
+
+    /** All of a file, up to the most any activity's file could be (or `most`, and then `tooLarge` is what is said). */
+    fun readAll(
+        input: java.io.InputStream,
+        most: Long = MOST_BYTES,
+        tooLarge: String = "This file is far larger than any activity's route file, so it was not opened.",
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(64 * 1024)
         var total = 0L
@@ -112,7 +129,7 @@ object TrackFiles {
             val n = input.read(buffer)
             if (n < 0) break
             total += n
-            if (total > MOST_BYTES) throw TrackFileException("This file is far larger than any activity's route file, so it was not opened.")
+            if (total > most) throw TrackFileException(tooLarge)
             out.write(buffer, 0, n)
         }
         return out.toByteArray()
@@ -122,17 +139,60 @@ object TrackFiles {
      * The file as it goes to the album. Unless the member has chosen to send them, heart rate, cadence and power are
      * taken out first: the album keeps the file, and these say more about somebody's body than about where the family
      * went. A file they cannot be taken out of is not sent at all, rather than sent with them.
+     *
+     * A GPX file is not always UTF-8 (older programs write ISO-8859-1, some Windows ones UTF-16), and its place names
+     * must come through as they were. So one sent with everything in it goes byte for byte; one that is stripped is
+     * read as ISO-8859-1, which gives every byte back as it was (the tags looked for are plain ASCII in every
+     * encoding but UTF-16), or as UTF-16 when it is that, and written back the same way. A TCX file is read in the
+     * encoding it declares, since it is written out anew as UTF-8.
      */
     fun prepare(kind: TrackKind, name: String, bytes: ByteArray, keepHealth: Boolean): PreparedTrack {
         val base = name.substringBeforeLast('.').ifBlank { "route" }
         return when (kind) {
             TrackKind.FIT -> PreparedTrack("$base.fit", if (keepHealth) bytes else Fit.strip(bytes), "fit")
-            TrackKind.GPX -> {
-                val text = String(bytes, Charsets.UTF_8)
-                PreparedTrack("$base.gpx", (if (keepHealth) text else Gpx.strip(text)).toByteArray(Charsets.UTF_8), "gpx")
-            }
-            TrackKind.TCX -> PreparedTrack("$base.gpx", Tcx.toGpx(String(bytes, Charsets.UTF_8), base, keepHealth).toByteArray(Charsets.UTF_8), "gpx")
+            TrackKind.GPX -> PreparedTrack("$base.gpx", if (keepHealth) bytes else stripGpx(bytes), "gpx")
+            TrackKind.TCX -> PreparedTrack("$base.gpx", Tcx.toGpx(xmlText(bytes), base, keepHealth).toByteArray(Charsets.UTF_8), "gpx")
         }
+    }
+
+    /** UTF-16 as these bytes are written (which end first, and whether a mark says so), or null when they are not UTF-16. */
+    private fun utf16(bytes: ByteArray): Pair<java.nio.charset.Charset, Boolean>? {
+        if (bytes.size < 2) return null
+        val a = bytes[0].toInt() and 0xFF
+        val b = bytes[1].toInt() and 0xFF
+        return when {
+            a == 0xFE && b == 0xFF -> Charsets.UTF_16BE to true
+            a == 0xFF && b == 0xFE -> Charsets.UTF_16LE to true
+            // No mark, but "<" written as two bytes.
+            a == 0x00 && b == 0x3C -> Charsets.UTF_16BE to false
+            a == 0x3C && b == 0x00 -> Charsets.UTF_16LE to false
+            else -> null
+        }
+    }
+
+    private fun stripGpx(bytes: ByteArray): ByteArray {
+        val wide = utf16(bytes) ?: return Gpx.strip(String(bytes, Charsets.ISO_8859_1)).toByteArray(Charsets.ISO_8859_1)
+        val (charset, marked) = wide
+        val skip = if (marked) 2 else 0
+        val out = Gpx.strip(String(bytes, skip, bytes.size - skip, charset)).toByteArray(charset)
+        return if (marked) bytes.copyOf(2) + out else out
+    }
+
+    /** An XML file's text, read in the encoding it declares: UTF-8 when it declares none, or one this phone does not know. */
+    internal fun xmlText(bytes: ByteArray): String {
+        utf16(bytes)?.let { (charset, marked) ->
+            val skip = if (marked) 2 else 0
+            return String(bytes, skip, bytes.size - skip, charset)
+        }
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        val head = String(bytes, 0, minOf(bytes.size, 200), Charsets.ISO_8859_1)
+        val declared = Regex("^\\s*<\\?xml[^>]*?\\bencoding\\s*=\\s*[\"']([\\w.:-]+)[\"']").find(head)?.groupValues?.get(1)
+        val charset = try {
+            if (declared == null) Charsets.UTF_8 else java.nio.charset.Charset.forName(declared)
+        } catch (e: Exception) {
+            Charsets.UTF_8
+        }
+        return String(bytes, charset)
     }
 
     // ---- The album's answers ----
@@ -167,9 +227,12 @@ object TrackFiles {
             .distinctBy { it.id }
             .sortedByDescending { it.start }
 
-    /** The trip whose days the activity's day falls on, to suggest first; the newest when several do. Null when none does. */
+    /**
+     * The trip whose days the activity's day falls on, to suggest first; the newest when several do. Null when none
+     * does, or when the member may not add a route to the one that does.
+     */
     fun tripFor(trips: List<Trip>, day: String): Trip? =
-        trips.filter { it.startDate.isNotEmpty() && it.endDate.isNotEmpty() && it.startDate <= day && day <= it.endDate }
+        trips.filter { it.canAddRoute && it.startDate.isNotEmpty() && it.endDate.isNotEmpty() && it.startDate <= day && day <= it.endDate }
             .maxByOrNull { it.startDate }
 
     // ---- Garmin's answers ----
@@ -316,15 +379,26 @@ object Fit {
         // times in heart rate (57), cadence (59) and power (60) zones, min heart rate, fractional cadence, torque
         // effectiveness, pedal smoothness, respiration rates (136, 137, 147, 148), core temperature (158-160).
         19 to setOf(15, 16, 17, 18, 19, 20, 33, 34, 41, 57, 59, 60, 63, 80, 81, 91, 92, 93, 94, 95, 136, 137, 147, 148, 158, 159, 160),
+        // segment_lap (a Strava-style segment ridden during the activity): avg/max heart rate, avg/max cadence,
+        // avg/max power, normalized power, left_right_balance, total work, times in heart rate (49), cadence (51) and
+        // power (52) zones, min heart rate, torque effectiveness and pedal smoothness (59-63), fractional cadence.
+        142 to setOf(15, 16, 17, 18, 19, 20, 30, 31, 33, 49, 51, 52, 55, 59, 60, 61, 62, 63, 66, 67),
+        // split_summary: avg/max heart rate.
+        313 to setOf(10, 11),
+        // length (one length of a pool): avg_swimming_cadence, respiration rates (22-25).
+        101 to setOf(9, 22, 23, 24, 25),
+        // monitoring (all-day tracking, which also holds steps and distance): heart_rate.
+        55 to setOf(27),
     )
 
     /**
      * Messages blanked whole (but for their time and index): user_profile, zones_target, hr_zone, power_zone,
      * met_zone, hrv, user_metrics, cadence_zone, hr, Garmin's undocumented 140 (where VO2 max is kept),
      * monitoring_hr_data, time_in_zone, stress_level, max_met_data, spo2_data, beat_intervals, respiration_rate, the
-     * health snapshot's stress, respiration, heart rate and body battery, hrv_status_summary, hrv_value and raw_bbi.
+     * health snapshot's stress, respiration, heart rate and body battery, hrv_status_summary, hrv_value and raw_bbi;
+     * and weight_scale (30), blood_pressure (51) and the health snapshot's spo2 (305).
      */
-    private val WHOLE = setOf(3, 7, 8, 9, 10, 78, 79, 131, 132, 140, 211, 216, 227, 229, 269, 290, 297, 306, 307, 308, 314, 370, 371, 372)
+    private val WHOLE = setOf(3, 7, 8, 9, 10, 30, 51, 78, 79, 131, 132, 140, 211, 216, 227, 229, 269, 290, 297, 305, 306, 307, 308, 314, 370, 371, 372)
 
     private const val TIMESTAMP = 253
     private const val MESSAGE_INDEX = 254
@@ -508,7 +582,10 @@ object Gpx {
      */
     private const val NAMES = "hr|heartrate|heart_rate|cad|cadence|runcadence|bikecadence|power|pwr|watts|powerinwatts|bikepower"
     private const val ASIDE = "<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>"
-    private val OPEN = Regex("$ASIDE|<((?:[\\w.-]+:)?(?:$NAMES))(?=[\\s/>])[^>]*>", RegexOption.IGNORE_CASE)
+
+    /** A comment or CDATA section that is opened and never closed: matched only where ASIDE, tried first, did not. */
+    private const val UNCLOSED = "<!--|<!\\[CDATA\\["
+    private val OPEN = Regex("$ASIDE|$UNCLOSED|<((?:[\\w.-]+:)?(?:$NAMES))(?=[\\s/>])[^>]*>", RegexOption.IGNORE_CASE)
 
     fun strip(text: String): String {
         val out = StringBuilder(text.length)
@@ -520,6 +597,7 @@ object Gpx {
             // A comment or a CDATA section between elements (a description written as a web page, say) holds no
             // elements, so it stays as it is.
             if (name.isEmpty()) {
+                if (!open.value.endsWith(">")) throw unreadable()
                 out.append(text, at, open.range.last + 1)
                 at = open.range.last + 1
                 continue
@@ -528,23 +606,27 @@ object Gpx {
             at = open.range.last + 1
             if (open.value.endsWith("/>")) continue
             // Its closing tag, looked for past any comment or CDATA section inside it, whose contents are not tags.
-            // With no closing tag anywhere it was never an element, and only the tag goes.
+            // With no closing tag the file is damaged: where the value ends cannot be told, so the file is refused
+            // rather than sent with the value left in it as loose text.
             val closer = closers.getOrPut(name.lowercase(Locale.ROOT)) {
-                Regex("$ASIDE|</\\s*" + Regex.escape(name) + "\\s*>", RegexOption.IGNORE_CASE)
+                Regex("$ASIDE|$UNCLOSED|</\\s*" + Regex.escape(name) + "\\s*>", RegexOption.IGNORE_CASE)
             }
             var from = at
             while (true) {
-                val next = closer.find(text, from) ?: break
+                val next = closer.find(text, from) ?: throw unreadable()
                 from = next.range.last + 1
                 if (next.value.startsWith("</")) {
                     at = from
                     break
                 }
+                if (!next.value.endsWith(">")) throw unreadable()
             }
         }
         out.append(text, at, text.length)
         return out.toString()
     }
+
+    private fun unreadable() = TrackFileException("Heart rate could not be taken out of this file, so it was not sent.")
 }
 
 /**
@@ -558,6 +640,7 @@ object Tcx {
     private val COURSE = block("Course")
     private val TRACK = block("Track")
     private val POINT = block("Trackpoint")
+    private val HEART = block("HeartRateBpm")
     private val SPORT = Regex("Sport\\s*=\\s*\"([^\"]*)\"")
 
     private fun value(xml: String, tag: String): String? =
@@ -588,7 +671,7 @@ object Tcx {
                     value(p, "AltitudeMeters")?.toDoubleOrNull()?.let { out.append("<ele>").append(it).append("</ele>") }
                     out.append("<time>").append(time).append("</time>")
                     if (keepHealth) {
-                        val hr = value(p.substringAfter("<HeartRateBpm", ""), "Value")?.toDoubleOrNull()
+                        val hr = HEART.find(p)?.let { value(it.groupValues[2], "Value") }?.toDoubleOrNull()
                         val cad = value(p, "Cadence")?.toDoubleOrNull() ?: value(p, "RunCadence")?.toDoubleOrNull()
                         val watts = value(p, "Watts")?.toDoubleOrNull()
                         if (hr != null || cad != null || watts != null) {

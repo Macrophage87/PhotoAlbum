@@ -112,7 +112,7 @@ class MapTest {
     fun `counts and tracks are said plainly`() {
         assertEquals("999", MapJson.countLabel(999))
         assertEquals("12k", MapJson.countLabel(12_400))
-        assertEquals("Walk · 5.2 km (3.2 miles)", MapJson.trackLabel("Walk", "walk.gpx", 5200.0))
+        assertEquals("Walk · 3.2 miles (5.2 km)", MapJson.trackLabel("Walk", "walk.gpx", 5200.0))
         assertEquals("walk.gpx", MapJson.trackLabel(null, "walk.gpx", null))
         assertEquals("1 photo", MapJson.summary(0, 1))
         assertEquals("1 route · 2 photos", MapJson.summary(1, 2))
@@ -141,5 +141,7 @@ class MapTest {
             "Map of Coast, showing 1 route · 2 photos. To see the photos, use the Photos on this map button above. To zoom, use the Zoom in and Zoom out buttons.",
             MapJson.mapWords("Map of Coast", 1, 2),
         )
+        // With no photos there is no such button, so it is not spoken of.
+        assertEquals("Map of Coast, showing 1 route · 0 photos. To zoom, use the Zoom in and Zoom out buttons.", MapJson.mapWords("Map of Coast", 1, 0))
     }
 }

@@ -123,14 +123,15 @@ describe("the weekly email", () => {
     const news = await whatsNew(reader, ago(7), NOW);
     expect(news.trips).toEqual([{ title: "Seaside week", isNew: true, photos: 1 }]);
     expect(news.collections).toEqual([{ title: "Best of the year", isNew: false, photos: 1 }]);
-    // Three on the private trip, one on the linked one, and one added to each of the two collections that are not public.
-    expect(news.familyOnly).toEqual({ photos: 6, newTrips: 2, newCollections: 1 });
+    // Three on the private trip, one on the linked one, and one more that was added to both of the collections that
+    // are not public: it is one photo, so it is counted once.
+    expect(news.familyOnly).toEqual({ photos: 5, newTrips: 2, newCollections: 1 });
     expect(digestLines(news)).toEqual([
       "A new trip: Seaside week, with 1 new photo",
       "Best of the year: 1 photo added",
       "2 new family-only trips",
       "A new family-only collection",
-      "6 new photos in family-only trips and collections",
+      "5 new photos in family-only trips and collections",
     ]);
 
     await sendWeeklyDigests(NOW);
@@ -141,9 +142,25 @@ describe("the weekly email", () => {
       expect(m.html, secret).not.toContain(secret);
       expect(m.subject, secret).not.toContain(secret);
     }
-    expect(m.text).toContain("- 6 new photos in family-only trips and collections");
-    expect(m.html).toContain("<li>6 new photos in family-only trips and collections</li>");
+    expect(m.text).toContain("- 5 new photos in family-only trips and collections");
+    expect(m.html).toContain("<li>5 new photos in family-only trips and collections</li>");
     expect(m.text).toContain("Seaside week");
+  });
+
+  it("counts a photo once when it is on a private trip and was also put in a private collection", async () => {
+    const shut = await trip("shut", maker, { createdAt: ago(30) });
+    const both = await photo({ uploaderId: maker, tripId: shut.id });
+    await photo({ uploaderId: maker, tripId: shut.id });
+    const quiet = await db.collection.create({ data: { slug: "quiet", title: "Quiet", createdById: maker, createdAt: ago(30) } });
+    const linked = await db.collection.create({ data: { slug: "linked", title: "Linked", visibility: "LINK", shareToken: "t", createdById: maker, createdAt: ago(30) } });
+    for (const c of [quiet, linked]) await db.collectionItem.create({ data: { collectionId: c.id, photoId: both.id, addedById: maker, createdAt: ago(1) } });
+    // An older photo newly put in the collection is new there, and is one more.
+    const older = await photo({ uploaderId: maker, createdAt: ago(40) });
+    await db.collectionItem.create({ data: { collectionId: quiet.id, photoId: older.id, addedById: maker, createdAt: ago(1) } });
+
+    const news = await whatsNew(reader, ago(7), NOW);
+    expect(news.familyOnly).toEqual({ photos: 3, newTrips: 0, newCollections: 0 });
+    expect(digestLines(news)).toEqual(["3 new photos in family-only trips and collections"]);
   });
 
   it("still writes to a member when everything new is family-only, and says it in the singular", async () => {

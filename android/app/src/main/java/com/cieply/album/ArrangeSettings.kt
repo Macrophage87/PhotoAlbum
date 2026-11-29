@@ -226,6 +226,12 @@ object Arranging {
         return "$done $rest. ${r.problem ?: "The album could not be reached."} Choose ${if (r.left == 1) "it" else "them"} again to finish."
     }
 
+    /** What the settings are called, in the More list and as the heading: "Trip settings" or "Collection settings". */
+    fun settingsName(kind: String): String = if (kind == "trip") "Trip settings" else "Collection settings"
+
+    /** Whether photos were moved since the order was fetched (`fetched` holds its item ids); nothing fetched is nothing moved. */
+    fun orderChanged(fetched: List<String>, now: List<OrderItem>?): Boolean = now != null && now.map { it.itemId } != fetched
+
     /** What is said on leaving settings with changes not saved. */
     fun unsavedLine(kind: String): String =
         "You changed this ${if (kind == "trip") "trip" else "collection"}'s details and have not saved them."
@@ -355,8 +361,9 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
     var arrangement by remember { mutableStateOf<PlaceSettings?>(null) }
     var open by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
-    // When the album could not say whose this is, Settings is still offered, and says what went wrong with a way to
-    // ask again, rather than silently not being there.
+    // The settings line is always there, for everybody: when the album has not said yet whose this is, or could not,
+    // or it is somebody else's, tapping it says so (with a way to ask again) rather than the line not being there.
+    val settingsName = Arranging.settingsName(show.kind)
     var problem by remember { mutableStateOf<String?>(null) }
     var again by remember { mutableIntStateOf(0) }
     var explaining by remember { mutableStateOf(false) }
@@ -376,7 +383,7 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
     if (explaining) {
         AlertDialog(
             onDismissRequest = { explaining = false },
-            title = { Text("Settings") },
+            title = { Text(settingsName) },
             text = {
                 when {
                     now == null && wrong != null -> TryAgain(wrong) { again++ }
@@ -402,9 +409,8 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
         )
     }
     if (adding) AddFromAlbumDialog(api, show, onAdded = onChanged, onClose = { adding = false })
-    if (now?.canChange == true) OutlinedButton(onClick = { open = true }) { Text("Settings") }
-    else if (now == null && wrong != null) OutlinedButton(onClick = { explaining = true }) { Text("Settings") }
-    OutlinedButton(onClick = { adding = true }) { Text("＋ Add from the album") }
+    Line(settingsName, "Title, dates, cover photo, order, delete.") { if (now?.canChange == true) open = true else explaining = true }
+    Line("Add from the album", "Put photos that are already in the album here as well.") { adding = true }
 }
 
 private enum class Page { MAIN, COVER, ORDER, TAKE_OUT, WHO, ZONE }
@@ -595,7 +601,7 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
     FullScreen({ leave() }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(enabled = !busy, onClick = { leave() }) { Text("‹ Back") }
-            Heading("Settings")
+            Heading(Arranging.settingsName(a.kind))
             said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
             if (!confirmLeave) problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
 
@@ -736,12 +742,47 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
     var busy by remember { mutableStateOf(false) }
     var again by remember { mutableIntStateOf(0) }
     var confirmDates by remember { mutableStateOf(false) }
+    // The order as the album has it, to tell whether anything was moved since.
+    var fetched by remember { mutableStateOf<List<String>>(emptyList()) }
+    var confirmLeave by remember { mutableStateOf(false) }
     LaunchedEffect(a.slug, again) {
         val got = arrangeAsk({ problem = it }) { api.savedOrder(a.slug) }
         if (got != null) {
             order = got.items
+            fetched = got.items.map { it.itemId }
             arranged = got.arranged
         }
+    }
+    fun saveOrder() {
+        val ids = (order ?: emptyList()).map { it.itemId }
+        scope.launchBusy({ busy }, { busy = it }) {
+            val done = arrangeAsk({ problem = it }) { api.saveOrder(a.slug, ids) }
+            if (done != null) {
+                confirmLeave = false
+                onSaved()
+            }
+        }
+    }
+    // Back with photos moved and not saved asks first, rather than quietly dropping the new order.
+    fun leave() {
+        if (busy) return
+        if (Arranging.orderChanged(fetched, order)) confirmLeave = true else onBack()
+    }
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmLeave = false },
+            title = { Text("Save your changes?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("You moved photos, and the new order is not saved yet.")
+                    problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                    Button(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { saveOrder() }) { Text(if (busy) "Saving…" else "Save this order") }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { confirmLeave = false; onBack() }) { Text("Leave without saving") }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { confirmLeave = false }) { Text("Keep editing") }
+                }
+            },
+            confirmButton = {},
+        )
     }
     fun byDate() {
         scope.launchBusy({ busy }, { busy = it }) {
@@ -759,19 +800,19 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
         )
     }
     val list = order ?: emptyList()
-    FullScreen({ if (!busy) onBack() }) {
+    FullScreen({ leave() }) {
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !busy, onClick = onBack) { Text("‹ Back") }
+                        OutlinedButton(enabled = !busy, onClick = { leave() }) { Text("‹ Back") }
                         Heading("Put in order")
                         Text("Move each photo Up or Down a step, or straight to the Top or the Bottom, then tap Save this order. The collection then opens in this order.", style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && list.isNotEmpty(), onClick = { if (arranged) confirmDates = true else byDate() }) { Text("Put in date order and save") }
                         val wrong = problem
                         if (order == null) {
                             if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the order…")
-                        } else if (wrong != null) {
+                        } else if (wrong != null && !confirmLeave) {
                             Text(wrong, color = Rust, modifier = Modifier.announced())
                         }
                     }
@@ -797,13 +838,7 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
             Button(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 enabled = !busy && list.isNotEmpty(),
-                onClick = {
-                    val ids = list.map { it.itemId }
-                    scope.launchBusy({ busy }, { busy = it }) {
-                        val done = arrangeAsk({ problem = it }) { api.saveOrder(a.slug, ids) }
-                        if (done != null) onSaved()
-                    }
-                },
+                onClick = { saveOrder() },
             ) { Text(if (busy) "Saving…" else "Save this order") }
         }
     }

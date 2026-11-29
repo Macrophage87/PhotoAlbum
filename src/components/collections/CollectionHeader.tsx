@@ -31,7 +31,7 @@ export function CollectionHeader({ collection, shareUrl, save, describe, share, 
                 )}
                 {/* A plain link, so the browser saves the zip as it arrives and shows its own progress. */}
                 {downloadUrl && (
-                  <a href={downloadUrl} download className={buttonClasses("secondary", "sm")} title="Saves every photo and clip in this collection to your computer as one zip file">
+                  <a href={downloadUrl} className={buttonClasses("secondary", "sm")} title="Saves every photo and clip in this collection to your computer as one zip file">
                     Download all
                   </a>
                 )}

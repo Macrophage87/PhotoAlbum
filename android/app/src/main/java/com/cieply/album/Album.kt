@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -227,6 +226,7 @@ internal fun NewTripDialog(api: AlbumApi, span: Pair<Long, Long>?, onMade: (Trip
 }
 
 /** Makes an activity on a trip. Its hours start as those of what is being put on it, when anything is. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NewOutingDialog(api: AlbumApi, trip: Trip, kinds: List<OutingKind>, span: Pair<Long, Long>?, onMade: (Outing) -> Unit, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -254,7 +254,8 @@ internal fun NewOutingDialog(api: AlbumApi, trip: Trip, kinds: List<OutingKind>,
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (kinds.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Wraps onto as many rows as it needs, so every kind is in view.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (k in kinds) Chip(k.label, k.type == kind) { kind = k.type }
                     }
                 }
@@ -352,12 +353,14 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
     var trips by remember { mutableStateOf<List<Trip>?>(null) }
     var collections by remember { mutableStateOf<List<CollectionName>?>(null) }
     var outings by remember { mutableStateOf<TripOutings?>(null) }
-    LaunchedEffect(api) {
-        trips = asking({ problem = it }) { api.trips() } ?: emptyList()
-        collections = asking({ if (it != null) problem = it }) { api.collections() } ?: emptyList()
+    // "Try again" asks for whatever could not be fetched once more.
+    var again by remember { mutableIntStateOf(0) }
+    LaunchedEffect(api, again) {
+        trips = asking({ problem = it }) { api.trips() } ?: trips ?: emptyList()
+        collections = asking({ if (it != null) problem = it }) { api.collections() } ?: collections ?: emptyList()
     }
     val tripId = filing.trip?.id
-    LaunchedEffect(tripId) {
+    LaunchedEffect(tripId, again) {
         outings = null
         if (tripId != null) outings = asking({ if (it != null) problem = it }) { api.outings(tripId) } ?: TripOutings(emptyList(), emptyList(), false)
     }
@@ -393,7 +396,7 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
         },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                problem?.let { said -> item { Text(said, color = Rust, modifier = Modifier.padding(vertical = 8.dp)) } }
+                problem?.let { said -> item { Column(Modifier.padding(vertical = 8.dp)) { TryAgain(said) { again++ } } } }
                 when (at) {
                     Choosing.TRIP -> {
                         // A route goes to a trip and becomes an activity of its own there (see Garmin.kt), so a trip it must be.
@@ -404,15 +407,17 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
                         item { Line("＋ New trip") { at = Choosing.NEW_TRIP } }
                         val list = trips
                         if (list == null) item { Text("Fetching the album's trips…", modifier = Modifier.padding(vertical = 8.dp)) }
-                        else listItems(list, key = { it.id }) { t ->
-                            Line(t.title, Helpers.tripDays(t.startDate, t.endDate), trip?.id == t.id) {
+                        // For a route, the trips this member may add one to come first; the others say why not.
+                        else listItems(if (tripOnly) list.sortedByDescending { it.canAddRoute } else list, key = { it.id }) { t ->
+                            val days = Helpers.tripDays(t.startDate, t.endDate)
+                            Line(t.title, if (tripOnly && !t.canAddRoute) "$days · Only whoever made this trip, or an admin, can add a route." else days, trip?.id == t.id) {
                                 onChange(if (trip?.id == t.id) filing else filing.copy(trip = t, outing = null))
                                 at = Choosing.WHERE
                             }
                         }
                     }
                     Choosing.OUTING -> {
-                        item { Line("No activity", "The album files each one by the time it was taken.", filing.outing == null) { onChange(filing.copy(outing = null)); at = Choosing.WHERE } }
+                        item { Line("No activity", "The album puts each one on an activity by the time it was taken.", filing.outing == null) { onChange(filing.copy(outing = null)); at = Choosing.WHERE } }
                         val found = outings
                         when {
                             found == null -> item { Text("Fetching the trip's activities…", modifier = Modifier.padding(vertical = 8.dp)) }
@@ -524,14 +529,28 @@ internal fun Viewer(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf<AlbumItem?>(null) }
-    sending?.let { one -> SendDialog(api, listOf(one), title, onClose = { sending = null }) }
+    sending?.let { one -> SendDialog(api, listOf(one), title, onClose = { _ -> sending = null }) }
     // The Details sheet, and what the album says about an item after a change made there, so the viewer shows it.
     var details by remember { mutableStateOf<AlbumItem?>(null) }
     var changed by remember { mutableStateOf(mapOf<String, PhotoDetails>()) }
-    details?.let { one -> PhotoDetailsDialog(api, one, onChanged = { changed = changed + (it.id to it) }, onClose = { details = null }) }
     // This member's heart on each photo looked at, as the album last said it.
     var hearts by remember { mutableStateOf(mapOf<String, Heart>()) }
     var heartsChanged by remember { mutableStateOf(false) }
+    // Counts the taps on the heart, so that an answer asked for before a tap does not undo it.
+    val heartTaps = remember { intArrayOf(0) }
+    details?.let { one ->
+        PhotoDetailsDialog(
+            api, one,
+            onChanged = {
+                changed = changed + (it.id to it)
+                // The heart can be changed in Details too, and the one here keeps in step with it.
+                val before = hearts[it.id]
+                if (before != null && before.mine != it.heart.mine) heartsChanged = true
+                hearts = hearts + (it.id to it.heart)
+            },
+            onClose = { details = null },
+        )
+    }
     var heartBusy by remember { mutableStateOf(false) }
     var heartProblem by remember { mutableStateOf<String?>(null) }
     val pager = rememberPagerState(initialPage = first.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
@@ -547,7 +566,10 @@ internal fun Viewer(
         if (settledId == null || detailsOpen) return@LaunchedEffect
         delay(250)
         try {
+            val taps = heartTaps[0]
             val heart = withContext(Dispatchers.IO) { api.photoDetails(settledId).photo.heart }
+            // The heart was tapped while this was being asked: what the tap made of it stands, not this older answer.
+            if (heartTaps[0] != taps) return@LaunchedEffect
             val before = hearts[settledId]
             if (before != null && before.mine != heart.mine) heartsChanged = true
             hearts = hearts + (settledId to heart)
@@ -587,6 +609,7 @@ internal fun Viewer(
                         onClick = {
                             val id = item.id
                             val on = !mine
+                            heartTaps[0]++
                             heartBusy = true
                             heartProblem = null
                             scope.launch {
@@ -721,7 +744,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     if (choosingWhere) FilingDialog(api, filing, byDate = false, span = null, onChange = { filing = it }, onClose = { choosingWhere = false })
     if (importingTrack) TrackImportDialog(api, asTrip, onOpen = { importingTrack = false; outingPage = it }, onClose = { importingTrack = false; again++ })
     if (sharingOpen) ShareDialog(api, show.kind, show.slug, outings = outings?.outings ?: emptyList(), onClose = { sharingOpen = false })
-    sendingNow?.let { list -> SendDialog(api, list, show.title, onClose = { sendingNow = null; stopChoosing() }) }
+    sendingNow?.let { list -> SendDialog(api, list, show.title, onClose = { handedOver -> sendingNow = null; if (handedOver) stopChoosing() }) }
     if (makingOuting) {
         NewOutingDialog(api, asTrip, outings?.kinds ?: emptyList(), null, onMade = { makingOuting = false; said = "Made the activity ${it.title}."; again++ }, onClose = { makingOuting = false })
     }
@@ -738,9 +761,8 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     }
                     Line("Show on a TV", "Play these photos as a slideshow on a television.") { moreOpen = false; onTv(show) }
                     Line("Map", "See where these photos were taken.") { moreOpen = false; onMap(show) }
-                    FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ArrangeButtons(api, show, onReopen = onReopen, onGone = onBack, onChanged = { again++ })
-                    }
+                    // Settings and "Add from the album" (see ArrangeSettings.kt) are lines of this list like the others.
+                    ArrangeButtons(api, show, onReopen = onReopen, onGone = onBack, onChanged = { again++ })
                 }
             },
             confirmButton = { OutlinedButton(onClick = { moreOpen = false }) { Text("Close") } },

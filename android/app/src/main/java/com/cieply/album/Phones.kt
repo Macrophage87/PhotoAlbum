@@ -99,7 +99,7 @@ fun AlbumApi.signOutThisPhone(): Boolean {
 
 /** What signing out of this phone takes with it, said before it is done. */
 internal const val SIGN_OUT_CLEARS =
-    "Photos and videos still waiting to be added from this phone will not be added. Adding new photos by itself is turned off. " +
+    "Photos and videos still waiting to be added from this phone will not be added. \"Add new photos by themselves\" is turned off. " +
         "The Garmin key, the Garmin activities waiting here, and any route being recorded are removed from this phone. " +
         "Nothing already in the album is changed, and you can sign in again at any time."
 

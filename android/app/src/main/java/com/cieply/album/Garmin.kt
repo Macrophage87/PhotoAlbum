@@ -320,6 +320,9 @@ fun AlbumApi.importPrepared(track: PreparedTrack, tripId: String): String {
     }
 }
 
+/** How long the phone keeps asking how an import is going. The import itself carries on at the album regardless. */
+private const val SEND_WAIT_MS = 10 * 60_000L
+
 /**
  * Sends one file and waits while the album reads it, telling `progress` how it is going. Answers with how it ended.
  * The album keeps the website's rule: only whoever made the trip, or an admin, may add a route to it.
@@ -328,10 +331,12 @@ private suspend fun sendTrack(api: AlbumApi, track: PreparedTrack, tripId: Strin
     progress("Sending ${track.fileName} to the album…")
     val jobId = withContext(Dispatchers.IO) { api.importPrepared(track, tripId) }
     progress("The album is reading ${track.fileName}. A long activity can take a minute…")
-    // Asked every two seconds for up to five minutes; the album gives up on an import well before an hour. The file
-    // is at the album by now, so a question that goes unanswered (the connection dropped for a moment) is asked
-    // again rather than taken as the import failing. Only the album saying no to the question itself ends it.
-    repeat(150) {
+    // Asked every two seconds for up to ten minutes by the clock (as the import from a picked file is, in
+    // Activities.kt), however long each answer takes to come; the album gives up on an import well before an hour.
+    // The file is at the album by now, so a question that goes unanswered (the connection dropped for a moment) is
+    // asked again rather than taken as the import failing. Only the album saying no to the question itself ends it.
+    val started = System.currentTimeMillis()
+    while (System.currentTimeMillis() - started <= SEND_WAIT_MS) {
         delay(2000)
         val state = try {
             withContext(Dispatchers.IO) { api.importState(jobId) }
@@ -507,6 +512,8 @@ private fun TripChooser(api: AlbumApi, title: String, day: String?, sending: Boo
         return
     }
     val trip = filing.trip
+    // The album would refuse it: said here, before anything is fetched or sent.
+    val mayAdd = trip?.canAddRoute != false
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Add $title to a trip") },
@@ -514,11 +521,12 @@ private fun TripChooser(api: AlbumApi, title: String, day: String?, sending: Boo
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("It becomes an activity on the trip, with its route on the map. Only whoever made the trip, or an admin, can add one.")
                 Line("Trip", trip?.title ?: "Choose a trip") { choosing = true }
+                if (!mayAdd) Text("Only whoever made this trip, or an admin, can add a route. Choose another trip.", color = Rust, modifier = Modifier.announced())
                 // Only the suggestion failed to load: the trip can still be chosen by hand, or the suggestion asked for again.
                 problem?.let { TryAgain(it) { again++ } }
             }
         },
-        confirmButton = { Button(enabled = trip != null && !sending, onClick = { if (trip != null) onSend(trip) }) { Text("Add it to this trip") } },
+        confirmButton = { Button(enabled = trip != null && mayAdd && !sending, onClick = { if (trip != null && mayAdd) onSend(trip) }) { Text("Add it to this trip") } },
         dismissButton = { OutlinedButton(onClick = onClose) { Text("Cancel") } },
     )
 }
@@ -556,7 +564,7 @@ internal fun OutingsScreen(api: AlbumApi, onBack: () -> Unit) {
             scope.launch {
                 said = null
                 val ended = trying({ problem = it }) {
-                    val key = GarminKey(context).read() ?: throw GarminException("The Garmin key is no longer on this phone. Paste it again in Settings.")
+                    val key = GarminKey(context).read() ?: throw GarminException("The Garmin key is no longer on this phone. Paste it again in Settings, under Advanced.")
                     busy = "Fetching ${outing.name} from Garmin…"
                     val (name, bytes) = withContext(Dispatchers.IO) { GarminApi.file(GarminApi.token(key), outing.id) }
                     val kind = TrackFiles.detect(name, null, bytes.copyOf(minOf(bytes.size, 4096))) ?: throw TrackFileException("Garmin's file for this activity is not one the album can read.")
@@ -574,38 +582,45 @@ internal fun OutingsScreen(api: AlbumApi, onBack: () -> Unit) {
         })
     }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                Heading("Garmin activities to add")
-                Text("Your recent Garmin activities. Add each one to the trip it was on, or skip it. Either way it is not offered again.")
-                if (!connected) Text("Garmin is not connected on this phone. Paste your key in Settings.", color = Rust)
-                else if (stored != null && problem == null) Text(stored, color = Rust)
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        // How it is going and how it ended stay above the list, in sight however far down the list has been scrolled.
+        if (busy != null || problem != null || said != null) {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 busy?.let { Progress(it) }
                 problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
                 said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
-                if (connected) {
-                    OutlinedButton(enabled = busy == null, onClick = {
-                        scope.launch {
-                            busy = "Asking Garmin…"
-                            trying({ problem = it }) { withContext(Dispatchers.IO) { GarminApi.check(context) } }
-                            busy = null
-                            again++
-                        }
-                    }) { Text("Ask Garmin now") }
-                }
-                if (list.isEmpty()) Text(if (Tracks.checkedAt(context) == 0L && connected) "Garmin has not been asked yet." else "No activities are waiting to be added.")
             }
         }
-        items(list, key = { it.id }) { outing ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(outing.name, fontWeight = FontWeight.Bold)
-                    Text(TrackFiles.line(outing), style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = busy == null, onClick = { problem = null; choosing = outing }) { Text("Add to a trip") }
-                        OutlinedButton(enabled = busy == null, onClick = { skipping = outing }) { Text("Skip") }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onBack) { Text("‹ Back") }
+                    Heading("Garmin activities to add")
+                    Text("Your recent Garmin activities. Add each one to the trip it was on, or skip it. Either way it is not offered again.")
+                    if (!connected) Text("Garmin is not connected on this phone. Paste your key in Settings, under Advanced.", color = Rust)
+                    else if (stored != null && problem == null) Text(stored, color = Rust)
+                    if (connected) {
+                        OutlinedButton(enabled = busy == null, onClick = {
+                            scope.launch {
+                                busy = "Asking Garmin…"
+                                trying({ problem = it }) { withContext(Dispatchers.IO) { GarminApi.check(context) } }
+                                busy = null
+                                again++
+                            }
+                        }) { Text("Ask Garmin now") }
+                    }
+                    if (list.isEmpty()) Text(if (Tracks.checkedAt(context) == 0L && connected) "Garmin has not been asked yet." else "No activities are waiting to be added.")
+                }
+            }
+            items(list, key = { it.id }) { outing ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(outing.name, fontWeight = FontWeight.Bold)
+                        Text(TrackFiles.line(outing), style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(enabled = busy == null, onClick = { problem = null; choosing = outing }) { Text("Add to a trip") }
+                            OutlinedButton(enabled = busy == null, onClick = { skipping = outing }) { Text("Skip") }
+                        }
                     }
                 }
             }
@@ -725,7 +740,7 @@ internal fun SharedTracksScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Un
                 }
             }
         }
-        if (!Tracks.keepHealth(context)) Text("Heart rate, cadence and power are taken out before the file goes to the album. You can change this in Settings.", style = MaterialTheme.typography.bodySmall)
+        if (!Tracks.keepHealth(context)) Text("Heart rate, cadence and power are taken out before the file goes to the album. You can change this in Settings, under Advanced.", style = MaterialTheme.typography.bodySmall)
         busy?.let { Progress(it) }
         problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
         for (line in results.value) Text(line, modifier = Modifier.announced())
@@ -742,25 +757,67 @@ internal fun SharedTracksScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Un
 object IncomingTracks {
     val pending = mutableStateOf<List<Uri>>(emptyList())
 
+    /** Route file types a share or an "Open with" can come labelled as (the manifest's), besides the catch-alls. */
+    private val ROUTE_TYPES = setOf("application/gpx+xml", "application/gpx", "application/vnd.garmin.tcx+xml", "application/tcx+xml", "application/vnd.ant.fit", "application/fit")
+
+    private val MEDIA_NAMES = setOf(
+        "jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp", "avif", "dng", "tif", "tiff",
+        "mp4", "mov", "m4v", "3gp", "3gpp", "mkv", "webm", "avi", "mpg", "mpeg",
+    )
+
+    private fun isMedia(type: String?): Boolean = type != null && (type.startsWith("image/", ignoreCase = true) || type.startsWith("video/", ignoreCase = true))
+
     /**
-     * Whether this is a file handed over; if so it is kept to be opened, and true is answered. Which of them the app
-     * will in fact open (content:// addresses that are not its own) is decided when they are read (readShared), so
-     * that one it refuses is said on the screen rather than dropped without a word.
+     * Whether one shared item is a photo or a video: by what the app that owns it says its type is, then by its file
+     * name, then (with nobody to ask) by its address being one of the phone's own photo library's.
      */
-    fun take(intent: android.content.Intent?): Boolean {
+    private fun isMedia(context: Context?, uri: Uri): Boolean {
+        if (context != null && uri.scheme == "content") {
+            try {
+                val resolver = context.contentResolver
+                val type = resolver.getType(uri)
+                if (isMedia(type)) return true
+                if (type != null && type.lowercase(java.util.Locale.ROOT) in ROUTE_TYPES) return false
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                if (name != null && name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in MEDIA_NAMES) return true
+            } catch (e: Exception) {
+                // The owner would not say: told by its address below, as far as that goes.
+            }
+        }
+        val path = uri.path ?: ""
+        if (path.substringAfterLast('/').substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in MEDIA_NAMES) return true
+        // The phone's photo library and its photo picker name their items this way.
+        return uri.scheme == "content" && uri.authority?.substringAfterLast('@') == "media" &&
+            (path.contains("/images/") || path.contains("/video/") || path.startsWith("/picker"))
+    }
+
+    /**
+     * Whether this is a route file (or several) handed over; if so they are kept to be opened, and true is answered.
+     * When anything shared is a photo or a video, nothing is kept and false is answered, so that the whole share
+     * goes the photos' way (a gallery shares photos and videos together as "any type", which is no route file).
+     * Which of the files the app will in fact open (content:// addresses that are not its own) is decided when they
+     * are read (readShared), so that one it refuses is said on the screen rather than dropped without a word.
+     *
+     * `context` lets each item's owner be asked what it is, which is the sure way; without it only the share's own
+     * type, the items' file names and the photo library's addresses can tell.
+     */
+    fun take(intent: android.content.Intent?, context: Context? = null): Boolean {
         intent ?: return false
-        val type = intent.type ?: ""
         // Photos and videos have their own way in (MainActivity.sharedIn).
-        if (type.startsWith("image/") || type.startsWith("video/")) return false
+        if (isMedia(intent.type)) return false
         val uris: List<Uri> = when (intent.action) {
             android.content.Intent.ACTION_SEND -> listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, android.content.Intent.EXTRA_STREAM, Uri::class.java))
             android.content.Intent.ACTION_SEND_MULTIPLE -> androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, android.content.Intent.EXTRA_STREAM, Uri::class.java) ?: emptyList()
             // A file opened from a file manager. The sign-in link is a VIEW too, but of the app's own scheme, never a file.
             android.content.Intent.ACTION_VIEW -> listOfNotNull(intent.data)
             else -> emptyList()
-        }.filter { it.scheme == "content" || it.scheme == "file" }.take(MOST_SHARED_FILES + 1)
+        }.filter { it.scheme == "content" || it.scheme == "file" }
         if (uris.isEmpty()) return false
-        pending.value = uris
+        // A share labelled as a route file is one. Anything else ("any type", "a file of some kind") is looked at
+        // item by item, and a single photo or video among them leaves the whole share to the photos' way in.
+        val labelled = (intent.type ?: "").lowercase(java.util.Locale.ROOT) in ROUTE_TYPES
+        if (!labelled && uris.any { isMedia(context, it) }) return false
+        pending.value = uris.take(MOST_SHARED_FILES + 1)
         return true
     }
 }

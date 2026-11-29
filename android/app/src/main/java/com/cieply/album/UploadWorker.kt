@@ -51,7 +51,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 if (held > 0) {
                     // They go when the phone is next on Wi-Fi, without the app being opened.
                     waitForWifi(applicationContext)
-                    Notifier.waiting(applicationContext, held, true)
+                    // What this run could not add is still said, beside what is waiting.
+                    Notifier.waiting(applicationContext, held, true, count(queue, ItemState.FAILED) + count(queue, ItemState.TOO_BIG))
                     return@withContext Result.success()
                 }
                 val inAlbum = count(queue, ItemState.SENT) + count(queue, ItemState.ALREADY)
@@ -91,7 +92,11 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 queue.finish(item.id, ItemState.FAILED, e.message)
             } catch (e: IOException) {
                 // No signal, or it dropped part way. Nothing is wrong with the file: it waits.
-                return@withContext later()
+                if (isStopped || !reachable(api)) return@withContext later()
+                // But one that breaks off time after time while the album can be reached is in some trouble of its
+                // own (changed while it was being read, say). It is set aside, so the files behind it can go.
+                if (queue.stumbled(item.id) < TRIES) return@withContext later()
+                queue.finish(item.id, ItemState.FAILED, "Not added: sending this file broke off $TRIES times, though the album could be reached. It may be damaged, or have been changed while it was being added. You can try it again.")
             } catch (e: SecurityException) {
                 queue.finish(item.id, ItemState.FAILED, "Android no longer lets the app read this file. Allow access to photos and add it again.")
             } catch (e: Exception) {
@@ -103,6 +108,17 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     }
 
     private fun count(queue: UploadQueue, state: ItemState): Int = queue.state.value.items.count { it.state == state }
+
+    /** Whether the album answers at all just now: tells a file's own trouble from having no signal. */
+    private fun reachable(api: AlbumApi): Boolean = try {
+        api.me()
+        true
+    } catch (e: AlbumException) {
+        // It answered, if only to say no.
+        e.status > 0
+    } catch (e: IOException) {
+        false
+    }
 
     /** A video the album takes the kind of, only too big or too long: the member is shown the way round by YouTube. */
     private class TooBig(message: String) : Exception(message)
@@ -128,6 +144,21 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             throw Refused("Not added: Android would not hand over the original, so its location would be lost.")
         }
 
+        // The file as it is now, not as it was when it was queued: one edited since is another size, and the album is
+        // told the size before the file is sent.
+        var bytes = item.bytes
+        var lastModifiedMs = item.lastModifiedMs
+        try {
+            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    if (!cursor.isNull(0)) cursor.getLong(0).takeIf { it > 0 }?.let { bytes = it }
+                    if (!cursor.isNull(1)) cursor.getLong(1).takeIf { it > 0 }?.let { lastModifiedMs = it * 1000 }
+                }
+            }
+        } catch (e: RuntimeException) {
+            // Not a file the library can describe (one from the file chooser, say): what was noted when it was queued stands.
+        }
+
         val mime = context.contentResolver.getType(uri)
         var durationMs: Long? = null
         if (item.video) {
@@ -143,12 +174,14 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 // A length the phone cannot read is left for the album to judge.
             }
         }
-        Helpers.refusal(mime, item.bytes, durationMs, limits)?.let {
-            if (Helpers.needsYouTube(mime, item.bytes, durationMs, limits)) throw TooBig(it) else throw Refused(it)
+        Helpers.refusal(mime, bytes, durationMs, limits)?.let {
+            if (Helpers.needsYouTube(mime, bytes, durationMs, limits)) throw TooBig(it) else throw Refused(it)
         }
 
         // Ask before sending: a photo the album has need not cross the mobile network again to be recognised.
         val digest = MessageDigest.getInstance("SHA-256")
+        // Counted as it is read: this is the size the file really is, whatever the library last heard.
+        var counted = 0L
         Media.open(context, original).use { input ->
             val buffer = ByteArray(1 shl 16)
             while (true) {
@@ -156,6 +189,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 val read = input.read(buffer)
                 if (read < 0) break
                 digest.update(buffer, 0, read)
+                counted += read
             }
         }
         val have = api.have(Helpers.hex(digest.digest()))
@@ -179,8 +213,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             open = { Media.open(context, original) },
             fileName = item.name,
             mime = mime ?: "application/octet-stream",
-            bytes = item.bytes,
-            lastModifiedMs = item.lastModifiedMs,
+            bytes = counted,
+            lastModifiedMs = lastModifiedMs,
             attempt = item.attempts,
             tripId = item.tripId,
             outingId = item.outingId,
@@ -190,6 +224,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     }
 
     companion object {
+        /** How many times sending one file may break off, with the album in reach, before it is set aside. */
+        private const val TRIES = 3
         private const val NAME = "uploads"
         private const val WIFI = "uploads-wifi"
 

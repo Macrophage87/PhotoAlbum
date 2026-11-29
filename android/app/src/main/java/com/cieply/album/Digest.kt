@@ -1,5 +1,6 @@
 package com.cieply.album
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -18,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -55,9 +58,12 @@ internal fun WeeklyEmailSwitch(api: AlbumApi) {
     var on by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // Bumped by "Try again" after the album could not be asked.
+    var again by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(api) {
+    LaunchedEffect(api, again) {
+        problem = null
         try {
             on = withContext(Dispatchers.IO) { api.weeklyDigest() }
         } catch (e: CancellationException) {
@@ -85,6 +91,7 @@ internal fun WeeklyEmailSwitch(api: AlbumApi) {
     }
     // The whole row is the switch: TalkBack reads its name and what it does with "on" or "off", and a tap anywhere
     // on it changes it.
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Row(
         Modifier.fillMaxWidth().toggleable(value = current == true, enabled = current != null && !busy, role = Role.Switch, onValueChange = change),
         verticalAlignment = Alignment.CenterVertically,
@@ -93,7 +100,7 @@ internal fun WeeklyEmailSwitch(api: AlbumApi) {
             Text("Weekly email of what's new", fontWeight = FontWeight.Bold)
             Text(
                 when (on) {
-                    null -> problem ?: "Asking the album…"
+                    null -> if (problem == null) "Asking the album…" else "The album has not said yet whether this is on."
                     true -> "Once a week the album emails you what the family added, with a link to it."
                     false -> "Off. Turn it on for a short email each week with what the family added."
                 },
@@ -103,5 +110,9 @@ internal fun WeeklyEmailSwitch(api: AlbumApi) {
             if (on != null && said != null) Text(said, style = MaterialTheme.typography.bodySmall, color = Rust, modifier = Modifier.announced())
         }
         Switch(checked = current == true, enabled = current != null && !busy, onCheckedChange = null)
+    }
+    // Outside the row, which is one big switch: a button of its own to ask the album again.
+    val failed = problem
+    if (on == null && failed != null) TryAgain(failed) { again++ }
     }
 }

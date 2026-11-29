@@ -118,7 +118,7 @@ export async function importTrackFile(args: ImportArgs, signal?: AbortSignal): P
   }
   summary.pointsRead = parsedTracks.reduce((n, t) => n + t.points.length, 0);
   if (!parsedTracks.length) {
-    summary.skipped.push("No track points with coordinates and timestamps were found.");
+    summary.skipped.push("No route points with a place and a time were found.");
     return summary;
   }
   for (const parsed of parsedTracks) {
@@ -132,7 +132,7 @@ export async function importTrackFile(args: ImportArgs, signal?: AbortSignal): P
         select: { id: true },
       });
       if (copy) {
-        summary.skipped.push(`${parsed.name}: already on this trip (the same track was imported before), so it was not added again`);
+        summary.skipped.push(`${parsed.name}: already on this trip (the same route was imported before), so it was not added again`);
         continue;
       }
     }

@@ -101,8 +101,20 @@ export async function whatsNew(userId: string, since: Date, until: Date): Promis
   const newCollectionIds = new Set(newCollections.map((c) => c.id));
   const collections = collectionRows.filter((c) => c.visibility === "PUBLIC").map((c) => ({ title: c.title, isNew: newCollectionIds.has(c.id), photos: collectionCounts.get(c.id) ?? 0 }));
   const quietCollections = collectionRows.filter((c) => c.visibility !== "PUBLIC");
+  // Photographs, not places they were put: one on a private trip that was also added to a private collection (or to
+  // two of them) is one new photo, so they are counted by their ids rather than by adding the places' counts up.
+  const [onQuietTrips, inQuietCollections] = await Promise.all([
+    quietTrips.length ? db.photo.findMany({ where: { ...newItem, tripId: { in: quietTrips.map((t) => t.id) } }, select: { id: true } }) : [],
+    quietCollections.length
+      ? db.collectionItem.findMany({
+          where: { collectionId: { in: quietCollections.map((c) => c.id) }, createdAt: added, addedById: { not: userId }, photo: { ...NOT_TRASHED, status: "READY" } },
+          select: { photoId: true },
+          distinct: ["photoId"],
+        })
+      : [],
+  ]);
   const familyOnly = {
-    photos: quietTrips.reduce((sum, t) => sum + (tripCounts.get(t.id) ?? 0), 0) + quietCollections.reduce((sum, c) => sum + (collectionCounts.get(c.id) ?? 0), 0),
+    photos: new Set([...onQuietTrips.map((p) => p.id), ...inQuietCollections.map((i) => i.photoId)]).size,
     newTrips: quietTrips.filter((t) => newTripIds.has(t.id)).length,
     newCollections: quietCollections.filter((c) => newCollectionIds.has(c.id)).length,
   };
@@ -168,7 +180,7 @@ export function digestEmail(to: string, news: WhatsNew, appUrl: string, unsubscr
   const lines = digestLines(news);
   const unseen = news.hidden > 0 ? "Some of the new photos are for the family only, so they are not shown in this email. You will find them in the album." : null;
   const text = [
-    "This week in the family album:",
+    "New in the family album:",
     "",
     ...lines.map((l) => `- ${l}`),
     "",
@@ -182,7 +194,7 @@ export function digestEmail(to: string, news: WhatsNew, appUrl: string, unsubscr
     .join("");
   const html = [
     `<div style="font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:1.5;color:#1f2937">`,
-    `<p>This week in the family album:</p>`,
+    `<p>New in the family album:</p>`,
     `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>`,
     pictures ? `<p><a href="${escapeHtml(album)}">${pictures}</a></p>` : "",
     unseen ? `<p>${escapeHtml(unseen)}</p>` : "",
@@ -192,7 +204,7 @@ export function digestEmail(to: string, news: WhatsNew, appUrl: string, unsubscr
   ].join("");
   return {
     to,
-    subject: "What's new in the family album this week",
+    subject: "What's new in the family album",
     text,
     html,
     headers: { "List-Unsubscribe": `<${oneClick}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },

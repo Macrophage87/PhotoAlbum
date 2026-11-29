@@ -2,10 +2,11 @@ package com.cieply.album
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +20,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as listItems
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -221,16 +221,17 @@ private fun Pick(label: String, chosen: Boolean, onClick: () -> Unit) {
 
 /** Narrowing the photos down: who is in them, which year, what kind, and who added them. */
 @Composable
-private fun FilterDialog(choices: FilterChoices?, problem: String?, filter: BrowseFilter, withSender: Boolean, onApply: (BrowseFilter) -> Unit, onClose: () -> Unit) {
+private fun FilterDialog(choices: FilterChoices?, problem: String?, filter: BrowseFilter, withSender: Boolean, onRetry: () -> Unit, onApply: (BrowseFilter) -> Unit, onClose: () -> Unit) {
     var draft by remember { mutableStateOf(filter) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Narrow it down") },
-        confirmButton = { Button(onClick = { onApply(draft) }) { Text("Show these") } },
+        confirmButton = { Button(onClick = { onApply(draft) }) { Text("Show these photos") } },
         dismissButton = { OutlinedButton(onClick = { draft = BrowseFilter(words = filter.words) }) { Text("Clear") } },
         text = {
             LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                problem?.let { said -> item { Text(said, color = Rust) } }
+                // Who, which years and who added them could not be fetched: said, with a way to ask again.
+                if (choices == null) problem?.let { said -> item { TryAgain(said, onRetry) } }
                 if (choices == null && problem == null) item { Progress("Fetching the choices…") }
                 if (choices != null) {
                     val humans = choices.people.filter { !it.pet }
@@ -271,6 +272,7 @@ private fun FilterDialog(choices: FilterChoices?, problem: String?, filter: Brow
  * One of the album-wide pages: its photos as a grid by day (or month, or year), more fetched as the grid nears its
  * end, each opened by a tap. Photos without a trip can also be chosen and put on one, as on the website.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -281,6 +283,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
     var typed by remember { mutableStateOf("") }
     var choices by remember { mutableStateOf<FilterChoices?>(null) }
     var choicesProblem by remember { mutableStateOf<String?>(null) }
+    var choicesAgain by remember { mutableIntStateOf(0) }
     var narrowing by remember { mutableStateOf(false) }
     var grouping by remember { mutableStateOf(if (kind == ExploreKind.ON_THIS_DAY) Grouping.YEAR else if (ranked) Grouping.IN_ORDER else Grouping.DAY) }
     var newest by remember { mutableStateOf(true) }
@@ -317,7 +320,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
         items = page?.items?.distinctBy { it.id } ?: emptyList()
         next = if (page == null || page.items.isEmpty()) null else page.next
     }
-    LaunchedEffect(narrowing) {
+    LaunchedEffect(narrowing, choicesAgain) {
         if (narrowing && choices == null) choices = fetched({ choicesProblem = it }) { api.filterChoices() }
     }
 
@@ -375,7 +378,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
         } else onBack()
     }
     if (narrowing) {
-        FilterDialog(choices, choicesProblem, filter, withSender = true, onApply = { filter = it; narrowing = false }, onClose = { narrowing = false })
+        FilterDialog(choices, choicesProblem, filter, withSender = true, onRetry = { choicesAgain++ }, onApply = { filter = it; narrowing = false }, onClose = { narrowing = false })
     }
     if (choosingWhere) FilingDialog(api, filing, byDate = false, span = null, onChange = { filing = it }, onClose = { choosingWhere = false })
     val search = { filter = filter.copy(words = typed.trim()) }
@@ -415,8 +418,8 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             )
                             Button(onClick = search) { Text("Search") }
                         }
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { narrowing = true }) { Text("Who, when, what…") }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedButton(onClick = { narrowing = true }) { Text("Narrow it down…") }
                             if (filter.active) OutlinedButton(onClick = { typed = ""; filter = BrowseFilter() }) { Text("Clear the search") }
                         }
                         Exploring.filterLine(filter, choices).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -433,19 +436,21 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             Pick("Oldest first", !newest) { newest = false }
                         }
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Wraps onto a second row on a narrow phone, so every choice is in view.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (g in Grouping.values()) {
                             if (g == Grouping.IN_ORDER && !ranked) continue
-                            Pick(if (g == Grouping.IN_ORDER) (if (kind == ExploreKind.SEARCH) "Best first" else "Most loved first") else g.label, grouping == g) { grouping = g }
+                            Pick(if (g == Grouping.IN_ORDER) (if (kind == ExploreKind.SEARCH) "Best first" else if (family) "Most loved first" else "Latest marked first") else g.label, grouping == g) { grouping = g }
                         }
                     }
                     if (kind == ExploreKind.UNASSIGNED && all.isNotEmpty()) {
-                        if (selecting) OutlinedButton(onClick = { selecting = false; chosen = emptySet(); said = null }) { Text("Stop choosing") }
+                        if (selecting) OutlinedButton(onClick = { selecting = false; chosen = emptySet(); said = null }) { Text("Stop choosing photos") }
                         else OutlinedButton(onClick = { selecting = true; chosen = emptySet(); said = null }) { Text("Put photos on a trip") }
                         if (selecting) Text("Tap photos to choose them, then say where they go. Only photos you added can be moved, unless you are an admin.", style = MaterialTheme.typography.bodySmall)
                     }
                     said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
-                    problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                    // While photos are being chosen, what goes wrong is said beside the button at the bottom instead.
+                    if (!selecting) problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
                     if (items == null) Progress("Fetching the photos…")
                     if (items != null) loadProblem?.let { failed -> TryAgain(failed) { again++ } }
                     if (items != null && all.isEmpty() && loadProblem == null) {
@@ -506,6 +511,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
             OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
                 Text(Helpers.filingLine(filing, byDate = false), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
+            problem?.let { Text(it, color = Rust, modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).announced()) }
             Button(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 enabled = !busy && chosen.isNotEmpty() && filing.chosen,

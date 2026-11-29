@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -95,10 +96,21 @@ object Outgoing {
                     item.youtubeId != null -> links.add("https://youtu.be/${item.youtubeId}")
                     clip != null -> {
                         val file = File(dir, Helpers.outgoingName(title, index, "mp4"))
-                        // Interruptible, so that Cancel stops a long download too.
-                        runInterruptible { api.download(clip, file) }
-                        files.add(uriOf(context, file))
-                        clips++
+                        val got = try {
+                            // Interruptible, so that Cancel stops a long download too.
+                            runInterruptible { api.download(clip, file) }
+                            true
+                        } catch (e: AlbumException) {
+                            if (!goneOrRefused(e)) throw e
+                            false
+                        }
+                        if (got) {
+                            files.add(uriOf(context, file))
+                            clips++
+                        } else {
+                            file.delete()
+                            failed++
+                        }
                     }
                     else -> {
                         val file = File(dir, Helpers.outgoingName(title, index, "jpg"))
@@ -109,6 +121,9 @@ object Outgoing {
                             writeJpeg(fetched, file)
                         } catch (e: OutOfMemoryError) {
                             // Too big for this phone to hold: leave this one out and carry on with the rest.
+                            false
+                        } catch (e: AlbumException) {
+                            if (!goneOrRefused(e)) throw e
                             false
                         } finally {
                             fetched.delete()
@@ -157,6 +172,12 @@ object Outgoing {
         val ready = files.size + links.size
         return Prepared(Intent.createChooser(send, if (ready == 1) "Send this to…" else "Send these to…"), ready, failed)
     }
+
+    /**
+     * The album said this one is no longer there (404) or may not be had (403), as when it went to the trash while
+     * the page was open. It is left out and counted, and the rest are still sent.
+     */
+    private fun goneOrRefused(e: AlbumException): Boolean = e.status == 404 || e.status == 403
 
     private fun uriOf(context: Context, file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 
@@ -209,10 +230,11 @@ object Outgoing {
 /**
  * Gets what was chosen ready and opens the share sheet with it, saying how far it has got. Closes itself once the
  * share sheet is open, or when the member cancels. When some photos could not be prepared it says how many, and
- * offers to send the others.
+ * offers to send the others. `onClose` is told whether anything was handed to the share sheet, so that what was
+ * chosen is kept when it was not.
  */
 @Composable
-internal fun SendDialog(api: AlbumApi, items: List<AlbumItem>, title: String?, onClose: () -> Unit) {
+internal fun SendDialog(api: AlbumApi, items: List<AlbumItem>, title: String?, onClose: (handedOver: Boolean) -> Unit) {
     val context = LocalContext.current
     var ready by remember { mutableIntStateOf(0) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -235,12 +257,14 @@ internal fun SendDialog(api: AlbumApi, items: List<AlbumItem>, title: String?, o
             partly = made
         } else {
             made.intent?.let { Outgoing.start(context, it) }
-            onClose()
+            onClose(made.intent != null)
         }
     }
     val left = partly
     AlertDialog(
-        onDismissRequest = onClose,
+        // A stray tap outside does not stop it; Cancel and the back button do, and what was chosen is kept.
+        onDismissRequest = { onClose(false) },
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("Send to another app") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -248,7 +272,7 @@ internal fun SendDialog(api: AlbumApi, items: List<AlbumItem>, title: String?, o
                 when {
                     left != null -> {
                         Text(
-                            (if (left.failed == 1) "Could not prepare 1 photo. It may be too large for this phone." else "Could not prepare ${left.failed} photos. They may be too large for this phone.") +
+                            (if (left.failed == 1) "Could not get 1 ready. It may be too large for this phone, or no longer in the album." else "Could not get ${left.failed} ready. They may be too large for this phone, or no longer in the album.") +
                                 when (left.ready) {
                                     0 -> ""
                                     1 -> " The other one is ready to send."
@@ -273,13 +297,13 @@ internal fun SendDialog(api: AlbumApi, items: List<AlbumItem>, title: String?, o
         confirmButton = {
             val intent = left?.intent
             if (left != null && intent != null) {
-                Button(onClick = { Outgoing.start(context, intent); onClose() }) { Text(if (left.ready == 1) "Send the other one" else "Send the other ${left.ready}") }
+                Button(onClick = { Outgoing.start(context, intent); onClose(true) }) { Text(if (left.ready == 1) "Send the other one" else "Send the other ${left.ready}") }
             } else {
-                OutlinedButton(onClick = onClose) { Text(if (problem == null && left == null) "Cancel" else "Close") }
+                OutlinedButton(onClick = { onClose(false) }) { Text(if (problem == null && left == null) "Cancel" else "Close") }
             }
         },
         dismissButton = {
-            if (left?.intent != null) OutlinedButton(onClick = { Outgoing.clear(context); onClose() }) { Text("Cancel") }
+            if (left?.intent != null) OutlinedButton(onClick = { Outgoing.clear(context); onClose(false) }) { Text("Cancel") }
         },
     )
 }
@@ -369,6 +393,9 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(choice.help)
                     for (line in choice.warnings) Text(line, color = Rust)
+                    if (choice.value == "PRIVATE" && now?.link != null) {
+                        Text("The link people have been sent stops working at once and cannot be brought back. Choosing \"Anyone with the link\" later makes a new link.", color = Rust)
+                    }
                 }
             },
             confirmButton = { Button(onClick = { confirming = null; change(choice.value, false) }) { Text("Yes, change it") } },
@@ -404,8 +431,9 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
                         for (choice in now.choices) {
                             Line(choice.label, choice.help, chosen = choice.value == now.visibility) {
                                 if (!busy && choice.value != now.visibility) {
-                                    // Narrowing opens nothing up, so it needs no second look; widening does.
-                                    if (choice.value == "PRIVATE") change(choice.value, false) else confirming = choice
+                                    // Narrowing opens nothing up, so it needs no second look unless it ends a link
+                                    // people have been sent, which cannot be brought back; widening always does.
+                                    if (choice.value == "PRIVATE" && now.link == null) change(choice.value, false) else confirming = choice
                                 }
                             }
                         }

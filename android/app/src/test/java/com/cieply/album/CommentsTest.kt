@@ -60,5 +60,9 @@ class CommentsTest {
         assertFalse(CommentJson.landed(before, CommentThread("p1", before.comments + c("c3", "Lovely day", false), true), "Lovely day"))
         assertFalse(CommentJson.landed(before, after, "Something else"))
         assertTrue(CommentJson.landed(null, after, "Lovely day"))
+        // The album tidies what it keeps (line ends, control characters, runs of blank lines): the draft is tidied the same way.
+        val tidied = CommentThread("p1", before.comments + c("c4", "One\n\nTwo", true), true)
+        assertTrue(CommentJson.landed(before, tidied, "One\r\n\r\n\r\n\nTwo\u0007 "))
+        assertEquals("a\n\nb\tc", CommentJson.cleaned(" a\r\n\n\n\nb\tc\u0000\u007f\r "))
     }
 }

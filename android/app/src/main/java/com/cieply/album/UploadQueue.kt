@@ -50,6 +50,11 @@ data class QueueItem(
      * has said mobile data may be used for these too.
      */
     val auto: Boolean = false,
+    /**
+     * How many times sending it has broken off part way while the album could be reached: after a few, the trouble
+     * is taken to be the file's own, and it is set aside so that the files behind it can go.
+     */
+    val stumbles: Int = 0,
 )
 
 /** What is kept on disk: the queue, and which of this phone's files the album is known to have. */
@@ -80,7 +85,8 @@ object QueueJson {
                     .put("collectionId", item.collectionId ?: JSONObject.NULL)
                     .put("collectionTitle", item.collectionTitle ?: JSONObject.NULL)
                     .put("takenMs", item.takenMs ?: JSONObject.NULL)
-                    .put("auto", item.auto),
+                    .put("auto", item.auto)
+                    .put("stumbles", item.stumbles),
             )
         }
         return JSONObject().put("items", items).put("sent", JSONArray(file.sent.sorted())).toString()
@@ -121,6 +127,7 @@ object QueueJson {
                     collectionTitle = if (o.isNull("collectionTitle")) null else o.getString("collectionTitle"),
                     takenMs = if (o.isNull("takenMs")) null else o.getLong("takenMs"),
                     auto = o.optBoolean("auto", false),
+                    stumbles = o.optInt("stumbles", 0),
                 ),
             )
         }
@@ -207,6 +214,17 @@ class UploadQueue private constructor(private val file: File) {
         held
     }
 
+    /**
+     * Notes that sending one file broke off part way though the album could be reached, and puts it back to wait.
+     * Returns how many times that has now happened to it.
+     */
+    fun stumbled(id: String): Int = synchronized(lock) {
+        val item = current.items.firstOrNull { it.id == id } ?: return@synchronized 0
+        val again = item.copy(state = ItemState.WAITING, stumbles = item.stumbles + 1)
+        save(current.copy(items = current.items.map { if (it.id == id) again else it }))
+        again.stumbles
+    }
+
     /** Puts back whatever was being sent when the sender stopped. */
     fun releaseSending() = synchronized(lock) {
         if (current.items.any { it.state == ItemState.SENDING }) {
@@ -218,7 +236,7 @@ class UploadQueue private constructor(private val file: File) {
     fun retryFailed(): Int = synchronized(lock) {
         val failed = current.items.count { it.state == ItemState.FAILED }
         if (failed > 0) {
-            save(current.copy(items = current.items.map { if (it.state == ItemState.FAILED) it.copy(state = ItemState.WAITING, message = null) else it }))
+            save(current.copy(items = current.items.map { if (it.state == ItemState.FAILED) it.copy(state = ItemState.WAITING, message = null, stumbles = 0) else it }))
         }
         failed
     }

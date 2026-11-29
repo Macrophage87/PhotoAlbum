@@ -69,11 +69,23 @@ object Notifier {
     fun sending(context: Context, left: Int) =
         show(context, builder(context, "Adding to the album", Helpers.progressLine(left)).setOngoing(true).setProgress(0, 0, true))
 
-    /** Stopped part way with files still to go: no connection, or Android called time. They go on their own later. */
-    fun waiting(context: Context, left: Int, wifiOnly: Boolean) = show(
-        context,
-        builder(context, if (wifiOnly) "Waiting for Wi-Fi" else "Waiting for a connection", "${Helpers.progressLine(left)}. They will be added on their own."),
-    )
+    /**
+     * Stopped part way with files still to go: no connection, or Android called time. They go on their own later.
+     * `notAdded` is how many others ended without being added, so that this does not hide that some did.
+     */
+    fun waiting(context: Context, left: Int, wifiOnly: Boolean, notAdded: Int = 0) {
+        val title = if (wifiOnly) "Waiting for Wi-Fi" else "Waiting for a connection"
+        val others = when (notAdded) {
+            0 -> ""
+            1 -> " 1 other was not added: open the app to see why."
+            else -> " $notAdded others were not added: open the app to see why."
+        }
+        val text = "${Helpers.progressLine(left)}. They will be added on their own.$others"
+        val builder = builder(context, if (notAdded > 0) "$title, with some not added" else title, text)
+        // Two sentences do not fit on the one line a notification shows closed.
+        if (notAdded > 0) builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        show(context, builder)
+    }
 
     /** Nothing left to send. */
     fun finished(context: Context, inAlbum: Int, failed: Int, tooBig: Int) = show(

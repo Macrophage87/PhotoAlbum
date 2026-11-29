@@ -14,7 +14,7 @@ import { FavouriteButton } from "@/components/favourites/FavouriteButton";
 import { offsetMinutesInZone } from "@/lib/time/local-day";
 import { PhotoComments } from "./PhotoComments";
 
-const SOURCE_LABEL: Record<string, string> = { EXIF_OFFSET: "from the camera", EXIF_TZLOOKUP: "from the camera", TRIP_TZ: "from the camera, in the trip's zone", SIDECAR: "from Google Photos", FILE_NAME: "from the file name", EXIF_CREATED: "from the file\u2019s created-date tag, which may be when it was edited", FILE_MTIME: "from the file's modified time", UPLOAD_TIME: "the upload time" };
+const SOURCE_LABEL: Record<string, string> = { EXIF_OFFSET: "from the camera", EXIF_TZLOOKUP: "from the camera", TRIP_TZ: "from the camera, in the trip's zone", SIDECAR: "from Google Photos", FILE_NAME: "from the file name", EXIF_CREATED: "from the file\u2019s created-date tag, which may be when it was edited", FILE_MTIME: "from the file's modified time", UPLOAD_TIME: "the time it was added to the album" };
 
 /** "set by Grandma Jo" where the album knows whose choice it was, "set by a family member" where it does not. */
 function dateSourceLabel(source: string, setBy: string | null): string {

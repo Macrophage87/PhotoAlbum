@@ -65,6 +65,10 @@ export async function tagPersonOnPhoto(user: Tagger, photoId: string, input: Tag
     if (locked.forgetting) throw new TagRefusal("This person asked to be forgotten", 409);
     // One tag per person per photograph: tagging somebody twice moves their box rather than stacking another.
     const already = await tx.face.findFirst({ where: { photoId, personId: person.id, confidence: 0 }, select: { id: true } });
+    // The whole picture is what is sent when nobody pointed at a place ("they are on this one"). It says nothing
+    // about where they are, so it does not rub out a place somebody did point at.
+    const wholePicture = box[0] === 0 && box[1] === 0 && box[2] === 1 && box[3] === 1;
+    if (already && wholePicture) return;
     if (already) await tx.face.update({ where: { id: already.id }, data: { box } });
     else await tx.face.create({ data: { photoId, personId: person.id, status: "CONFIRMED", box, confidence: 0 } });
   });

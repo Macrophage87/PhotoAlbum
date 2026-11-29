@@ -109,4 +109,13 @@ class PeopleTest {
         assertEquals("Photo, Tue, Aug 12, 2025, Lunch", PeopleJson.tileWords(AlbumItem("a", "/t", "2025-08-12", false, true, caption = "Lunch", title = "T")))
         assertEquals("Video", PeopleJson.tileWords(AlbumItem("a", "/t", null, true, true)))
     }
+
+    @Test
+    fun `the next page starts earlier by as many photos as went to the trash`() {
+        assertEquals("98", PeopleJson.nextAfterRemoving("100", 2))
+        assertEquals("100", PeopleJson.nextAfterRemoving("100", 0))
+        assertEquals("0", PeopleJson.nextAfterRemoving("1", 5))
+        // A place that is not a number cannot be moved: the list is fetched afresh instead.
+        assertNull(PeopleJson.nextAfterRemoving("abc", 1))
+    }
 }

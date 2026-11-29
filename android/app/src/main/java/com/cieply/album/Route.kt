@@ -40,6 +40,11 @@ data class Recorded(
      * known to have still been going.
      */
     val lastAt: Long = startedAt,
+    /**
+     * Paused by the phone and not by the member (the app was stopped while recording, or Android would not let the
+     * recording carry on in the background), and not taken up again since: it carries on the next time it can.
+     */
+    val interrupted: Boolean = false,
 ) {
     val points: Int get() = segments.sumOf { it.size }
     val distanceM: Double get() = Route.distanceM(segments)
@@ -130,6 +135,9 @@ object Route {
 
     fun startLine(t: Long): String = "start $t"
     fun pauseLine(t: Long): String = "pause $t"
+
+    /** A pause the phone made by itself. Written down, so it is still known after the app has been stopped. */
+    fun autoPauseLine(t: Long): String = "pause $t auto"
     fun resumeLine(t: Long): String = "resume $t"
     fun stopLine(t: Long): String = "stop $t"
 
@@ -147,6 +155,7 @@ object Route {
         var activeMs = 0L
         var lastAt = 0L
         var endedAt: Long? = null
+        var interrupted = false
         val segments = ArrayList<MutableList<Fix>>()
         for (raw in text.lineSequence()) {
             val parts = raw.trim().split(' ')
@@ -162,16 +171,22 @@ object Route {
                     activeMs += max(0L, t - (runningSince ?: t))
                     runningSince = null
                     state = RecordingState.PAUSED
+                    interrupted = parts.getOrNull(2) == "auto"
+                } else if (state == RecordingState.PAUSED) {
+                    // Paused again while paused: the member's own pause over the phone's, which then stays paused.
+                    interrupted = parts.getOrNull(2) == "auto"
                 }
                 "resume" -> if (state == RecordingState.PAUSED) {
                     runningSince = t
                     state = RecordingState.RECORDING
+                    interrupted = false
                     segments.add(ArrayList())
                 }
                 "stop" -> if (startedAt != null && state != RecordingState.STOPPED) {
                     if (state == RecordingState.RECORDING) activeMs += max(0L, t - (runningSince ?: t))
                     runningSince = null
                     state = RecordingState.STOPPED
+                    interrupted = false
                     endedAt = t
                 }
                 "p" -> if (state == RecordingState.RECORDING && parts.size >= 6) {
@@ -183,7 +198,7 @@ object Route {
             if (startedAt != null) lastAt = max(lastAt, t)
         }
         val began = startedAt ?: return null
-        return Recorded(state, began, segments.filter { it.isNotEmpty() }, activeMs, runningSince, endedAt ?: if (state == RecordingState.STOPPED) lastAt else null, max(lastAt, began))
+        return Recorded(state, began, segments.filter { it.isNotEmpty() }, activeMs, runningSince, endedAt ?: if (state == RecordingState.STOPPED) lastAt else null, max(lastAt, began), interrupted)
     }
 
     private val gpxTime: DateTimeFormatter = DateTimeFormatter.ISO_INSTANT

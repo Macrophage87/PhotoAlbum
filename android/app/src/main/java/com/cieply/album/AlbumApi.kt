@@ -38,7 +38,7 @@ data class Have(val photoId: String, val mine: Boolean)
  * trip's own (an IANA name such as "America/New_York"), which its activities' clock times are read in; empty when the
  * album did not say.
  */
-data class Trip(val id: String, val title: String, val startDate: String, val endDate: String, val timezone: String = "")
+data class Trip(val id: String, val title: String, val startDate: String, val endDate: String, val timezone: String = "", val canAddRoute: Boolean = true)
 
 /** One of a trip's activities. Its times are the clock's on the trip, to the minute ("2025-08-12T15:04"). */
 data class Outing(val id: String, val title: String, val label: String, val start: String, val end: String)
@@ -232,7 +232,7 @@ object AlbumJson {
         return (0 until array.length()).map { tripOf(array.getJSONObject(it)) }
     }
 
-    private fun tripOf(t: JSONObject) = Trip(t.getString("id"), t.getString("title"), t.optString("startDate"), t.optString("endDate"), zoneOf(t))
+    private fun tripOf(t: JSONObject) = Trip(t.getString("id"), t.getString("title"), t.optString("startDate"), t.optString("endDate"), zoneOf(t), t.optBoolean("canAddRoute", true))
 
     /** A trip's time zone as the album names it; empty when it is missing or null. */
     private fun zoneOf(o: JSONObject): String = if (o.isNull("timezone")) "" else o.optString("timezone")

@@ -56,6 +56,9 @@ object Recorder {
     /** Set when the recording's notification is tapped, for the app to open on the recording. */
     val opened = MutableStateFlow(false)
 
+    /** Set when the notification's Stop is tapped: the app opens on the recording and asks before stopping it. */
+    val askStop = MutableStateFlow(false)
+
     /** Set when a recording was stopped by itself for going on too long. */
     val capped = MutableStateFlow(false)
 
@@ -70,22 +73,14 @@ object Recorder {
     /**
      * Set when the recording was cut short by the phone and not by the member (the app was stopped while recording,
      * or Android would not let the recording carry on in the background): it is taken up again, as a new stretch,
-     * the next time the recording is started with nothing else asked.
+     * the next time the recording is started with nothing else asked. It is written in the file too (an "auto"
+     * pause), since the app has often been stopped altogether by the time the member taps "Tap to carry on".
      */
     private var interrupted = false
 
+    /** Whether the recording was cut short by the phone and is waiting to be taken up again. */
     @Synchronized
-    fun markInterrupted() {
-        interrupted = true
-    }
-
-    /** Whether the recording was cut short by the phone; asking forgets it. */
-    @Synchronized
-    fun takeInterrupted(): Boolean {
-        val was = interrupted
-        interrupted = false
-        return was
-    }
+    fun wasInterrupted(): Boolean = interrupted && _status.value?.state == RecordingState.PAUSED
 
     fun file(context: Context): File = File(context.filesDir, "recording.txt")
 
@@ -102,10 +97,14 @@ object Recorder {
         if (loaded) return
         loaded = true
         val read = reload(context) ?: return
-        if (read.state != RecordingState.RECORDING) return
+        if (read.state != RecordingState.RECORDING) {
+            // Paused by the phone before the app was stopped: still waiting to be taken up again.
+            interrupted = read.state == RecordingState.PAUSED && read.interrupted
+            return
+        }
         val at = read.lastAt
         // On a line of its own, in case the last line was cut short when the app was stopped.
-        append(context, "\n" + Route.pauseLine(at))
+        append(context, "\n" + Route.autoPauseLine(at))
         _status.value = _status.value?.copy(state = RecordingState.PAUSED, activeMs = read.activeMsAt(at), runningSince = null, last = null)
         interrupted = true
     }
@@ -167,6 +166,7 @@ object Recorder {
             full.value = true
         }
         capped.value = false
+        askStop.value = false
         accuracy.value = null
         locationOff.value = false
         interrupted = false
@@ -174,11 +174,21 @@ object Recorder {
         reload(context)
     }
 
+    /**
+     * Pauses. `byPhone` is for a pause the member did not ask for: it is taken up again when it next can be. The
+     * member's own pause stays paused until they say otherwise, also when it comes on top of one the phone made.
+     */
     @Synchronized
-    fun pause(context: Context, now: Long) {
+    fun pause(context: Context, now: Long, byPhone: Boolean = false) {
         val s = _status.value ?: return
+        if (s.state == RecordingState.PAUSED && interrupted && !byPhone) {
+            interrupted = false
+            append(context, Route.pauseLine(now))
+            return
+        }
         if (s.state != RecordingState.RECORDING) return
-        append(context, Route.pauseLine(now))
+        interrupted = byPhone
+        append(context, if (byPhone) Route.autoPauseLine(now) else Route.pauseLine(now))
         _status.value = s.copy(state = RecordingState.PAUSED, activeMs = s.activeMsAt(now), runningSince = null, last = null)
     }
 
@@ -196,6 +206,7 @@ object Recorder {
         val s = _status.value ?: return
         if (s.state == RecordingState.STOPPED) return
         interrupted = false
+        askStop.value = false
         append(context, Route.stopLine(now))
         _status.value = s.copy(state = RecordingState.STOPPED, activeMs = s.activeMsAt(now), runningSince = null, last = null, endedAt = now)
     }
@@ -216,6 +227,7 @@ object Recorder {
         file(context).delete()
         _status.value = null
         capped.value = false
+        askStop.value = false
         accuracy.value = null
         full.value = false
         locationOff.value = false
@@ -253,16 +265,13 @@ class RecordingService : Service(), LocationListener {
         val now = System.currentTimeMillis()
         when (intent?.action) {
             START -> if (Recorder.status.value?.state.let { it == null || it == RecordingState.STOPPED }) Recorder.begin(this, now)
-            PAUSE -> {
-                // The member's own pause: it stays paused until they say otherwise.
-                Recorder.takeInterrupted()
-                Recorder.pause(this, now)
-            }
+            // The member's own pause: it stays paused until they say otherwise.
+            PAUSE -> Recorder.pause(this, now)
             RESUME -> Recorder.resume(this, now)
             STOP -> Recorder.stop(this, now)
             // Nothing asked: started again by Android after it stopped the app, or by the app on finding a recording
             // with nothing recording it. One the phone cut short is taken up again from here, as a new stretch.
-            null -> if (Recorder.takeInterrupted()) Recorder.resume(this, now)
+            null -> if (Recorder.wasInterrupted()) Recorder.resume(this, now)
         }
         val state = Recorder.status.value?.state
         if (state == null || state == RecordingState.STOPPED) {
@@ -278,8 +287,7 @@ class RecordingService : Service(), LocationListener {
             // Not allowed to stay in front (started again by Android while the app was closed, say). What was recorded
             // is kept, paused, and the member is told, so the rest of the route is not lost without their knowing.
             if (state == RecordingState.RECORDING) {
-                Recorder.pause(this, now)
-                Recorder.markInterrupted()
+                Recorder.pause(this, now, byPhone = true)
                 pausedNotice(this)
             }
             finish()
@@ -289,7 +297,9 @@ class RecordingService : Service(), LocationListener {
         if (state == RecordingState.RECORDING) {
             pausedSince = 0L
             listen()
-        } else {
+        }
+        // Looked at again: listening pauses the recording itself when the app may no longer use the phone's location.
+        if (Recorder.status.value?.state != RecordingState.RECORDING) {
             if (pausedSince == 0L) pausedSince = now
             quiet()
         }
@@ -325,6 +335,8 @@ class RecordingService : Service(), LocationListener {
         handler.removeCallbacks(capCheck)
         val s = Recorder.status.value ?: return
         val now = System.currentTimeMillis()
+        // Paused from somewhere that did not note when: counted from now, or the clock would be looked at every second.
+        if (s.state == RecordingState.PAUSED && pausedSince == 0L) pausedSince = now
         val left = when (s.state) {
             RecordingState.RECORDING -> Route.CAP_MS - s.activeMsAt(now)
             RecordingState.PAUSED -> Route.CAP_MS - (now - pausedSince)
@@ -447,14 +459,15 @@ class RecordingService : Service(), LocationListener {
         val soFar = s?.let { "${Route.distanceLine(it.distanceM)} · ${Route.durationLine(it.activeMsAt(now))}" } ?: ""
         val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_route)
-            .setContentTitle(if (noLocation) "Location is turned off" else if (recording) "Recording your route" else "Route paused")
+            .setContentTitle(if (noLocation) "Location is turned off" else if (recording) "Recording your route" else "Recording paused")
             .setContentText(if (noLocation) "Nothing is being recorded. Turn Location on to carry on." else soFar)
             .setContentIntent(openRecording(this))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, if (recording) "Pause" else "Resume", action(if (recording) PAUSE else RESUME, 1))
-            .addAction(0, "Stop", action(STOP, 2))
+            // Stop is asked about first, in the app: a tap in the shade by mistake would end the route for good.
+            .addAction(0, "Stop", askStop(this))
         if (recording && s != null && !noLocation) {
             // The clock in the notification counts the time spent recording, pauses left out.
             builder.setWhen(now - s.activeMsAt(now)).setShowWhen(true).setUsesChronometer(true)
@@ -480,6 +493,7 @@ class RecordingService : Service(), LocationListener {
         private const val ID = 3
         private const val PAUSED_CHANNEL = "recording-paused"
         private const val PAUSED_ID = 4
+        private const val ASK_STOP_CODE = 7
         private const val START = "com.cieply.album.record.START"
         private const val PAUSE = "com.cieply.album.record.PAUSE"
         private const val RESUME = "com.cieply.album.record.RESUME"
@@ -500,6 +514,36 @@ class RecordingService : Service(), LocationListener {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        /** Put on the link behind the notification's Stop, so the app opens on the recording asking "Stop recording?". */
+        const val ASK_STOP = "com.cieply.album.record.ASK_STOP"
+
+        /** Opens the app on the recording with "Stop recording?" showing. Its own request number, as above. */
+        private fun askStop(context: Context): PendingIntent = PendingIntent.getActivity(
+            context,
+            ASK_STOP_CODE,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(OPEN_RECORDING, true).putExtra(ASK_STOP, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        /**
+         * Notes what a link into the app asked for; for the app to call with each one it is opened by. True when it
+         * was one of the recording's.
+         */
+        fun opened(intent: Intent?): Boolean {
+            if (intent?.getBooleanExtra(OPEN_RECORDING, false) != true) return false
+            Recorder.opened.value = true
+            asksStop(intent)
+            return true
+        }
+
+        /** Notes that a link into the app was the notification's Stop. */
+        fun asksStop(intent: Intent?) {
+            if (intent?.getBooleanExtra(ASK_STOP, false) != true) return
+            // Asked once: not again when the screen is turned.
+            intent.removeExtra(ASK_STOP)
+            Recorder.askStop.value = true
+        }
+
         /**
          * An ordinary notification, for when the phone would not let the recording carry on in the background: the
          * recording's own notification cannot be shown then, and without this nothing would say it had paused.
@@ -514,7 +558,7 @@ class RecordingService : Service(), LocationListener {
             manager.createNotificationChannel(channel)
             val notice = NotificationCompat.Builder(context, PAUSED_CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_route)
-                .setContentTitle("Recording paused.")
+                .setContentTitle("Recording paused")
                 .setContentText("Tap to carry on.")
                 .setContentIntent(openRecording(context))
                 .setAutoCancel(true)
