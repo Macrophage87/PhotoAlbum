@@ -99,8 +99,23 @@ export function planEntries(items: ZipItem[]): ZipEntryPlan[] {
     let name = base;
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = ext ? `${stem} (${n}).${ext}` : `${stem} (${n})`;
     taken.add(name.toLowerCase());
-    return { id: item.id, key, name, mtime: item.takenAt ?? item.createdAt };
+    return { id: item.id, key, name, mtime: zipTime(item.takenAt, item.createdAt) };
   });
+}
+
+/** A zip's clock starts in 1980 and ends in 2107, read on the server's own clock; a day inside each end is safe everywhere. */
+const ZIP_EARLIEST = Date.UTC(1980, 0, 2);
+const ZIP_LATEST = Date.UTC(2107, 11, 30);
+const zipCanSay = (d: Date | null | undefined): d is Date => !!d && Number.isFinite(d.getTime()) && d.getTime() >= ZIP_EARLIEST && d.getTime() <= ZIP_LATEST;
+
+/**
+ * The date written on a file in the zip. A zip cannot write a date before 1980 (an old scan dated 1962 made the
+ * whole download fail), so such a file takes the day it was added to the album; its name still says when it was taken.
+ */
+export function zipTime(takenAt: Date | null, createdAt: Date): Date {
+  if (zipCanSay(takenAt)) return takenAt;
+  if (zipCanSay(createdAt)) return createdAt;
+  return new Date(ZIP_EARLIEST);
 }
 
 /** The note put in the zip when some files could not be read, so nobody wonders where a picture went. */
@@ -122,6 +137,11 @@ export function streamZip(entries: ZipEntryPlan[], store: StorageProvider): Read
     current?.destroy();
   });
   zip.outputStream.on("error", (err) => out.destroy(err));
+  // The zip writer reports its own trouble (a file shorter or longer than the store said) here, not on its output.
+  (zip as unknown as NodeJS.EventEmitter).on("error", (err: Error) => {
+    current?.destroy();
+    out.destroy(err);
+  });
   zip.outputStream.pipe(out);
 
   void (async () => {
@@ -138,7 +158,9 @@ export function streamZip(entries: ZipEntryPlan[], store: StorageProvider): Read
         return;
       }
       current = opened.stream;
-      zip.addReadStream(opened.stream, entry.name, { compress: false, mtime: entry.mtime, size: opened.size });
+      // A size is given only when the store knows it: a wrong one (0 for "unknown") would fail the whole zip.
+      const size = Number.isInteger(opened.size) && opened.size > 0 ? opened.size : undefined;
+      zip.addReadStream(opened.stream, entry.name, { compress: false, mtime: zipTime(entry.mtime, new Date()), ...(size ? { size } : {}) });
       try {
         await finished(opened.stream);
       } catch (err) {
@@ -156,6 +178,18 @@ export function streamZip(entries: ZipEntryPlan[], store: StorageProvider): Read
   })().catch((err) => out.destroy(err as Error));
 
   return out;
+}
+
+/**
+ * The answer for somebody who is not signed in. A person who followed the download link in a browser (their sign-in
+ * ran out, or the link was passed on) is taken to the sign-in page and brought back to the trip or collection
+ * afterwards (`backTo`, a path on this site), rather than left on a blank page that says "401". Anything else that
+ * asks, a script or the app, is told plainly. The address is a path, so it holds whatever host the album is on.
+ */
+export function signInToDownload(request: Request, backTo: string): Response {
+  const browser = request.method === "GET" && (request.headers.get("accept") ?? "").includes("text/html");
+  if (!browser) return new Response("Sign in to download", { status: 401 });
+  return new Response(null, { status: 303, headers: { Location: `/auth/signin?next=${encodeURIComponent(backTo)}`, "Cache-Control": "private, no-store" } });
 }
 
 /** A download response for `title`.zip, streamed as it is made. */

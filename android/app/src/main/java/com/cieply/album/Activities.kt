@@ -10,10 +10,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,9 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,8 +62,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -81,7 +90,7 @@ import java.util.Locale
 /*
  * One of a trip's activities, as its page on the website shows it: its figures (distance, time, climb, speed), its
  * description, its photos and its route, drawn as a plain line. Whoever made the trip (or an admin) can change it or
- * delete it, as on the website, and can import a track file from the phone into the trip, which the album turns into
+ * delete it, as on the website, and can import a route file from the phone into the trip, which the album turns into
  * activities as the website's importer does.
  */
 
@@ -198,7 +207,7 @@ object ActivityJson {
                     format = text(summary, "format"),
                     pointsRead = summary.optInt("pointsRead", 0),
                     tracks = objects(summary.optJSONArray("tracks")).map {
-                        ImportedTrack(it.optString("name", "Track"), text(it, "activityId"), it.optInt("pointCount", 0), it.optDouble("distanceM", 0.0), text(it, "type") != null)
+                        ImportedTrack(it.optString("name", "Route"), text(it, "activityId"), it.optInt("pointCount", 0), it.optDouble("distanceM", 0.0), text(it, "type") != null)
                     },
                     skipped = if (skipped == null) emptyList() else (0 until skipped.length()).map { skipped.optString(it) }.filter { it.isNotBlank() },
                 )
@@ -247,22 +256,22 @@ object ActivityText {
         val what = (s.kind.uppercase(Locale.US) + (s.format?.let { " ($it)" } ?: "")).ifBlank { "The file" }
         val made = when (s.tracks.size) {
             0 -> "nothing was added"
-            1 -> "1 track added"
-            else -> "${s.tracks.size} tracks added"
+            1 -> "1 route added"
+            else -> "${s.tracks.size} routes added"
         }
         return "$what · ${count(s.pointsRead)} points read · $made"
     }
 
     /**
-     * Why a file should not be sent at all, or null to send it. The album reads GPX, FIT and Google Timeline (.json)
-     * files and tells the rest apart by what is in them, so only a kind it is known not to read is stopped here.
+     * Why a file should not be sent at all, or null to send it. The app makes GPX, FIT and TCX files ready itself
+     * (TrackFiles.prepare); the album also reads Google Timeline (.json) files and tells the rest apart by what is in
+     * them, so only a kind it is known not to read is stopped here.
      */
     fun fileProblem(name: String): String? {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
         return when (ext) {
-            "tcx" -> "The album does not read TCX files. Export the activity as a GPX or FIT file from the same app instead."
-            "kml", "kmz" -> "The album does not read KML files. Export a GPX file instead."
-            "jpg", "jpeg", "png", "heic", "mp4", "mov" -> "That is a photo or video, not a track. Use \"Add from this phone\" for photos."
+            "kml", "kmz" -> "The album does not read KML files. Export the activity as a GPX file from the same app instead."
+            "jpg", "jpeg", "png", "heic", "mp4", "mov" -> "That is a photo or video, not a route file. Use \"Add photos\" for photos and videos."
             else -> null
         }
     }
@@ -315,7 +324,11 @@ fun AlbumApi.deleteActivity(id: String, deleteTrack: Boolean) {
     postJson("/api/v1/activities/${java.net.URLEncoder.encode(id, "UTF-8")}/delete", ActivityJson.deleteRequest(deleteTrack))
 }
 
-/** Sends a track file's own bytes to be imported into a trip, and answers with the job to ask after. */
+/**
+ * Sends a file's own bytes, as they are, to be imported into a trip, and answers with the job to ask after. For files
+ * the phone does not make ready itself (a Google Timeline export, which can be very large): a GPX, FIT or TCX file
+ * goes through TrackFiles.prepare and importPrepared instead, so that the health switch applies to it.
+ */
 fun AlbumApi.importTrack(context: Context, uri: Uri, fileName: String, bytes: Long?, tripId: String): String {
     val body = object : RequestBody() {
         override fun contentType() = "application/octet-stream".toMediaTypeOrNull()
@@ -346,27 +359,38 @@ private suspend fun <T> askAlbum(say: (String?) -> Unit, what: () -> T): T? = tr
     withContext(Dispatchers.IO) { what() }
 } catch (e: CancellationException) {
     throw e
+} catch (e: OutOfMemoryError) {
+    say("This file is too large for this phone to make ready.")
+    null
 } catch (e: Exception) {
-    say(if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}")
+    say(if (e is TrackFileException) e.message else reachProblem(e))
     null
 }
 
 private val PaleBox = Color(0xFFE6E9EE)
-private val dayButton: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
 
-/** The route as a line on a plain background, green where it set off and rust where it ended. No map underneath. */
+/**
+ * The route as a line on a plain background, with a green dot marked S where it set off and a rust one marked E where
+ * it ended, so the two are told apart without their colors. No map underneath.
+ */
 @Composable
 private fun TrackShape(line: List<Pair<Double, Double>>, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    val letter = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    val startMark = remember(measurer) { measurer.measure("S", letter) }
+    val endMark = remember(measurer) { measurer.measure("E", letter) }
     Canvas(modifier.background(PaleBox)) {
-        val points = ActivityText.fit(line, size.width, size.height, 12.dp.toPx())
+        val points = ActivityText.fit(line, size.width, size.height, 14.dp.toPx())
         if (points.isEmpty()) return@Canvas
         val path = Path()
         points.forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(x, y) else path.lineTo(x, y) }
         drawPath(path, Navy, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         val (sx, sy) = points.first()
         val (ex, ey) = points.last()
-        drawCircle(Rust, radius = 7.dp.toPx(), center = Offset(ex, ey))
-        drawCircle(Good, radius = 7.dp.toPx(), center = Offset(sx, sy))
+        drawCircle(Rust, radius = 10.dp.toPx(), center = Offset(ex, ey))
+        drawText(endMark, topLeft = Offset(ex - endMark.size.width / 2f, ey - endMark.size.height / 2f))
+        drawCircle(Good, radius = 10.dp.toPx(), center = Offset(sx, sy))
+        drawText(startMark, topLeft = Offset(sx - startMark.size.width / 2f, sy - startMark.size.height / 2f))
     }
 }
 
@@ -374,7 +398,7 @@ private fun TrackShape(line: List<Pair<Double, Double>>, modifier: Modifier = Mo
 @Composable
 private fun OutingDayButton(day: LocalDate, modifier: Modifier = Modifier, onChange: (LocalDate) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(modifier = modifier, onClick = { open = true }) { Text(day.format(dayButton), maxLines = 1) }
+    OutlinedButton(modifier = modifier, onClick = { open = true }) { Text(dayText(day)) }
     if (open) {
         // The picker counts days in UTC whatever the phone's zone is, so the day goes in and comes out that way.
         val state = rememberDatePickerState(initialSelectedDateMillis = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -395,7 +419,7 @@ private fun OutingDayButton(day: LocalDate, modifier: Modifier = Modifier, onCha
 @Composable
 private fun OutingTimeButton(hour: Int, minute: Int, onChange: (Int, Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }) { Text(Helpers.clock(hour, minute), maxLines = 1) }
+    OutlinedButton(onClick = { open = true }) { Text(Helpers.clock(hour, minute)) }
     if (open) {
         val state = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = false)
         AlertDialog(
@@ -409,15 +433,17 @@ private fun OutingTimeButton(hour: Int, minute: Int, onChange: (Int, Int) -> Uni
 
 @Composable
 private fun KindChip(label: String, chosen: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        color = if (chosen) Color.White else Navy,
-        fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
-        modifier = Modifier.background(if (chosen) Navy else PaleBox).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
-    )
+    // One of a group of which one is chosen: said so to TalkBack, and tall enough for any finger.
+    Box(
+        Modifier.heightIn(min = 48.dp).background(if (chosen) Navy else PaleBox).selectable(selected = chosen, role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(if (chosen) "✓ $label" else label, color = if (chosen) Color.White else Navy, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal)
+    }
 }
 
 /** Changes an activity as the website's edit form does: title, kind, times, who was there and its description. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditActivityDialog(api: AlbumApi, page: ActivityPage, onSaved: (ActivityPage) -> Unit, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -442,18 +468,21 @@ private fun EditActivityDialog(api: AlbumApi, page: ActivityPage, onSaved: (Acti
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (page.kinds.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Kind of activity", fontWeight = FontWeight.Bold)
+                    // Wraps onto as many rows as it needs, so every kind can be seen without scrolling sideways.
+                    FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (k in page.kinds) KindChip(k.label, k.type == kind) { kind = k.type }
                     }
                 }
                 Text("Starts", fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutingDayButton(startDay, Modifier.weight(1f)) { startDay = it; if (endDay.isBefore(it)) endDay = it }
+                // The day and the time sit side by side when there is room, and one under the other at a large text size.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutingDayButton(startDay) { startDay = it; if (endDay.isBefore(it)) endDay = it }
                     OutingTimeButton(startHour, startMinute) { h, m -> startHour = h; startMinute = m }
                 }
                 Text("Ends", fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutingDayButton(endDay, Modifier.weight(1f)) { endDay = it }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutingDayButton(endDay) { endDay = it }
                     OutingTimeButton(endHour, endMinute) { h, m -> endHour = h; endMinute = m }
                 }
                 Text("Times are the clock's where the trip was (${page.timezone}). Photos taken in these hours are put on the activity.", style = MaterialTheme.typography.bodySmall)
@@ -465,14 +494,18 @@ private fun EditActivityDialog(api: AlbumApi, page: ActivityPage, onSaved: (Acti
                     )
                     for (m in page.members) {
                         val ticked = m.id in there
-                        Row(Modifier.fillMaxWidth().clickable { there = if (ticked) there - m.id else there + m.id }, verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = ticked, onCheckedChange = { there = if (it) there + m.id else there - m.id })
-                            Text(m.label)
+                        // The row is the tick box: one thing for TalkBack to stop on, read with the name beside it.
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = ticked, role = Role.Checkbox, onValueChange = { there = if (it) there + m.id else there - m.id }),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = ticked, onCheckedChange = null)
+                            Text(m.label, modifier = Modifier.padding(start = 8.dp))
                         }
                     }
                 }
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Notes") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                problem?.let { Text(it, color = Rust) }
+                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
             }
         },
         confirmButton = {
@@ -496,7 +529,7 @@ private fun EditActivityDialog(api: AlbumApi, page: ActivityPage, onSaved: (Acti
     )
 }
 
-/** Deletes an activity once it is confirmed, its track too when that is ticked. Its photos stay on the trip. */
+/** Deletes an activity once it is confirmed, its route too when that is ticked. Its photos stay on the trip. */
 @Composable
 private fun DeleteActivityDialog(api: AlbumApi, page: ActivityPage, onDeleted: () -> Unit, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -510,13 +543,16 @@ private fun DeleteActivityDialog(api: AlbumApi, page: ActivityPage, onDeleted: (
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Its photos stay on the trip, and go on whatever other activity covers the time they were taken. This cannot be undone.")
                 if (page.hasTrack) {
-                    Row(Modifier.fillMaxWidth().clickable { withTrack = !withTrack }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = withTrack, onCheckedChange = { withTrack = it })
-                        Text("Also delete its track")
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = withTrack, role = Role.Checkbox, onValueChange = { withTrack = it }),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = withTrack, onCheckedChange = null)
+                        Text("Also delete its route", modifier = Modifier.padding(start = 8.dp))
                     }
-                    if (withTrack) Text("Photos placed on the map by this track are placed again from the trip's other tracks.", style = MaterialTheme.typography.bodySmall)
+                    if (withTrack) Text("Photos placed on the map by this route are placed again from the trip's other routes.", style = MaterialTheme.typography.bodySmall)
                 }
-                problem?.let { Text(it, color = Rust) }
+                problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
             }
         },
         confirmButton = {
@@ -537,6 +573,7 @@ private fun DeleteActivityDialog(api: AlbumApi, page: ActivityPage, onDeleted: (
 }
 
 /** The top of an activity's page: what and when it was, what can be done with it, its figures, route and description. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, problem: String?, onAdd: () -> Unit, onShare: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val context = LocalContext.current
@@ -544,8 +581,9 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
         Text(listOf(shown.label, shown.tripTitle).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
         Heading(shown.title)
         Text(ActivityText.whenLine(shown.start, shown.end))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onAdd) { Text("＋ Add from this phone") }
+        // Wraps onto as many rows as it needs, so no button is ever off the side of the screen.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onAdd) { Text("Add photos") }
             OutlinedButton(onClick = onShare) { Text("Share this activity") }
             if (shown.canEdit) OutlinedButton(onClick = onEdit) { Text("Change") }
             if (shown.canEdit) OutlinedButton(onClick = onDelete) { Text("Delete") }
@@ -559,8 +597,8 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
                 }) { Text("Open on the website") }
             }
         }
-        said?.let { Text(it, color = Good) }
-        problem?.let { Text(it, color = Rust) }
+        said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+        problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
         if (shown.stats.isNotEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -580,13 +618,13 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
         }
         if (shown.line.size >= 2) {
             TrackShape(shown.line, Modifier.fillMaxWidth().aspectRatio(1.3f))
-            Text("The route, with north at the top: green where it set off, orange where it ended.", style = MaterialTheme.typography.bodySmall)
+            Text("The route, with north at the top. The green dot marked S is where it set off, and the orange dot marked E is where it ended.", style = MaterialTheme.typography.bodySmall)
         } else if (!shown.hasTrack) {
-            Text("No track for this one. A track file from a watch or phone app adds the route and its figures.", style = MaterialTheme.typography.bodySmall)
+            Text("This activity has no route. Importing a route file (GPX, FIT or TCX) from a watch or phone app into the trip adds the route and its figures.", style = MaterialTheme.typography.bodySmall)
         }
         Text(shown.description ?: if (shown.canEdit) "No description yet. Tap Change to write one." else "No description yet.")
         Text(if (shown.items.size == 1) "1 photo" else "${shown.items.size} photos", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-        if (shown.items.isEmpty()) Text("No photos on this activity yet. Photos taken during these hours arrive on their own.")
+        if (shown.items.isEmpty()) Text("No photos on this activity yet. Photos taken during these hours are put on it automatically.")
     }
 }
 
@@ -632,9 +670,8 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onBack(null) }) { Text("‹ Back") }
                 if (shown == null) {
-                    problem?.let { Text(it, color = Rust) }
-                    if (problem == null) Progress("Fetching the activity…")
-                    else OutlinedButton(onClick = { again++ }) { Text("Try again") }
+                    val failed = problem
+                    if (failed == null) Progress("Fetching the activity…") else TryAgain(failed) { again++ }
                 } else {
                     ActivityHeader(baseUrl, shown, said, problem, onAdd = { onAdd(shown.outing) }, onShare = { sharing = true }, onEdit = { said = null; editing = true }, onDelete = { said = null; deleting = true })
                 }
@@ -642,8 +679,8 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
         }
         val list = shown?.items ?: emptyList()
         items(list, key = { it.id }) { entry ->
-            Box(Modifier.aspectRatio(1f).background(PaleBox).clickable { viewing = list.indexOfFirst { it.id == entry.id }.coerceAtLeast(0) }) {
-                AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop)
+            Box(Modifier.aspectRatio(1f).background(PaleBox).clickable(onClickLabel = "open", role = Role.Button) { viewing = list.indexOfFirst { it.id == entry.id }.coerceAtLeast(0) }) {
+                AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry))
                 if (entry.video) {
                     Text("Video", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
                 }
@@ -670,7 +707,7 @@ private fun describe(context: Context, uri: Uri): PickedFile {
     } catch (e: Exception) {
         // Described as well as it can be: the album tells files apart by what is in them too.
     }
-    return PickedFile(uri, name?.takeIf { it.isNotBlank() } ?: (uri.lastPathSegment ?: "track"), bytes)
+    return PickedFile(uri, name?.takeIf { it.isNotBlank() } ?: (uri.lastPathSegment ?: "route"), bytes)
 }
 
 /** Where an import from this phone has got to. */
@@ -678,60 +715,108 @@ private sealed interface Importing {
     data object Choosing : Importing
     data class Sending(val name: String) : Importing
     data class Reading(val name: String, val trouble: Boolean) : Importing
-    data class Done(val name: String, val summary: ImportSummary) : Importing
+
+    /** The album read it. `summary` is null when the album did not say what it made of it. */
+    data class Done(val name: String, val summary: ImportSummary?) : Importing
+
+    /** The album has the file and is still reading it; the phone has stopped asking. */
+    data class StillReading(val name: String, val message: String) : Importing
     data class Failed(val name: String?, val message: String) : Importing
 }
 
+/** The first bytes of a file, enough to tell what kind it is. */
+private fun firstBytes(input: java.io.InputStream): ByteArray {
+    val head = ByteArray(4096)
+    var n = 0
+    while (n < head.size) {
+        val read = input.read(head, n, head.size - n)
+        if (read < 0) break
+        n += read
+    }
+    return head.copyOf(n)
+}
+
 /**
- * Imports a track file from the phone into a trip, as the website's importer does: each GPX or FIT file becomes an
- * activity with its route and figures, and a Google Timeline export a trace for each day. Only whoever made the trip
- * (or an admin) is offered this.
+ * Sends a picked file to be imported into a trip, and answers with the job to ask after. A GPX, FIT or TCX file is
+ * made ready on the phone first, as one shared from another app or fetched from Garmin is (TrackFiles.prepare): heart
+ * rate, cadence and power are taken out unless the member chose in Settings to send them, and a TCX file becomes GPX.
+ * Anything else (a Google Timeline export) goes as it is, for the album to tell what it is. Blocks: call off the main
+ * thread.
+ */
+private fun AlbumApi.importPicked(context: Context, file: PickedFile, tripId: String): String {
+    val resolver = context.contentResolver
+    val head = resolver.openInputStream(file.uri)?.use { firstBytes(it) } ?: throw AlbumException("The phone would not open that file.")
+    val kind = TrackFiles.detect(file.name, resolver.getType(file.uri), head) ?: return importTrack(context, file.uri, file.name, file.bytes, tripId)
+    val bytes = resolver.openInputStream(file.uri)?.use { TrackFiles.readAll(it) } ?: throw AlbumException("The phone would not open that file.")
+    return importPrepared(TrackFiles.prepare(kind, file.name, bytes, Tracks.keepHealth(context)), tripId)
+}
+
+/** How long the phone keeps asking how an import is going. The import itself carries on at the album regardless. */
+private const val IMPORT_WAIT_MS = 10 * 60_000L
+
+/**
+ * Imports a route file from the phone into a trip, as the website's importer does: each GPX, FIT or TCX file becomes
+ * an activity with its route and figures, and a Google Timeline export a trace for each day. Only whoever made the
+ * trip (or an admin) is offered this.
  */
 @Composable
 internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var at by remember { mutableStateOf<Importing>(Importing.Choosing) }
+    val keepHealth = remember { Tracks.keepHealth(context) }
 
     fun start(file: PickedFile) {
         ActivityText.fileProblem(file.name)?.let { at = Importing.Failed(file.name, it); return }
         scope.launch {
             at = Importing.Sending(file.name)
             var problem: String? = null
-            val jobId = askAlbum({ if (it != null) problem = it }) { api.importTrack(context, file.uri, file.name, file.bytes, trip.id) }
+            val jobId = askAlbum({ if (it != null) problem = it }) { api.importPicked(context, file, trip.id) }
             if (jobId == null) {
                 at = Importing.Failed(file.name, problem ?: "The file could not be sent.")
                 return@launch
             }
             at = Importing.Reading(file.name, false)
-            // As the website's importer asks: every second at first, then every three, for longer than the album lets
-            // an import run. A question that goes unanswered is asked again; only the album's own answer ends it.
-            val until = System.currentTimeMillis() + 65 * 60_000L
+            // Asked every second at first, then every three, then every ten once a minute has gone by, so a long
+            // import does not keep the phone's radio busy. A question that goes unanswered (the connection dropped)
+            // is asked again; the album saying no to the question itself ends the asking, and so does ten minutes.
+            val started = System.currentTimeMillis()
             var asked = 0
-            while (System.currentTimeMillis() < until) {
-                delay(if (asked < 10) 1000L else 3000L)
+            while (true) {
+                val waited = System.currentTimeMillis() - started
+                if (waited > IMPORT_WAIT_MS) break
+                delay(if (asked < 10) 1000L else if (waited < 60_000L) 3000L else 10_000L)
                 asked++
-                var trouble: String? = null
-                val state = askAlbum({ if (it != null) trouble = it }) { api.importState(jobId) }
-                if (state == null) {
-                    at = Importing.Reading(file.name, true)
-                    if (trouble?.startsWith("The album did not accept this sign-in") == true) {
-                        at = Importing.Failed(file.name, "$trouble The import carries on at the album without the phone.")
+                val state = try {
+                    withContext(Dispatchers.IO) { api.importState(jobId) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e is AlbumException && e.status in setOf(401, 403, 404)) {
+                        at = Importing.StillReading(
+                            file.name,
+                            if (e.status == 404) "The album no longer says how this import is going. Open the trip to see whether its activities were added."
+                            else "${reachProblem(e)} The file is at the album, and the import carries on there without the phone.",
+                        )
                         return@launch
                     }
+                    null
+                }
+                if (state == null) {
+                    at = Importing.Reading(file.name, true)
                     continue
                 }
                 at = Importing.Reading(file.name, false)
-                if (state.state == "completed" && state.summary != null) {
+                if (state.state == "completed") {
                     at = Importing.Done(file.name, state.summary)
                     return@launch
                 }
                 if (state.finished) {
-                    at = Importing.Failed(file.name, state.error ?: "The import failed.")
+                    at = Importing.Failed(file.name, state.error ?: "The album could not finish reading the file.")
                     return@launch
                 }
             }
-            at = Importing.Failed(file.name, "The album has not finished with it after an hour. Look on the trip's page on the website later.")
+            at = Importing.StillReading(file.name, "The album is still reading the file after ten minutes. The import carries on there without the phone: open the trip later to see its activities.")
         }
     }
 
@@ -742,15 +827,20 @@ internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Un
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Import a track into ${trip.title}") },
+        title = { Text("Import a route file into ${trip.title}") },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (val now = at) {
                     is Importing.Choosing -> {
-                        Text("Choose a track file saved on this phone: a GPX or FIT file from a watch, bike computer or app such as Garmin Connect, Strava, Komoot or AllTrails, or a Google Timeline export (.json).")
-                        Text("Each GPX or FIT file becomes an activity on the trip, with its route, distance, time, climb and any heart-rate data, and photos taken during it are put on it.")
-                        Text("How long it takes: sending the file takes as long as your connection needs. The album then reads it, which is usually under a minute for a GPX or FIT file, and can be several minutes for a large Google export. The album reads one file at a time, so it may wait a little behind someone else's.", style = MaterialTheme.typography.bodySmall)
-                        Text("TCX and KML files are not read: export a GPX instead.", style = MaterialTheme.typography.bodySmall)
+                        Text("Choose a route file saved on this phone: a GPX, FIT or TCX file from a watch, bike computer or app such as Garmin Connect, Strava, Komoot or AllTrails, or a Google Timeline export (.json).")
+                        Text("Each route file becomes an activity on the trip, with its route, distance, time and climb, and photos taken during it are put on it.")
+                        Text(
+                            if (keepHealth) "Heart rate, cadence and power in the file go to the album with it, as chosen in Settings."
+                            else "Heart rate, cadence and power are taken out before the file goes to the album. You can change this in Settings.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text("How long it takes: sending the file takes as long as your connection needs. The album then reads it, which is usually under a minute for a route file, and can be several minutes for a large Google export. The album reads one file at a time, so it may wait a little behind someone else's.", style = MaterialTheme.typography.bodySmall)
+                        Text("KML files are not read: export a GPX file instead.", style = MaterialTheme.typography.bodySmall)
                     }
                     is Importing.Sending -> {
                         Progress("Sending ${now.name} to the album…")
@@ -758,31 +848,48 @@ internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Un
                     }
                     is Importing.Reading -> {
                         Progress(if (now.trouble) "The album is reading ${now.name}… (trying to reach it again)" else "The album is reading ${now.name}…")
-                        Text("This is usually under a minute for a GPX or FIT file, and can be several minutes for a large Google export. The file is safely at the album now: if you close this, the import carries on and its activities appear on the trip when it is done.", style = MaterialTheme.typography.bodySmall)
+                        Text("This is usually under a minute for a route file, and can be several minutes for a large Google export. The file is safely at the album now: if you close this, the import carries on and its activities appear on the trip when it is done.", style = MaterialTheme.typography.bodySmall)
                     }
                     is Importing.Done -> {
-                        Text("Imported ${now.name}", fontWeight = FontWeight.Bold, color = Good)
-                        Text(ActivityText.importHeadline(now.summary))
-                        for (t in now.summary.tracks) {
-                            val made = t.activityId
-                            if (made != null) OutlinedButton(onClick = { onOpen(made) }, modifier = Modifier.fillMaxWidth()) { Text("Open: ${ActivityText.importedLine(t)}") }
-                            else Text(ActivityText.importedLine(t))
+                        Text("Imported ${now.name}", fontWeight = FontWeight.Bold, color = Good, modifier = Modifier.announced())
+                        val summary = now.summary
+                        if (summary == null) {
+                            Text("The album has finished reading the file. Close this and look at the trip to see what was added.")
+                        } else {
+                            Text(ActivityText.importHeadline(summary))
+                            for (t in summary.tracks) {
+                                val made = t.activityId
+                                if (made != null) OutlinedButton(onClick = { onOpen(made) }, modifier = Modifier.fillMaxWidth()) { Text("Open: ${ActivityText.importedLine(t)}") }
+                                else Text(ActivityText.importedLine(t))
+                            }
+                            for (skipped in summary.skipped) Text(skipped, color = Rust)
+                            if (summary.tracks.isNotEmpty()) Text("Photos are placed on the map from the new route over the next few minutes.", style = MaterialTheme.typography.bodySmall)
                         }
-                        for (s in now.summary.skipped) Text(s, color = Rust)
-                        if (now.summary.tracks.isNotEmpty()) Text("Photos are placed on the map from the new track over the next few minutes.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    is Importing.StillReading -> {
+                        Text("The album is still reading ${now.name}", fontWeight = FontWeight.Bold)
+                        Text(now.message, modifier = Modifier.announced())
                     }
                     is Importing.Failed -> {
                         Text(now.name?.let { "Could not import $it" } ?: "Could not import that file", fontWeight = FontWeight.Bold)
-                        Text(now.message, color = Rust)
+                        Text(now.message, color = Rust, modifier = Modifier.announced())
                     }
                 }
             }
         },
         confirmButton = {
             if (!busy) {
-                Button(onClick = { chooser.launch(arrayOf("*/*")) }) { Text(if (at is Importing.Choosing) "Choose a track file" else "Import another file") }
+                Button(onClick = { chooser.launch(arrayOf("*/*")) }) {
+                    Text(
+                        when (at) {
+                            is Importing.Choosing -> "Choose a route file"
+                            is Importing.Failed -> "Choose another file"
+                            else -> "Import another file"
+                        },
+                    )
+                }
             }
         },
-        dismissButton = { OutlinedButton(onClick = onClose) { Text(if (at is Importing.Reading) "Close (it carries on)" else "Close") } },
+        dismissButton = { OutlinedButton(onClick = onClose) { Text(if (at is Importing.Reading) "Close (the import carries on)" else "Close") } },
     )
 }

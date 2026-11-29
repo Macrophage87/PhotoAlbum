@@ -80,9 +80,10 @@ describe("browsing the whole album from the app", () => {
   });
 
   it("lists my favourites and the family's", async () => {
-    await db.photoFavorite.create({ data: { userId, photoId: early } });
-    await db.photoFavorite.create({ data: { userId: otherId, photoId: late } });
-    await db.photoFavorite.create({ data: { userId: otherId, photoId: early } });
+    // Marked at times a minute apart, so "newest marked first" does not hang on how fast the rows were written.
+    await db.photoFavorite.create({ data: { userId, photoId: early, createdAt: new Date("2025-09-01T10:00:00Z") } });
+    await db.photoFavorite.create({ data: { userId: otherId, photoId: late, createdAt: new Date("2025-09-01T10:01:00Z") } });
+    await db.photoFavorite.create({ data: { userId: otherId, photoId: early, createdAt: new Date("2025-09-01T10:02:00Z") } });
     expect(await ids(await favourites(req("/api/v1/album/favourites", token)))).toEqual([early]);
     expect(await ids(await favourites(req("/api/v1/album/favourites", otherToken)))).toEqual([early, late]);
     const family = await (await favourites(req("/api/v1/album/favourites?who=family", token))).json();
@@ -111,5 +112,62 @@ describe("browsing the whole album from the app", () => {
     expect(body.items.map((i: { id: string }) => i.id)).toEqual([early, loose]);
     expect(body.items[0]).toMatchObject({ day: "2024-08-11", kind: "PHOTO" });
     expect(body.photos.map((p: { id: string }) => p.id)).toEqual([early, loose]);
+  });
+
+  it("refuses On this day without a phone's token, or without a date it can read", async () => {
+    expect((await onThisDay(req("/api/v1/album/on-this-day?date=2026-08-11"))).status).toBe(401);
+    for (const bad of ["", "?date=", "?date=today", "?date=2026-13-40", "?date=11/08/2026"]) {
+      const res = await onThisDay(req(`/api/v1/album/on-this-day${bad}`, token));
+      expect(res.status, bad).toBe(400);
+      expect((await res.json()).error).toMatch(/YYYY-MM-DD/);
+    }
+  });
+
+  it("leaves what is in the trash, and what is on a trip being deleted, out of search, favorites and photos without a trip", async () => {
+    const goneTrip = (await db.trip.findUniqueOrThrow({ where: { slug: "gone" } })).id;
+    const mk = async (name: string, extra: Record<string, unknown>) =>
+      (await db.photo.create({ data: { uploaderId: userId, originalName: name, mimeType: "image/jpeg", storageKey: name, originalPath: `${name}/o.jpg`, sizeBytes: 1, status: "READY", width: 100, height: 80, tzOffsetMin: 0, ...extra } })).id;
+    const binnedLoose = await mk("binned-loose", { caption: "The lighthouse, out of focus", takenAt: new Date("2023-08-11T13:00:00Z"), trashedAt: new Date() });
+    const binnedOnTrip = await mk("binned-on-trip", { tripId, caption: "Lighthouse again", takenAt: new Date("2024-08-11T13:00:00Z"), trashedAt: new Date() });
+    const onGoneTrip = await mk("on-gone-trip", { tripId: goneTrip, caption: "Lighthouse at dusk", takenAt: new Date("2025-01-01T13:00:00Z") });
+    for (const photoId of [binnedLoose, binnedOnTrip, onGoneTrip]) {
+      await db.photoFavorite.create({ data: { userId, photoId, createdAt: new Date("2025-09-02T10:00:00Z") } });
+      await db.photoFavorite.create({ data: { userId: otherId, photoId, createdAt: new Date("2025-09-02T10:00:00Z") } });
+    }
+    await db.photoFavorite.create({ data: { userId, photoId: early, createdAt: new Date("2025-09-01T10:00:00Z") } });
+    const hidden = [binnedLoose, binnedOnTrip, onGoneTrip];
+
+    const found = await ids(await search(req("/api/v1/album/search?q=lighthouse", token)));
+    expect(found.sort()).toEqual([early, loose].sort());
+    // No item twice, however many ways it matched.
+    expect(new Set(found).size).toBe(found.length);
+    for (const who of ["", "?who=family"]) {
+      const hearts = await ids(await favourites(req(`/api/v1/album/favourites${who}`, token)));
+      expect(hearts, who).toEqual([early]);
+    }
+    const without = await (await unassigned(req("/api/v1/album/unassigned", token))).json();
+    expect(without.items.map((i: { id: string }) => i.id)).toEqual([loose]);
+    expect(without.total).toBe(1);
+    expect(await ids(await unassigned(req("/api/v1/album/unassigned?q=lighthouse", token)))).toEqual([loose]);
+    const run = await ids(await timeline(req("/api/v1/album/timeline?q=lighthouse", token)));
+    for (const id of hidden) expect(run).not.toContain(id);
+  });
+
+  it("gives each match of a search once, even when it is in several collections and has several people on it", async () => {
+    const other = (await db.person.create({ data: { name: "Bea", createdById: userId } })).id;
+    await db.face.create({ data: { photoId: early, personId, box: [0.1, 0.1, 0.2, 0.2], confidence: 1, status: "CONFIRMED" } });
+    await db.face.create({ data: { photoId: early, personId, box: [0.5, 0.1, 0.2, 0.2], confidence: 1, status: "CONFIRMED" } });
+    await db.face.create({ data: { photoId: early, personId: other, box: [0.3, 0.3, 0.2, 0.2], confidence: 1, status: "CONFIRMED" } });
+    for (const slug of ["one", "two", "three"]) {
+      const c = await db.collection.create({ data: { slug, title: slug, createdById: userId, visibility: "PUBLIC" } });
+      await db.collectionItem.create({ data: { collectionId: c.id, photoId: early, addedById: userId } });
+    }
+    await db.photoFavorite.create({ data: { userId, photoId: early } });
+    await db.photoFavorite.create({ data: { userId: otherId, photoId: early } });
+    expect(await ids(await search(req("/api/v1/album/search?q=lighthouse%20tide", token)))).toEqual([early]);
+    expect(await ids(await search(req(`/api/v1/album/search?q=lighthouse&person=${personId}&person=${other}`, token)))).toEqual([early]);
+    const body = await (await search(req("/api/v1/album/search?q=lighthouse", token))).json();
+    expect(body.items.map((i: { id: string }) => i.id).sort()).toEqual([early, loose].sort());
+    expect(body.total).toBe(2);
   });
 });

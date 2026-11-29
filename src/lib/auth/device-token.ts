@@ -4,8 +4,15 @@ import { generateToken, hashToken } from "./tokens";
 /**
  * A phone's sign-in for the album's app. Unlike a browser's cookie it is not sent by itself, so it cannot be used
  * by a page somebody else wrote (no cross-site forgery to guard against); the other side of that is that it has to
- * be asked for explicitly. Only the routes the app calls ask (getApiViewer in viewer.ts): the upload, its status,
- * and /api/v1. Pages, Server Actions and everything an admin does stay with the browser's session.
+ * be asked for explicitly. Only the routes the app calls ask (getApiViewer in viewer.ts): the upload and its status, the songs (/api/music),
+ * everything under /api/v1, and the pictures themselves (/api/photos/[id]/[size]). Pages and Server Actions stay
+ * with the browser's session, and so do the website's admin pages.
+ *
+ * The token stands for its member in full on those routes, role included. The family asked for the app to do what
+ * the website does, so an admin's phone can do an admin's things wherever /api/v1 offers them: delete a trip or a
+ * collection for good (/api/v1/album/arrange/delete), arrange, share or take photos off a trip that somebody else
+ * made, edit or trash anybody's item, change or delete anybody's comment. A lost admin's phone is therefore worth
+ * signing out at once, from the account page; a token left unused for DEVICE_TOKEN_IDLE_MS stops working by itself.
  */
 
 /** Left unused this long, a phone's token is no longer honoured: a phone lost in a drawer is not a way in forever. */

@@ -11,6 +11,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +30,8 @@ import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,25 +61,29 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 
 /*
  * The album itself in the app: its trips and collections, what is in each, one photo at a time, and the making of a
  * trip, an activity or a collection and the putting of photos on them, as the website does these.
  */
 
-private val shortDay: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy")
 private val Pale = Color(0xFFE6E9EE)
 
 /** Asks the album something off the main thread. What goes wrong is said through `say`, and the answer is then null. */
@@ -85,7 +93,7 @@ private suspend fun <T> asking(say: (String?) -> Unit, what: () -> T): T? = try 
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    say(if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}")
+    say(reachProblem(e))
     null
 }
 
@@ -97,11 +105,45 @@ private fun parseDay(day: String): LocalDate? = try {
     null
 }
 
+/** When an activity starts, from the album's "2025-08-12T15:04": "Tue, Aug 12, 2025, 3:04 PM". */
+private fun whenText(wall: String): String = try {
+    val at = LocalDateTime.parse(wall)
+    "${dayText(at.toLocalDate())}, ${timeText(at.toLocalTime())}"
+} catch (e: Exception) {
+    wall.replace('T', ' ')
+}
+
+/** The zone a trip's clock runs in, as the album names it; the phone's own when the album has not said. */
+private fun zoneOf(trip: Trip): ZoneId = try {
+    if (trip.timezone.isBlank()) ZoneId.systemDefault() else ZoneId.of(trip.timezone)
+} catch (e: Exception) {
+    ZoneId.systemDefault()
+}
+
+/** What a screen reader says for a tile in a grid of photos: "Photo, Tue, Aug 12, 2025, On the beach". */
+internal fun tileDescription(item: AlbumItem): String =
+    listOfNotNull(if (item.video) "Video" else "Photo", item.day?.let { Helpers.dayLabel(it, true) }, item.caption ?: item.title).joinToString(", ")
+
+/**
+ * What a tap on a grid's tile does, said as such to a screen reader: it opens the photo, or, while photos are being
+ * chosen, it chooses this one or lets it go.
+ */
+internal fun Modifier.tileTap(selecting: Boolean, picked: Boolean, choosable: Boolean, onTap: () -> Unit): Modifier =
+    if (selecting) selectable(selected = picked, enabled = choosable, role = Role.Checkbox, onClick = onTap)
+    else clickable(onClickLabel = "open", role = Role.Button, onClick = onTap)
+
+/** The small label in a tile's corner. Only "Not yours" is read out: the others repeat what the tile already says. */
+@Composable
+internal fun TileMark(mark: String, modifier: Modifier = Modifier) {
+    val box = modifier.background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp)
+    Text(mark, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = if (mark == "Not yours") box else box.clearAndSetSemantics { })
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DayButton(label: String, day: LocalDate, modifier: Modifier = Modifier, onChange: (LocalDate) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(modifier = modifier, onClick = { open = true }) { Text("$label ${day.format(shortDay)}".trim(), maxLines = 1) }
+    OutlinedButton(modifier = modifier, onClick = { open = true }) { Text("$label ${dayText(day)}".trim(), maxLines = 1) }
     if (open) {
         // The picker counts days in UTC whatever the phone's zone is, so the day goes in and comes out that way.
         val state = rememberDatePickerState(initialSelectedDateMillis = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -154,7 +196,9 @@ internal fun NewTripDialog(api: AlbumApi, span: Pair<Long, Long>?, onMade: (Trip
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     AlertDialog(
-        onDismissRequest = onClose,
+        // Typed words are not lost to a stray tap outside, and it stays until the album has answered.
+        onDismissRequest = { if (!busy) onClose() },
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("New trip") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -162,15 +206,15 @@ internal fun NewTripDialog(api: AlbumApi, span: Pair<Long, Long>?, onMade: (Trip
                 DayButton("From", start, Modifier.fillMaxWidth()) { start = it; if (end.isBefore(it)) end = it }
                 DayButton("To", end, Modifier.fillMaxWidth()) { end = it; if (start.isAfter(it)) start = it }
                 Text("Only the family can see a new trip. Open it and tap Share to give relatives a link.", style = MaterialTheme.typography.bodySmall)
-                problem?.let { Text(it, color = Rust) }
+                problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
             }
         },
         confirmButton = {
             Button(
                 enabled = !busy && title.isNotBlank(),
                 onClick = {
+                    busy = true
                     scope.launch {
-                        busy = true
                         val made = asking({ problem = it }) { api.createTrip(title, start.toString(), end.toString(), ZoneId.systemDefault().id) }
                         busy = false
                         if (made != null) onMade(made)
@@ -178,7 +222,7 @@ internal fun NewTripDialog(api: AlbumApi, span: Pair<Long, Long>?, onMade: (Trip
                 },
             ) { Text(if (busy) "Making…" else "Make the trip") }
         },
-        dismissButton = { OutlinedButton(onClick = onClose) { Text("Cancel") } },
+        dismissButton = { OutlinedButton(enabled = !busy, onClick = onClose) { Text("Cancel") } },
     )
 }
 
@@ -186,7 +230,8 @@ internal fun NewTripDialog(api: AlbumApi, span: Pair<Long, Long>?, onMade: (Trip
 @Composable
 internal fun NewOutingDialog(api: AlbumApi, trip: Trip, kinds: List<OutingKind>, span: Pair<Long, Long>?, onMade: (Outing) -> Unit, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val zone = ZoneId.systemDefault()
+    // The album reads an activity's times as the clock's where the trip was, so the photos' moments are put on that clock.
+    val zone = remember(trip.timezone) { zoneOf(trip) }
     val from = span?.let { Instant.ofEpochMilli(it.first).atZone(zone) }
     // A minute past the last one, so that the last photo falls inside it.
     val to = span?.let { Instant.ofEpochMilli(it.second).atZone(zone).plusMinutes(1) }
@@ -202,7 +247,8 @@ internal fun NewOutingDialog(api: AlbumApi, trip: Trip, kinds: List<OutingKind>,
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { if (!busy) onClose() },
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("New activity on ${trip.title}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,15 +269,15 @@ internal fun NewOutingDialog(api: AlbumApi, trip: Trip, kinds: List<OutingKind>,
                     TimeButton(endHour, endMinute) { h, m -> endHour = h; endMinute = m }
                 }
                 Text("Times are the clock's where the trip was. Photos taken on the trip in these hours are put on the activity.", style = MaterialTheme.typography.bodySmall)
-                problem?.let { Text(it, color = Rust) }
+                problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
             }
         },
         confirmButton = {
             Button(
                 enabled = !busy && title.isNotBlank(),
                 onClick = {
+                    busy = true
                     scope.launch {
-                        busy = true
                         val made = asking({ problem = it }) {
                             api.createOuting(trip.id, title, kind, Helpers.wallTime(startDay, startHour, startMinute), Helpers.wallTime(endDay, endHour, endMinute))
                         }
@@ -241,7 +287,7 @@ internal fun NewOutingDialog(api: AlbumApi, trip: Trip, kinds: List<OutingKind>,
                 },
             ) { Text(if (busy) "Making…" else "Make the activity") }
         },
-        dismissButton = { OutlinedButton(onClick = onClose) { Text("Cancel") } },
+        dismissButton = { OutlinedButton(enabled = !busy, onClick = onClose) { Text("Cancel") } },
     )
 }
 
@@ -252,21 +298,22 @@ internal fun NewCollectionDialog(api: AlbumApi, onMade: (CollectionName) -> Unit
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { if (!busy) onClose() },
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("New collection") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("A collection gathers photos from any trips, such as \"Christmas mornings\". Only the family can see a new one; Share on its page gives relatives a link.", style = MaterialTheme.typography.bodySmall)
-                problem?.let { Text(it, color = Rust) }
+                problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
             }
         },
         confirmButton = {
             Button(
                 enabled = !busy && title.isNotBlank(),
                 onClick = {
+                    busy = true
                     scope.launch {
-                        busy = true
                         val made = asking({ problem = it }) { api.createCollection(title) }
                         busy = false
                         if (made != null) onMade(made)
@@ -274,7 +321,7 @@ internal fun NewCollectionDialog(api: AlbumApi, onMade: (CollectionName) -> Unit
                 },
             ) { Text(if (busy) "Making…" else "Make the collection") }
         },
-        dismissButton = { OutlinedButton(onClick = onClose) { Text("Cancel") } },
+        dismissButton = { OutlinedButton(enabled = !busy, onClick = onClose) { Text("Cancel") } },
     )
 }
 
@@ -349,7 +396,7 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
                 problem?.let { said -> item { Text(said, color = Rust, modifier = Modifier.padding(vertical = 8.dp)) } }
                 when (at) {
                     Choosing.TRIP -> {
-                        // A track goes to a trip and becomes an activity of its own there (see Garmin.kt), so a trip it must be.
+                        // A route goes to a trip and becomes an activity of its own there (see Garmin.kt), so a trip it must be.
                         if (!tripOnly) item {
                             if (byDate) Line("Let the album decide", "Each one goes to the trip its date falls on.", trip == null) { onChange(filing.copy(trip = null, outing = null)); at = Choosing.WHERE }
                             else Line("No trip", "Leave them on the trip they are on.", trip == null) { onChange(filing.copy(trip = null, outing = null)); at = Choosing.WHERE }
@@ -373,7 +420,7 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
                             else -> item { Text("Only whoever made this trip, or an admin, can add an activity to it.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp)) }
                         }
                         if (found != null) listItems(found.outings, key = { it.id }) { o ->
-                            Line(o.title, "${o.label} · ${o.start.replace('T', ' ')}", filing.outing?.id == o.id) { onChange(filing.copy(outing = o)); at = Choosing.WHERE }
+                            Line(o.title, listOf(o.label, whenText(o.start)).filter { it.isNotBlank() }.joinToString(" · "), filing.outing?.id == o.id) { onChange(filing.copy(outing = o)); at = Choosing.WHERE }
                         }
                     }
                     Choosing.COLLECTION -> {
@@ -424,6 +471,7 @@ internal fun BrowseScreen(api: AlbumApi, onBack: () -> Unit, onOpen: (Show) -> U
     var shows by remember { mutableStateOf<List<Show>?>(null) }
     var making by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(api, again) {
+        problem = null
         shows = asking({ problem = it }) { api.shows("trip") + api.shows("collection") } ?: shows ?: emptyList()
     }
     when (making) {
@@ -440,8 +488,8 @@ internal fun BrowseScreen(api: AlbumApi, onBack: () -> Unit, onOpen: (Show) -> U
                     OutlinedButton(modifier = Modifier.weight(1f), onClick = { making = "trip" }) { Text("＋ New trip") }
                     OutlinedButton(modifier = Modifier.weight(1f), onClick = { making = "collection" }) { Text("＋ New collection") }
                 }
-                said?.let { Text(it, color = Good) }
-                problem?.let { Text(it, color = Rust) }
+                said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+                if (list != null) problem?.let { failed -> TryAgain(failed) { again++ } }
                 if (list == null) Progress("Fetching the album's trips and collections…")
                 if (list != null && list.isEmpty() && problem == null) Text("The album has no trips or collections yet.")
             }
@@ -457,27 +505,68 @@ internal fun BrowseScreen(api: AlbumApi, onBack: () -> Unit, onOpen: (Show) -> U
     }
 }
 
-/** One photo at a time, swiped through, with what is written on it. */
+/**
+ * One photo at a time, swiped through, with what is written on it. When something about a photo was changed while
+ * looking (its words, the trash, a favorite), `onChanged` is told as the viewer closes, with the album's new account
+ * of each photo whose words or trash changed, so the grid behind can show it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
+internal fun Viewer(
+    api: AlbumApi,
+    baseUrl: String,
+    items: List<AlbumItem>,
+    first: Int,
+    title: String?,
+    onClose: () -> Unit,
+    onChanged: (Map<String, PhotoDetails>) -> Unit = {},
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf<AlbumItem?>(null) }
     sending?.let { one -> SendDialog(api, listOf(one), title, onClose = { sending = null }) }
     // The Details sheet, and what the album says about an item after a change made there, so the viewer shows it.
     var details by remember { mutableStateOf<AlbumItem?>(null) }
     var changed by remember { mutableStateOf(mapOf<String, PhotoDetails>()) }
     details?.let { one -> PhotoDetailsDialog(api, one, onChanged = { changed = changed + (it.id to it) }, onClose = { details = null }) }
+    // This member's heart on each photo looked at, as the album last said it.
+    var hearts by remember { mutableStateOf(mapOf<String, Heart>()) }
+    var heartsChanged by remember { mutableStateOf(false) }
+    var heartBusy by remember { mutableStateOf(false) }
+    var heartProblem by remember { mutableStateOf<String?>(null) }
     val pager = rememberPagerState(initialPage = first.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
-    BackHandler(onBack = onClose)
+    val close = {
+        if (changed.isNotEmpty() || heartsChanged) onChanged(changed)
+        onClose()
+    }
+    val settledId = items.getOrNull(pager.settledPage)?.id
+    val detailsOpen = details != null
+    // Asked once the photo has come to rest, and again after Details closes, where the heart can be changed too.
+    LaunchedEffect(settledId, detailsOpen) {
+        heartProblem = null
+        if (settledId == null || detailsOpen) return@LaunchedEffect
+        delay(250)
+        try {
+            val heart = withContext(Dispatchers.IO) { api.photoDetails(settledId).photo.heart }
+            val before = hearts[settledId]
+            if (before != null && before.mine != heart.mine) heartsChanged = true
+            hearts = hearts + (settledId to heart)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The heart is drawn empty until the album says otherwise; tapping it still marks the photo.
+        }
+    }
+    BackHandler(onBack = close)
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = onClose, border = BorderStroke(1.dp, Color.White), modifier = Modifier.padding(8.dp)) { Text("‹ Back", color = Color.White) }
+            OutlinedButton(onClick = close, border = BorderStroke(1.dp, Color.White), modifier = Modifier.padding(8.dp)) { Text("‹ Back", color = Color.White) }
             Text("${pager.currentPage + 1} of ${items.size}", color = Color.White, modifier = Modifier.weight(1f).padding(start = 4.dp))
         }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
             val item = items[page]
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                AlbumPicture(api, item.medium, Modifier.fillMaxSize(), ContentScale.Fit)
+                AlbumPicture(api, item.medium, Modifier.fillMaxSize(), ContentScale.Fit, description = tileDescription(item))
                 if (item.video) ClipPlayer(api, item, active = page == pager.currentPage, modifier = Modifier.fillMaxSize())
             }
         }
@@ -488,8 +577,40 @@ internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, firs
                 val where = listOfNotNull(item.day?.let { Helpers.dayLabel(it, true) }, item.place).joinToString(" · ")
                 if (where.isNotEmpty()) Text(where, color = Color(0xFFCFD6E0), style = MaterialTheme.typography.bodySmall)
                 if (changed[item.id]?.trashed == true) Text("In the trash: an admin can put it back.", color = Color(0xFFFFB4A0), style = MaterialTheme.typography.bodySmall)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { sending = item }) { Text("Send to…", color = Color.White) }
+                heartProblem?.let { Text(it, color = Color(0xFFFFB4A0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced()) }
+                // Wraps onto as many rows as it needs, so no button is ever off the side of the screen.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val mine = hearts[item.id]?.mine == true
+                    OutlinedButton(
+                        border = BorderStroke(1.dp, Color.White),
+                        enabled = !heartBusy,
+                        onClick = {
+                            val id = item.id
+                            val on = !mine
+                            heartBusy = true
+                            heartProblem = null
+                            scope.launch {
+                                try {
+                                    val heart = withContext(Dispatchers.IO) { api.setFavourite(id, on) }
+                                    hearts = hearts + (id to heart)
+                                    heartsChanged = true
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    heartProblem = reachProblem(e)
+                                } finally {
+                                    heartBusy = false
+                                }
+                            }
+                        },
+                    ) {
+                        Text(
+                            if (mine) "♥ Favorite" else "♡ Favorite",
+                            color = Color.White,
+                            modifier = Modifier.clearAndSetSemantics { contentDescription = if (mine) "One of my favorites. Tap to take it out." else "Mark as a favorite" },
+                        )
+                    }
+                    OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { sending = item }) { Text("Send to another app", color = Color.White) }
                     OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { details = item }) { Text("Details", color = Color.White) }
                     WhoIsInItButton(api, item)
                     CommentsButton(api, item)
@@ -509,14 +630,17 @@ internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, firs
 }
 
 /**
- * One trip or one collection: its photos by day, each opened by a tap. "Select photos" turns taps into choosing,
- * and what is chosen can be put on a trip, an activity or a collection.
+ * One trip or one collection: its photos by day, each opened by a tap. "Send to another app" and "Move photos" turn
+ * taps into choosing, and what is chosen is handed to another app, or put on a trip, an activity or a collection.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit, onTv: (Show) -> Unit, onAdd: (Filing) -> Unit, onMap: (Show) -> Unit = {}, onReopen: (Show) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     var problem by remember { mutableStateOf<String?>(null) }
+    // What went wrong fetching the photos, which "Try again" asks for once more.
+    var loadProblem by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     var again by remember { mutableIntStateOf(0) }
     var items by remember { mutableStateOf<List<AlbumItem>?>(null) }
@@ -526,30 +650,64 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     // Choosing to send on, rather than to move: anybody's photo can be sent, only your own moved.
     var forSending by remember { mutableStateOf(false) }
     var sharingOpen by remember { mutableStateOf(false) }
-    // One of the trip's activities, tapped: to add to it from the phone, or to share it on its own.
-    var outingOpen by remember { mutableStateOf<Outing?>(null) }
-    var sharingOuting by remember { mutableStateOf<Outing?>(null) }
-    // An activity's own page, opened from it (see Activities.kt), and the import of a track file into the trip.
+    // The less used things, behind "More…".
+    var moreOpen by remember { mutableStateOf(false) }
+    // An activity's own page, opened from it (see Activities.kt), and the import of a route file into the trip.
     var outingPage by remember { mutableStateOf<String?>(null) }
     var importingTrack by remember { mutableStateOf(false) }
     var sendingNow by remember { mutableStateOf<List<AlbumItem>?>(null) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
+    // Whether more were asked for than can be sent at once, so it is said.
+    var full by remember { mutableStateOf(false) }
     var filing by remember { mutableStateOf(Filing()) }
     var choosingWhere by remember { mutableStateOf(false) }
     var makingOuting by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val isTrip = show.kind == "trip"
-    val asTrip = Trip(show.id, show.title, show.startDate, show.endDate)
+    val asTrip = Trip(show.id, show.title, show.startDate, show.endDate, show.timezone)
 
     LaunchedEffect(api, show, again) {
-        items = asking({ problem = it }) { api.items(show.kind, show.slug) } ?: items ?: emptyList()
-        if (isTrip && show.id.isNotEmpty()) outings = asking({ }) { api.outings(show.id) }
+        items = asking({ loadProblem = it }) { api.items(show.kind, show.slug) } ?: items ?: emptyList()
+        if (isTrip && show.id.isNotEmpty()) outings = asking({ }) { api.outings(show.id) } ?: outings
+    }
+
+    fun startChoosing(toSend: Boolean) {
+        selecting = true
+        forSending = toSend
+        chosen = emptySet()
+        full = false
+        said = null
+        problem = null
+    }
+
+    fun stopChoosing() {
+        selecting = false
+        forSending = false
+        chosen = emptySet()
+        full = false
+    }
+
+    /** Chooses these too. No more than can be sent at once are taken when they are for sending, and it is said. */
+    fun choose(ids: List<String>) {
+        val fresh = ids.filter { it !in chosen }
+        if (!forSending) {
+            chosen = chosen + fresh
+            return
+        }
+        val room = (MOST_TO_SEND - chosen.size).coerceAtLeast(0)
+        chosen = chosen + fresh.take(room)
+        full = fresh.size > room
+    }
+
+    fun letGo(ids: Collection<String>) {
+        chosen = chosen - ids.toSet()
+        full = false
     }
 
     val all = items ?: emptyList()
     val open = viewing
     if (open != null && all.isNotEmpty()) {
-        Viewer(api, baseUrl, all, open, show.title, onClose = { viewing = null })
+        Viewer(api, baseUrl, all, open, show.title, onClose = { viewing = null }, onChanged = { again++ })
         return
     }
     val pageOf = outingPage
@@ -558,34 +716,35 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
         return
     }
     BackHandler {
-        if (selecting) {
-            selecting = false
-            forSending = false
-            chosen = emptySet()
-        } else onBack()
+        if (selecting) stopChoosing() else onBack()
     }
     if (choosingWhere) FilingDialog(api, filing, byDate = false, span = null, onChange = { filing = it }, onClose = { choosingWhere = false })
-    sharingOuting?.let { o -> ShareDialog(api, "activity", show.slug, o.id, onClose = { sharingOuting = null }) }
-    outingOpen?.let { o ->
-        AlertDialog(
-            onDismissRequest = { outingOpen = null },
-            title = { Text(o.title) },
-            text = { Text(listOf(o.label, o.start.replace('T', ' ')).filter { it.isNotBlank() }.joinToString(" · ")) },
-            confirmButton = {
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = { outingOpen = null; onAdd(Filing(trip = asTrip, outing = o)) }) { Text("Add photos from this phone") }
-                    OutlinedButton(onClick = { outingOpen = null; sharingOuting = o }) { Text("Share this activity") }
-                    OutlinedButton(onClick = { outingOpen = null; outingPage = o.id }) { Text("Open") }
-                    OutlinedButton(onClick = { outingOpen = null }) { Text("Close") }
-                }
-            },
-        )
-    }
     if (importingTrack) TrackImportDialog(api, asTrip, onOpen = { importingTrack = false; outingPage = it }, onClose = { importingTrack = false; again++ })
     if (sharingOpen) ShareDialog(api, show.kind, show.slug, outings = outings?.outings ?: emptyList(), onClose = { sharingOpen = false })
-    sendingNow?.let { list -> SendDialog(api, list, show.title, onClose = { sendingNow = null; selecting = false; forSending = false; chosen = emptySet() }) }
+    sendingNow?.let { list -> SendDialog(api, list, show.title, onClose = { sendingNow = null; stopChoosing() }) }
     if (makingOuting) {
         NewOutingDialog(api, asTrip, outings?.kinds ?: emptyList(), null, onMade = { makingOuting = false; said = "Made the activity ${it.title}."; again++ }, onClose = { makingOuting = false })
+    }
+    if (moreOpen) {
+        AlertDialog(
+            onDismissRequest = { moreOpen = false },
+            title = { Text("More") },
+            text = {
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Line("Move photos", "Choose photos here and put them on another trip, an activity or a collection.") { moreOpen = false; startChoosing(false) }
+                    if (isTrip && outings?.canAdd == true) {
+                        Line("New activity", "A walk, a ride, a meal: something done on this trip.") { moreOpen = false; makingOuting = true }
+                        Line("Import a route file", "A route file (GPX, FIT or TCX) on this phone becomes an activity with its route.") { moreOpen = false; importingTrack = true }
+                    }
+                    Line("Show on a TV", "Play these photos as a slideshow on a television.") { moreOpen = false; onTv(show) }
+                    Line("Map", "See where these photos were taken.") { moreOpen = false; onMap(show) }
+                    FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ArrangeButtons(api, show, onReopen = onReopen, onGone = onBack, onChanged = { again++ })
+                    }
+                }
+            },
+            confirmButton = { OutlinedButton(onClick = { moreOpen = false }) { Text("Close") } },
+        )
     }
     val days = remember(all) { all.groupBy { it.day ?: "" }.toList() }
 
@@ -605,31 +764,27 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     show.description?.let { Text(it) }
                     outings?.outings?.takeIf { it.isNotEmpty() }?.let { list ->
                         Text("Activities", fontWeight = FontWeight.Bold)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (o in list) OutlinedButton(onClick = { outingOpen = o }) { Text(o.title, maxLines = 1) }
+                        // A tap opens the activity's own page, where photos are added to it and it is shared.
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (o in list) OutlinedButton(onClick = { outingPage = o.id }) { Text(o.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onAdd(if (isTrip) Filing(trip = asTrip) else Filing(collection = CollectionName(show.id, show.title))) }) { Text("＋ Add from this phone") }
-                        OutlinedButton(onClick = { sharingOpen = true }) { Text("Share") }
-                        ArrangeButtons(api, show, onReopen = onReopen, onGone = onBack, onChanged = { again++ })
-                        if (selecting) {
-                            OutlinedButton(onClick = { selecting = false; forSending = false; chosen = emptySet(); said = null }) { Text("Stop selecting") }
-                        } else {
-                            OutlinedButton(onClick = { selecting = true; forSending = true; chosen = emptySet(); said = null }) { Text("Send photos") }
-                            OutlinedButton(onClick = { selecting = true; forSending = false; chosen = emptySet(); said = null }) { Text("Move photos") }
-                        }
-                        if (isTrip && outings?.canAdd == true) OutlinedButton(onClick = { makingOuting = true }) { Text("＋ New activity") }
-                        if (isTrip && outings?.canAdd == true) OutlinedButton(onClick = { importingTrack = true }) { Text("Import a track") }
-                        OutlinedButton(onClick = { onTv(show) }) { Text("Show on a TV") }
-                        OutlinedButton(onClick = { onMap(show) }) { Text("Map") }
+                    if (selecting) {
+                        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { stopChoosing(); said = null }) { Text("Stop choosing photos") }
+                    } else {
+                        Button(modifier = Modifier.fillMaxWidth(), onClick = { onAdd(if (isTrip) Filing(trip = asTrip) else Filing(collection = CollectionName(show.id, show.title))) }) { Text("Add photos") }
+                        Button(modifier = Modifier.fillMaxWidth(), onClick = { sharingOpen = true }) { Text("Share") }
+                        Button(modifier = Modifier.fillMaxWidth(), onClick = { startChoosing(true) }) { Text("Send to another app") }
+                        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { moreOpen = true }) { Text("More…") }
                     }
-                    if (selecting && forSending) Text("Tap photos to choose them, then send them to another app: Messages, WhatsApp, email. Up to $MOST_TO_SEND at a time.", style = MaterialTheme.typography.bodySmall)
+                    if (selecting && forSending) Text("Tap photos to choose them, then send them to another app: Messages, WhatsApp, email. $MOST_TO_SEND at a time is the most.", style = MaterialTheme.typography.bodySmall)
                     if (selecting && !forSending) Text("Tap photos to choose them, then say where they go. Only photos you added can be moved, unless you are an admin.", style = MaterialTheme.typography.bodySmall)
-                    said?.let { Text(it, color = Good) }
-                    problem?.let { Text(it, color = Rust) }
+                    said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+                    // While photos are being moved, what goes wrong is said beside the button at the bottom instead.
+                    if (!(selecting && !forSending)) problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
                     if (items == null) Progress("Fetching the photos…")
-                    if (items != null && all.isEmpty() && problem == null) Text("Nothing here yet.")
+                    if (items != null) loadProblem?.let { failed -> TryAgain(failed) { again++ } }
+                    if (items != null && all.isEmpty() && loadProblem == null) Text("Nothing here yet.")
                 }
             }
             for ((day, ofDay) in days) {
@@ -639,7 +794,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (day.isEmpty()) "No date" else Helpers.dayLabel(day, true), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         if (selecting && mine.isNotEmpty()) {
-                            OutlinedButton(onClick = { chosen = if (allChosen) chosen - mine.toSet() else chosen + mine }) { Text(if (allChosen) "Clear day" else "Select day") }
+                            OutlinedButton(onClick = { if (allChosen) letGo(mine) else choose(mine) }) { Text(if (allChosen) "Clear day" else "Select day") }
                         }
                     }
                 }
@@ -647,12 +802,13 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     val picked = entry.id in chosen
                     val choosable = forSending || entry.mine
                     Box(
-                        Modifier.aspectRatio(1f).background(Pale).clickable(enabled = !selecting || choosable) {
-                            if (selecting) chosen = if (picked) chosen - entry.id else chosen + entry.id
-                            else viewing = all.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
+                        Modifier.aspectRatio(1f).background(Pale).tileTap(selecting, picked, choosable) {
+                            if (selecting) {
+                                if (picked) letGo(listOf(entry.id)) else choose(listOf(entry.id))
+                            } else viewing = all.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
                         },
                     ) {
-                        AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop)
+                        AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry))
                         if (picked) Box(Modifier.fillMaxSize().background(Color(0x661F3A5F)))
                         if (selecting && !choosable) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
                         val mark = when {
@@ -661,38 +817,44 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                             entry.video -> "Video"
                             else -> null
                         }
-                        if (mark != null) {
-                            Text(mark, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
-                        }
+                        if (mark != null) TileMark(mark, Modifier.align(Alignment.BottomStart))
                     }
                 }
             }
         }
         if (selecting && forSending) {
+            // Said here, beside the button, where it is in view however far the photos are scrolled.
+            if (full) {
+                Text(
+                    "$MOST_TO_SEND at a time is the most that can be sent. Send these $MOST_TO_SEND first, then choose more.",
+                    color = Rust,
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).announced(),
+                )
+            }
             Button(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 enabled = chosen.isNotEmpty(),
-                onClick = { sendingNow = all.filter { it.id in chosen } },
-            ) { Text(if (chosen.isEmpty()) "Choose photos to send" else "Send ${chosen.size} to…") }
+                onClick = { sendingNow = all.filter { it.id in chosen }.take(MOST_TO_SEND) },
+            ) { Text(if (chosen.isEmpty()) "Choose photos to send" else "Send ${chosen.size} to another app") }
         }
         if (selecting && !forSending) {
             OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
-                Text(Helpers.filingLine(filing, byDate = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Helpers.filingLine(filing, byDate = false), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
+            problem?.let { Text(it, color = Rust, modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).announced()) }
             Button(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 enabled = !busy && chosen.isNotEmpty() && filing.chosen,
                 onClick = {
                     val ids = all.filter { it.id in chosen }.map { it.id }
                     val where = filing
+                    busy = true
                     scope.launch {
-                        busy = true
                         val done = asking({ problem = it }) { api.file(ids, where.trip?.id, where.outing?.id, where.collection?.id) }
                         busy = false
                         if (done != null) {
                             said = Helpers.filedLine(done, Helpers.filingNames(where))
-                            chosen = emptySet()
-                            selecting = false
+                            stopChoosing()
                             again++
                         }
                     }

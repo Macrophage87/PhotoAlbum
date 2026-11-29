@@ -23,7 +23,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as listItems
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -35,19 +37,24 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -92,6 +99,12 @@ object PeopleJson {
     /** How much of the picture a new tag covers: a head and shoulders, roughly, as on the website. */
     const val BOX_W = 0.16
     const val BOX_H = 0.22
+
+    /**
+     * The whole picture, as a box: how somebody is tagged without saying where in the picture they are (the album
+     * keeps a pet's tag this way too, and draws no box for it).
+     */
+    val WHOLE: List<Double> = listOf(0.0, 0.0, 1.0, 1.0)
 
     /** The most letters a name may have, as the website takes it. */
     const val MOST_LETTERS = 80
@@ -153,6 +166,16 @@ object PeopleJson {
     fun removeRequest(photoId: String, personId: String): String =
         JSONObject().put("action", "remove").put("photoId", photoId).put("personId", personId).toString()
 
+    /** One page of somebody's photos: `from` is the `next` the page before gave, null for the first page. */
+    fun personPath(personId: String, from: String?): String {
+        val id = java.net.URLEncoder.encode(personId, "UTF-8")
+        return "/api/v1/album/people/$id" + if (from == null) "" else "?from=${java.net.URLEncoder.encode(from, "UTF-8")}"
+    }
+
+    /** What a screen reader says for a photo in a grid: "Photo, Tue, Aug 12, 2025, Lunch at the harbor". */
+    fun tileWords(item: AlbumItem): String =
+        listOfNotNull(if (item.video) "Video" else "Photo", item.day?.let { Helpers.dayLabel(it, true) }, item.caption ?: item.title).joinToString(", ")
+
     /** What to call how many photos somebody is in. */
     fun photoCount(n: Int): String = if (n == 1) "1 photo" else "$n photos"
 }
@@ -166,18 +189,8 @@ private fun <T> readPeople(what: String, ask: () -> T): T = try {
 
 fun AlbumApi.people(): PeopleList = readPeople("list of people") { PeopleJson.people(getJson("/api/v1/album/people")) }
 
-/** Everything finished that one person or pet is in, oldest first, a page at a time until there is no more. */
-fun AlbumApi.personItems(personId: String): List<AlbumItem> = readPeople("photos") {
-    val all = ArrayList<AlbumItem>()
-    var next: String? = "0"
-    val id = java.net.URLEncoder.encode(personId, "UTF-8")
-    while (next != null && all.size < 5000) {
-        val page = AlbumJson.items(getJson("/api/v1/album/people/$id?from=${java.net.URLEncoder.encode(next, "UTF-8")}"))
-        all.addAll(page.items)
-        next = if (page.items.isEmpty()) null else page.next
-    }
-    all
-}
+/** One page of the finished items one person or pet is in, oldest first; `from` null asks for the first page. */
+fun AlbumApi.personPage(personId: String, from: String?): ItemPage = readPeople("photos") { AlbumJson.items(getJson(PeopleJson.personPath(personId, from))) }
 
 fun AlbumApi.photoPeople(photoId: String): PhotoPeople =
     readPeople("list of who is in it") { PeopleJson.photoPeople(getJson("/api/v1/album/people/tags?photo=${java.net.URLEncoder.encode(photoId, "UTF-8")}")) }
@@ -195,7 +208,7 @@ private suspend fun <T> askAlbum(say: (String?) -> Unit, what: () -> T): T? = tr
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    say(if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}")
+    say(reachProblem(e))
     null
 }
 
@@ -203,9 +216,10 @@ private val PeoplePale = Color(0xFFE6E9EE)
 
 @Composable
 private fun PersonRow(api: AlbumApi, person: PersonCard, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Card(Modifier.fillMaxWidth().clickable(onClickLabel = "see the photos of ${person.name}", role = Role.Button, onClick = onClick)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(84.dp).background(PeoplePale)) {
+                // The name beside it says who this is, so the picture itself is not read out.
                 person.picture?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
             }
             Column(Modifier.padding(12.dp)) {
@@ -220,11 +234,14 @@ private fun PersonRow(api: AlbumApi, person: PersonCard, onClick: () -> Unit) {
 /** The album's people and pets, each opening the photos they are in. */
 @Composable
 internal fun PeopleScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit) {
+    // Kept above the person's page, so coming back from it finds the list where it was left.
+    val listState = rememberLazyListState()
     var problem by remember { mutableStateOf<String?>(null) }
     var found by remember { mutableStateOf<PeopleList?>(null) }
     var open by remember { mutableStateOf<PersonCard?>(null) }
-    LaunchedEffect(api) {
-        found = askAlbum({ problem = it }) { api.people() } ?: found ?: PeopleList(emptyList(), emptyList())
+    var again by remember { mutableIntStateOf(0) }
+    LaunchedEffect(api, again) {
+        found = askAlbum({ problem = it }) { api.people() } ?: found
     }
     val person = open
     if (person != null) {
@@ -232,15 +249,16 @@ internal fun PeopleScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit) {
         return
     }
     val list = found
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onBack) { Text("‹ Back") }
                 Heading("People and pets")
                 Text("Everybody the family has named on photos. To add somebody, open a photo and tap Who's in it.", style = MaterialTheme.typography.bodySmall)
-                problem?.let { Text(it, color = Rust) }
-                if (list == null) Progress("Fetching the album's people…")
-                if (list != null && list.people.isEmpty() && list.pets.isEmpty() && problem == null) Text("Nobody is named yet.")
+                val wrong = problem
+                if (wrong != null) TryAgain(wrong) { again++ }
+                else if (list == null) Progress("Fetching the album's people…")
+                if (list != null && list.people.isEmpty() && list.pets.isEmpty() && wrong == null) Text("Nobody is named yet.")
             }
         }
         if (list != null) {
@@ -253,24 +271,72 @@ internal fun PeopleScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit) {
     }
 }
 
-/** One person's or pet's photos, oldest first, each opened by a tap. */
+/**
+ * One person's or pet's photos, oldest first, each opened by a tap. The first page is shown as soon as it arrives,
+ * and more are fetched as the grid nears its end.
+ */
 @Composable
 private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    // Kept above the viewer, so closing a photo finds the grid where it was left.
+    val grid = rememberLazyGridState()
     var problem by remember { mutableStateOf<String?>(null) }
     var items by remember { mutableStateOf<List<AlbumItem>?>(null) }
+    var next by remember { mutableStateOf<String?>(null) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var again by remember { mutableIntStateOf(0) }
     var viewing by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(api, person.id) {
-        items = askAlbum({ problem = it }) { api.personItems(person.id) } ?: items ?: emptyList()
+    LaunchedEffect(api, person.id, again) {
+        val page = askAlbum({ problem = it }) { api.personPage(person.id, null) }
+        if (page != null) {
+            items = page.items
+            next = if (page.items.isEmpty()) null else page.next
+        }
     }
+
+    fun loadMore() {
+        val from = next ?: return
+        if (loadingMore) return
+        loadingMore = true
+        scope.launch {
+            try {
+                val page = askAlbum({ problem = it }) { api.personPage(person.id, from) }
+                // Asked for before the list was fetched afresh: it belongs to the old list, and is dropped.
+                if (page != null && next == from) {
+                    val have = (items ?: emptyList()).map { it.id }.toSet()
+                    items = (items ?: emptyList()) + page.items.filter { it.id !in have }
+                    next = if (page.items.isEmpty()) null else page.next
+                }
+            } finally {
+                loadingMore = false
+            }
+        }
+    }
+    val nearEnd by remember {
+        derivedStateOf {
+            val info = grid.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 12
+        }
+    }
+    // A page that failed is not asked for again by itself: the "Show more" button below asks.
+    LaunchedEffect(nearEnd, next) { if (nearEnd && next != null && problem == null) loadMore() }
+
     val all = items ?: emptyList()
     val at = viewing
     if (at != null && all.isNotEmpty()) {
-        Viewer(api, baseUrl, all, at, person.name, onClose = { viewing = null })
+        Viewer(
+            api, baseUrl, all, at, person.name,
+            onClose = { viewing = null },
+            // What was changed while looking (words, the trash) is shown in the grid without fetching it all again.
+            onChanged = { changed -> items = all.filterNot { changed[it.id]?.trashed == true }.map { withDetails(it, changed[it.id]) } },
+        )
         return
     }
     BackHandler(onBack = onBack)
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
+        state = grid,
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -280,15 +346,31 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
                 OutlinedButton(onClick = onBack) { Text("‹ Back") }
                 Heading(person.name)
                 if (person.detail.isNotEmpty()) Text(person.detail)
-                problem?.let { Text(it, color = Rust) }
-                if (items == null) Progress("Fetching the photos…")
-                if (items != null && all.isEmpty() && problem == null) Text("No photos of ${person.name} yet.")
+                val wrong = problem
+                if (items == null) {
+                    if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the photos…")
+                } else if (all.isEmpty()) {
+                    Text("No photos of ${person.name} yet.")
+                }
             }
         }
         items(all, key = { it.id }) { entry ->
-            Box(Modifier.aspectRatio(1f).background(PeoplePale).clickable { viewing = all.indexOfFirst { it.id == entry.id }.coerceAtLeast(0) }) {
-                AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop)
+            Box(
+                Modifier.aspectRatio(1f).background(PeoplePale)
+                    .clickable(onClickLabel = "open", role = Role.Button) { viewing = all.indexOfFirst { it.id == entry.id }.coerceAtLeast(0) },
+            ) {
+                AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(entry))
                 if (entry.video) Text("Video", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(4.dp))
+            }
+        }
+        if (items != null && next != null) {
+            item(key = "more", span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val wrong = problem
+                    if (loadingMore) Progress("Fetching more…")
+                    else if (wrong != null) TryAgain(wrong) { loadMore() }
+                    else OutlinedButton(onClick = { loadMore() }) { Text("Show more") }
+                }
             }
         }
     }
@@ -313,7 +395,7 @@ private fun TagPicture(api: AlbumApi, found: PhotoPeople, placed: List<Double>?,
     } else Modifier
     BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(ratio).background(PeoplePale).then(tapping)) {
         // Stretched to the frame, so that a place in the frame is the same place in the picture.
-        AlbumPicture(api, found.medium, Modifier.fillMaxSize(), ContentScale.FillBounds)
+        AlbumPicture(api, found.medium, Modifier.fillMaxSize(), ContentScale.FillBounds, description = "The photo being tagged")
         val frameW = maxWidth
         val frameH = maxHeight
         for (tag in found.tags) {
@@ -337,8 +419,9 @@ private fun TagPicture(api: AlbumApi, found: PhotoPeople, placed: List<Double>?,
 private enum class Tagging { LOOKING, PERSON, PET }
 
 /**
- * Who is tagged on a photo. Whoever uploaded it, or an admin, can take somebody off, tag somebody (tapping where
- * they are, then choosing them or typing a new name) or tag a pet; anybody else in the family sees the names.
+ * Who is tagged on a photo. Whoever added it, or an admin, can take somebody off, tag somebody (tapping where they
+ * are, or without marking where, then choosing them or typing a new name) or tag a pet; anybody else in the family
+ * sees the names.
  */
 @Composable
 private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit) {
@@ -346,35 +429,56 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
     var problem by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     var found by remember { mutableStateOf<PhotoPeople?>(null) }
+    var again by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(Tagging.LOOKING) }
     var placed by remember { mutableStateOf<List<Double>?>(null) }
+    // Tagging somebody without saying where in the picture they are: for whoever cannot tap the right spot.
+    var unplaced by remember { mutableStateOf(false) }
     var choice by remember { mutableStateOf<PersonName?>(null) }
-    var fresh by remember { mutableStateOf("") }
-    LaunchedEffect(photoId) {
-        found = askAlbum({ problem = it }) { api.photoPeople(photoId) }
+    var fresh by rememberSaveable(photoId) { mutableStateOf("") }
+    LaunchedEffect(photoId, again) {
+        found = askAlbum({ problem = it }) { api.photoPeople(photoId) } ?: found
+    }
+
+    fun looking() {
+        mode = Tagging.LOOKING
+        placed = null
+        unplaced = false
+        choice = null
+        fresh = ""
     }
 
     fun change(done: String, ask: () -> PhotoPeople) {
+        // Marked busy before the work starts, so a second tap cannot ask twice.
+        if (busy) return
+        busy = true
+        said = null
         scope.launch {
-            busy = true
-            said = null
-            val after = askAlbum({ problem = it }, ask)
-            busy = false
-            if (after != null) {
-                found = after
-                said = done
-                mode = Tagging.LOOKING
-                placed = null
-                choice = null
-                fresh = ""
+            try {
+                val after = askAlbum({ problem = it }, ask)
+                if (after != null) {
+                    found = after
+                    said = done
+                    looking()
+                }
+            } finally {
+                busy = false
             }
         }
     }
 
     val now = found
     AlertDialog(
-        onDismissRequest = onClose,
+        // Nothing is closed while the album is being asked; and Back from tagging goes back to the names.
+        onDismissRequest = {
+            when {
+                busy -> {}
+                mode != Tagging.LOOKING -> looking()
+                else -> onClose()
+            }
+        },
+        properties = DialogProperties(dismissOnClickOutside = mode == Tagging.LOOKING && !busy),
         title = {
             Text(
                 when (mode) {
@@ -386,10 +490,13 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
         },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                problem?.let { Text(it, color = Rust) }
-                said?.let { Text(it, color = Good) }
+                val wrong = problem
+                if (wrong != null) {
+                    if (now == null) TryAgain(wrong) { again++ } else Text(wrong, color = Rust, modifier = Modifier.announced())
+                }
+                said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
                 if (now == null) {
-                    if (problem == null) Progress("Asking the album who is in it…")
+                    if (wrong == null) Progress("Asking the album who is in it…")
                 } else when (mode) {
                     Tagging.LOOKING -> {
                         if (now.tags.isEmpty()) Text("Nobody is tagged on this photo yet.")
@@ -405,13 +512,23 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
                             Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PERSON }) { Text("＋ Tag somebody") }
                             OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PET }) { Text("＋ Tag a pet") }
                         } else {
-                            Text("Only the family member who uploaded this photo, or an admin, can change who is tagged on it.", style = MaterialTheme.typography.bodySmall)
+                            Text("Only the family member who added this photo, or an admin, can change who is tagged on it.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Tagging.PERSON -> {
-                        Text(if (placed == null) "Tap the picture where they are." else "Tap again to move the box, then say who it is.", style = MaterialTheme.typography.bodySmall)
-                        TagPicture(api, now, placed) { x, y -> placed = PeopleJson.boxAround(x, y) }
-                        if (placed != null) {
+                        Text(
+                            when {
+                                placed != null -> "Tap again to move the box, then say who it is."
+                                unplaced -> "They will be tagged without a box. Say who it is below."
+                                else -> "Tap the picture where they are. If that is hard to do, choose “Tag without marking where”."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TagPicture(api, now, placed) { x, y -> placed = PeopleJson.boxAround(x, y); unplaced = false }
+                        if (placed == null && !unplaced) {
+                            OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { unplaced = true }) { Text("Tag without marking where") }
+                        }
+                        if (placed != null || unplaced) {
                             Line("Somebody new", "Type their name below.", choice == null) { choice = null }
                             if (choice == null) {
                                 OutlinedTextField(
@@ -434,9 +551,10 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
         },
         confirmButton = {
             when (mode) {
-                Tagging.LOOKING -> Button(onClick = onClose) { Text("Done") }
+                Tagging.LOOKING -> Button(enabled = !busy, onClick = onClose) { Text("Done") }
                 Tagging.PERSON -> {
-                    val box = placed
+                    // Somebody tagged without a place is put on the whole picture, as a pet is.
+                    val box = placed ?: if (unplaced) PeopleJson.WHOLE else null
                     val who = choice
                     Button(
                         enabled = !busy && now != null && box != null && (who != null || fresh.isNotBlank()),
@@ -458,7 +576,7 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
             }
         },
         dismissButton = {
-            if (mode != Tagging.LOOKING) OutlinedButton(onClick = { mode = Tagging.LOOKING; placed = null; choice = null; fresh = "" }) { Text("Back") }
+            if (mode != Tagging.LOOKING) OutlinedButton(enabled = !busy, onClick = { looking() }) { Text("Back") }
         },
     )
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,11 +46,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,7 +64,6 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 
 /*
  * Arranging a trip or a collection from the phone, as the website's settings, cover, arranging and "add" pages do:
@@ -104,8 +109,11 @@ data class OrderItem(val itemId: String, val id: String, val thumb: String, val 
 
 data class SavedOrder(val items: List<OrderItem>, val arranged: Boolean)
 
-/** How taking photos out went: how many came out, and how many were somebody else's and stayed. */
-data class TakenOut(val removed: Int, val notYours: Int)
+/**
+ * How taking photos out went: how many came out, and how many were somebody else's and stayed. When the album
+ * could not be reached part of the way through, `left` is how many were never asked about, and `problem` says why.
+ */
+data class TakenOut(val removed: Int, val notYours: Int, val left: Int = 0, val problem: String? = null)
 
 /** Reading and writing what the album's arranging routes say. Plain Kotlin and org.json, so it is tested on the JVM. */
 object ArrangeJson {
@@ -208,11 +216,19 @@ object Arranging {
     fun takenOutLine(kind: String, r: TakenOut): String {
         val out = when (r.removed) {
             0 -> "Nothing was taken out."
-            1 -> "1 taken out. It is still in the album${if (kind == "trip") ", on no trip, and can be filed again" else ""}."
-            else -> "${r.removed} taken out. They are still in the album${if (kind == "trip") ", on no trip, and can be filed again" else ""}."
+            1 -> "1 taken out. It is still in the album${if (kind == "trip") ", on no trip, and can be put on a trip again" else ""}."
+            else -> "${r.removed} taken out. They are still in the album${if (kind == "trip") ", on no trip, and can be put on a trip again" else ""}."
         }
-        return if (r.notYours == 0) out else "$out ${r.notYours} not yours to change."
+        val done = if (r.notYours == 0) out else "$out ${r.notYours} not yours to change."
+        if (r.left <= 0) return done
+        // Stopped part of the way: what was done is said, and what is left to do again.
+        val rest = if (r.left == 1) "The last 1 was not taken out" else "The other ${r.left} were not taken out"
+        return "$done $rest. ${r.problem ?: "The album could not be reached."} Choose ${if (r.left == 1) "it" else "them"} again to finish."
     }
+
+    /** What is said on leaving settings with changes not saved. */
+    fun unsavedLine(kind: String): String =
+        "You changed this ${if (kind == "trip") "trip" else "collection"}'s details and have not saved them."
 
     /** The page's card, made to match settings just saved, so the page shows them at once. */
     fun showFor(show: Show, a: PlaceSettings): Show = show.copy(
@@ -253,16 +269,31 @@ internal fun AlbumApi.deletePlace(kind: String, slug: String) {
     postJson("/api/v1/album/arrange/delete", ArrangeJson.whichRequest(kind, slug))
 }
 
-/** Takes photos out, as many at a time as the album takes them. */
-internal fun AlbumApi.takeOut(kind: String, slug: String, photoIds: List<String>): TakenOut = arrangeRead("answer") {
+/**
+ * Takes photos out, as many at a time as the album takes them. If the album cannot be reached after some have
+ * already come out, the answer says how many did and how many are left, rather than that nothing happened.
+ */
+internal fun AlbumApi.takeOut(kind: String, slug: String, photoIds: List<String>): TakenOut =
+    takeOutInParts(photoIds) { some -> arrangeRead("answer") { ArrangeJson.takenOut(postJson("/api/v1/album/arrange/remove", ArrangeJson.photosRequest(kind, slug, some))) } }
+
+/** The sum of taking out in parts; kept apart from the network so that a failure part of the way is tested. */
+internal fun takeOutInParts(photoIds: List<String>, size: Int = 500, ask: (List<String>) -> TakenOut): TakenOut {
     var removed = 0
     var notYours = 0
-    for (some in photoIds.chunked(500)) {
-        val r = ArrangeJson.takenOut(postJson("/api/v1/album/arrange/remove", ArrangeJson.photosRequest(kind, slug, some)))
+    var asked = 0
+    for (some in photoIds.chunked(size)) {
+        val r = try {
+            ask(some)
+        } catch (e: Exception) {
+            // Nothing done yet: it simply failed. Otherwise what was done is reported with what is left.
+            if (asked == 0) throw e
+            return TakenOut(removed, notYours, left = photoIds.size - asked, problem = reachProblem(e))
+        }
         removed += r.removed
         notYours += r.notYours
+        asked += some.size
     }
-    TakenOut(removed, notYours)
+    return TakenOut(removed, notYours)
 }
 
 internal fun AlbumApi.savedOrder(slug: String): SavedOrder = arrangeRead("order") { ArrangeJson.order(getJson("/api/v1/album/arrange/order?slug=${arrangeEnc(slug)}")) }
@@ -292,12 +323,27 @@ private suspend fun <T> arrangeAsk(say: (String?) -> Unit, what: () -> T): T? = 
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    say(if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}")
+    say(reachProblem(e))
     null
 }
 
+/**
+ * Runs one piece of work for a screen that shows it is busy meanwhile. It is marked busy before the work starts,
+ * so a second tap cannot start it twice, and unmarked however the work ends.
+ */
+private fun CoroutineScope.launchBusy(isBusy: () -> Boolean, setBusy: (Boolean) -> Unit, work: suspend () -> Unit) {
+    if (isBusy()) return
+    setBusy(true)
+    launch {
+        try {
+            work()
+        } finally {
+            setBusy(false)
+        }
+    }
+}
+
 private val TileGrey = Color(0xFFE6E9EE)
-private val longDay: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy")
 
 /**
  * The buttons a trip's or a collection's page gets: Settings, for whoever made it (or an admin), and adding photos
@@ -309,10 +355,38 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
     var arrangement by remember { mutableStateOf<PlaceSettings?>(null) }
     var open by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
-    LaunchedEffect(show.kind, show.slug) {
-        arrangement = arrangeAsk({ }) { api.arrangement(show.kind, show.slug) }
+    // When the album could not say whose this is, Settings is still offered, and says what went wrong with a way to
+    // ask again, rather than silently not being there.
+    var problem by remember { mutableStateOf<String?>(null) }
+    var again by remember { mutableIntStateOf(0) }
+    var explaining by remember { mutableStateOf(false) }
+    LaunchedEffect(show.kind, show.slug, again) {
+        val got = arrangeAsk({ problem = it }) { api.arrangement(show.kind, show.slug) }
+        if (got != null) {
+            arrangement = got
+            // Asked again from the Settings button: it opens as soon as the album has answered.
+            if (explaining && got.canChange) {
+                explaining = false
+                open = true
+            }
+        }
     }
     val now = arrangement
+    val wrong = problem
+    if (explaining) {
+        AlertDialog(
+            onDismissRequest = { explaining = false },
+            title = { Text("Settings") },
+            text = {
+                when {
+                    now == null && wrong != null -> TryAgain(wrong) { again++ }
+                    now == null -> Progress("Asking the album…")
+                    else -> Text("Only whoever made this, or an admin, can change its settings.")
+                }
+            },
+            confirmButton = { OutlinedButton(onClick = { explaining = false }) { Text("Close") } },
+        )
+    }
     if (open && now != null && now.canChange) {
         ArrangeDialog(
             api,
@@ -329,6 +403,7 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
     }
     if (adding) AddFromAlbumDialog(api, show, onAdded = onChanged, onClose = { adding = false })
     if (now?.canChange == true) OutlinedButton(onClick = { open = true }) { Text("Settings") }
+    else if (now == null && wrong != null) OutlinedButton(onClick = { explaining = true }) { Text("Settings") }
     OutlinedButton(onClick = { adding = true }) { Text("＋ Add from the album") }
 }
 
@@ -338,7 +413,7 @@ private enum class Page { MAIN, COVER, ORDER, TAKE_OUT, WHO, ZONE }
 @Composable
 private fun DayChoice(label: String, day: LocalDate, modifier: Modifier = Modifier, onChange: (LocalDate) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(modifier = modifier, onClick = { open = true }) { Text("$label ${day.format(longDay)}", maxLines = 1) }
+    OutlinedButton(modifier = modifier, onClick = { open = true }) { Text("$label ${dayText(day)}", maxLines = 1) }
     if (open) {
         // The picker counts days in UTC whatever the phone's zone is, so the day goes in and comes out that way.
         val state = rememberDatePickerState(initialSelectedDateMillis = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -390,6 +465,7 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
     var problem by remember { mutableStateOf<String?>(null) }
     var confirmAddress by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmLeave by remember { mutableStateOf(false) }
     val isTrip = a.kind == "trip"
     val what = if (isTrip) "trip" else "collection"
 
@@ -402,15 +478,36 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
     val dirty = title.trim() != a.title || description.trim() != a.description.trim() ||
         (isTrip && (from.toString() != a.startDate || to.toString() != a.endDate || zone != a.timezone || who != a.participants.toSet()))
 
+    /** Saves the details; `then` runs once the album has taken them. */
+    fun save(then: () -> Unit = {}) {
+        val json = ArrangeJson.detailsRequest(a.kind, a.slug, title, description, from.toString(), to.toString(), zone, who.toList())
+        scope.launchBusy({ busy }, { busy = it }) {
+            val next = arrangeAsk({ problem = it }) { api.saveDetails(json) }
+            if (next != null) {
+                title = next.title
+                description = next.description
+                who = next.participants.toSet()
+                took(next, "Saved.")
+                then()
+            }
+        }
+    }
+
+    /** Back, from the button or the phone's own: nothing while saving, and changes not saved are asked about first. */
+    fun leave() {
+        if (busy) return
+        if (dirty) confirmLeave = true else onClose()
+    }
+
     when (page) {
         Page.COVER -> return CoverScreen(api, a, onChosen = { took(it, "Saved the cover."); page = Page.MAIN }, onBack = { page = Page.MAIN })
         Page.ORDER -> return OrderScreen(api, a, onSaved = { said = "Saved the order."; onChanged(); page = Page.MAIN }, onBack = { page = Page.MAIN })
-        Page.TAKE_OUT -> return TakeOutScreen(api, a, onDone = { line -> said = line; onChanged(); page = Page.MAIN }, onBack = { page = Page.MAIN })
+        Page.TAKE_OUT -> return TakeOutScreen(api, a, onDone = { line -> said = line; onChanged(); page = Page.MAIN }, onChanged = onChanged, onBack = { page = Page.MAIN })
         Page.WHO -> return FullScreen({ page = Page.MAIN }) {
             LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { page = Page.MAIN }) { Text("Done") }
+                        OutlinedButton(onClick = { page = Page.MAIN }) { Text("‹ Back") }
                         Heading("Who was on this trip?")
                         Text("Tap each one who was there. Choose nobody to mean everyone. Remember to tap Save changes after.", style = MaterialTheme.typography.bodySmall)
                     }
@@ -447,10 +544,8 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
             confirmButton = {
                 Button(onClick = {
                     confirmAddress = false
-                    scope.launch {
-                        busy = true
+                    scope.launchBusy({ busy }, { busy = it }) {
                         val next = arrangeAsk({ problem = it }) { api.changeAddress(a.kind, a.slug, address) }
-                        busy = false
                         if (next != null) {
                             address = next.slug
                             took(next, "The address is now ${next.slug}.")
@@ -469,10 +564,8 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
             confirmButton = {
                 Button(colors = ButtonDefaults.buttonColors(containerColor = Rust), onClick = {
                     confirmDelete = false
-                    scope.launch {
-                        busy = true
+                    scope.launchBusy({ busy }, { busy = it }) {
                         val done = arrangeAsk({ problem = it }) { api.deletePlace(a.kind, a.slug) }
-                        busy = false
                         if (done != null) onDeleted()
                     }
                 }) { Text("Delete this $what") }
@@ -481,12 +574,30 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
         )
     }
 
-    FullScreen(onClose) {
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmLeave = false },
+            title = { Text("Save your changes?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(Arranging.unsavedLine(a.kind))
+                    if (title.isBlank()) Text("It needs a title before it can be saved.", style = MaterialTheme.typography.bodySmall)
+                    problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                    Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && title.isNotBlank(), onClick = { save { confirmLeave = false; onClose() } }) { Text(if (busy) "Saving…" else "Save changes") }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { confirmLeave = false; onClose() }) { Text("Leave without saving") }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { confirmLeave = false }) { Text("Keep editing") }
+                }
+            },
+            confirmButton = {},
+        )
+    }
+
+    FullScreen({ leave() }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = onClose) { Text("‹ Back") }
+            OutlinedButton(enabled = !busy, onClick = { leave() }) { Text("‹ Back") }
             Heading("Settings")
-            said?.let { Text(it, color = Good) }
-            problem?.let { Text(it, color = Rust) }
+            said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+            if (!confirmLeave) problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
 
             Text(if (isTrip) "Trip details" else "Collection details", fontWeight = FontWeight.Bold)
             OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -500,20 +611,7 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
             Button(
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !busy && dirty && title.isNotBlank(),
-                onClick = {
-                    val json = ArrangeJson.detailsRequest(a.kind, a.slug, title, description, from.toString(), to.toString(), zone, who.toList())
-                    scope.launch {
-                        busy = true
-                        val next = arrangeAsk({ problem = it }) { api.saveDetails(json) }
-                        busy = false
-                        if (next != null) {
-                            title = next.title
-                            description = next.description
-                            who = next.participants.toSet()
-                            took(next, "Saved.")
-                        }
-                    }
-                },
+                onClick = { save() },
             ) { Text(if (busy) "Saving…" else if (dirty) "Save changes" else "Nothing to save") }
             Text("A description that names somebody is kept for the family until a member chooses to show it to everyone, as on the website.", style = MaterialTheme.typography.bodySmall)
 
@@ -547,7 +645,7 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
             Text("Delete $what", fontWeight = FontWeight.Bold, color = Rust, modifier = Modifier.padding(top = 8.dp))
             if (a.canDelete) {
                 Text(
-                    if (isTrip) "Activities and tracks on this trip are deleted. The photos stay in the album and move to photos without a trip, where they can be filed again."
+                    if (isTrip) "Activities and routes on this trip are deleted. The photos stay in the album and move to photos without a trip, where they can be put on a trip again."
                     else "The collection goes. Its photos stay in the album and on their trips.",
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -567,20 +665,21 @@ private fun CoverScreen(api: AlbumApi, a: PlaceSettings, onChosen: (PlaceSetting
     var next by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(a.slug) {
+    var again by remember { mutableIntStateOf(0) }
+    LaunchedEffect(a.slug, again) {
         val got = arrangeAsk({ problem = it }) { api.covers(a.kind, a.slug, null) }
-        photos = got?.photos ?: emptyList()
-        next = got?.next
+        if (got != null) {
+            photos = got.photos
+            next = got.next
+        }
     }
     fun choose(id: String?) {
-        scope.launch {
-            busy = true
+        scope.launchBusy({ busy }, { busy = it }) {
             val done = arrangeAsk({ problem = it }) { api.setCover(a.kind, a.slug, id) }
-            busy = false
             if (done != null) onChosen(done)
         }
     }
-    FullScreen(onBack) {
+    FullScreen({ if (!busy) onBack() }) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
             modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
@@ -589,30 +688,34 @@ private fun CoverScreen(api: AlbumApi, a: PlaceSettings, onChosen: (PlaceSetting
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onBack) { Text("‹ Back") }
+                    OutlinedButton(enabled = !busy, onClick = onBack) { Text("‹ Back") }
                     Heading("Choose a cover")
                     Text("Tap the photo this ${if (a.kind == "trip") "trip" else "collection"} should be known by. It leads on its card and wherever its link is shared.", style = MaterialTheme.typography.bodySmall)
                     if (a.coverChosen) OutlinedButton(enabled = !busy, onClick = { choose(null) }) { Text("Let the album choose") }
-                    problem?.let { Text(it, color = Rust) }
-                    if (photos == null) Progress("Fetching the photos…")
-                    if (photos?.isEmpty() == true && problem == null) Text("There is no finished photo to choose yet.")
+                    val wrong = problem
+                    if (photos == null) {
+                        if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the photos…")
+                    } else if (wrong != null) {
+                        Text(wrong, color = Rust, modifier = Modifier.announced())
+                    }
+                    if (busy) Text("Saving…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
+                    if (photos?.isEmpty() == true && wrong == null) Text("There is no finished photo to choose yet.")
                 }
             }
             items(photos ?: emptyList(), key = { it.id }) { p ->
-                Box(Modifier.aspectRatio(1f).background(TileGrey).clickable(enabled = !busy) { choose(p.id) }) {
-                    AlbumPicture(api, p.thumb, Modifier.fillMaxSize(), ContentScale.Crop)
+                Box(Modifier.aspectRatio(1f).background(TileGrey).clickable(enabled = !busy, onClickLabel = "choose this photo as the cover", role = Role.Button) { choose(p.id) }) {
+                    AlbumPicture(api, p.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = p.title?.let { "Photo, $it" } ?: "Photo")
                 }
             }
             val more = next
             if (more != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     OutlinedButton(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), enabled = !busy, onClick = {
-                        scope.launch {
-                            busy = true
+                        scope.launchBusy({ busy }, { busy = it }) {
                             val got = arrangeAsk({ problem = it }) { api.covers(a.kind, a.slug, more) }
-                            busy = false
                             if (got != null) {
-                                photos = (photos ?: emptyList()) + got.photos
+                                val have = (photos ?: emptyList()).map { it.id }.toSet()
+                                photos = (photos ?: emptyList()) + got.photos.filter { it.id !in have }
                                 next = got.next
                             }
                         }
@@ -623,7 +726,7 @@ private fun CoverScreen(api: AlbumApi, a: PlaceSettings, onChosen: (PlaceSetting
     }
 }
 
-/** Putting a collection's photos in an order of its own, one step at a time, or by the dates they were taken. */
+/** Putting a collection's photos in an order of its own, a step at a time or straight to either end, or by the dates they were taken. */
 @Composable
 private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -631,17 +734,18 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
     var arranged by remember { mutableStateOf(a.arranged) }
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var again by remember { mutableIntStateOf(0) }
     var confirmDates by remember { mutableStateOf(false) }
-    LaunchedEffect(a.slug) {
+    LaunchedEffect(a.slug, again) {
         val got = arrangeAsk({ problem = it }) { api.savedOrder(a.slug) }
-        order = got?.items ?: emptyList()
-        if (got != null) arranged = got.arranged
+        if (got != null) {
+            order = got.items
+            arranged = got.arranged
+        }
     }
     fun byDate() {
-        scope.launch {
-            busy = true
+        scope.launchBusy({ busy }, { busy = it }) {
             val done = arrangeAsk({ problem = it }) { api.orderByDate(a.slug) }
-            busy = false
             if (done != null) onSaved()
         }
     }
@@ -655,26 +759,38 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
         )
     }
     val list = order ?: emptyList()
-    FullScreen(onBack) {
+    FullScreen({ if (!busy) onBack() }) {
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onBack) { Text("‹ Back") }
+                        OutlinedButton(enabled = !busy, onClick = onBack) { Text("‹ Back") }
                         Heading("Put in order")
-                        Text("Move each photo up or down, then tap Save this order. The collection then opens in this order.", style = MaterialTheme.typography.bodySmall)
+                        Text("Move each photo Up or Down a step, or straight to the Top or the Bottom, then tap Save this order. The collection then opens in this order.", style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && list.isNotEmpty(), onClick = { if (arranged) confirmDates = true else byDate() }) { Text("Put in date order and save") }
-                        problem?.let { Text(it, color = Rust) }
-                        if (order == null) Progress("Fetching the order…")
+                        val wrong = problem
+                        if (order == null) {
+                            if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the order…")
+                        } else if (wrong != null) {
+                            Text(wrong, color = Rust, modifier = Modifier.announced())
+                        }
                     }
                 }
                 itemsIndexed(list, key = { _, o -> o.itemId }) { i, item ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${i + 1}", modifier = Modifier.padding(end = 2.dp), fontWeight = FontWeight.Bold)
-                        Box(Modifier.size(64.dp).background(TileGrey)) { AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop) }
-                        Text(item.day?.let { Helpers.dayLabel(it, true) } ?: "No date", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        OutlinedButton(enabled = i > 0, onClick = { order = Arranging.moved(list, i, i - 1) }) { Text("↑") }
-                        OutlinedButton(enabled = i < list.size - 1, onClick = { order = Arranging.moved(list, i, i + 1) }) { Text("↓") }
+                    val day = item.day?.let { Helpers.dayLabel(it, true) } ?: "No date"
+                    val last = list.size - 1
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("${i + 1}", modifier = Modifier.padding(end = 2.dp), fontWeight = FontWeight.Bold)
+                            Box(Modifier.size(64.dp).background(TileGrey)) { AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = "Photo ${i + 1} of ${list.size}") }
+                            Text(day, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MoveButton("Top", "Move photo ${i + 1} to the top", Modifier.weight(1f), enabled = !busy && i > 0) { order = Arranging.moved(list, i, 0) }
+                            MoveButton("Up", "Move photo ${i + 1} up", Modifier.weight(1f), enabled = !busy && i > 0) { order = Arranging.moved(list, i, i - 1) }
+                            MoveButton("Down", "Move photo ${i + 1} down", Modifier.weight(1f), enabled = !busy && i < last) { order = Arranging.moved(list, i, i + 1) }
+                            MoveButton("Bottom", "Move photo ${i + 1} to the bottom", Modifier.weight(1f), enabled = !busy && i < last) { order = Arranging.moved(list, i, last) }
+                        }
                     }
                 }
             }
@@ -683,10 +799,8 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
                 enabled = !busy && list.isNotEmpty(),
                 onClick = {
                     val ids = list.map { it.itemId }
-                    scope.launch {
-                        busy = true
+                    scope.launchBusy({ busy }, { busy = it }) {
                         val done = arrangeAsk({ problem = it }) { api.saveOrder(a.slug, ids) }
-                        busy = false
                         if (done != null) onSaved()
                     }
                 },
@@ -695,18 +809,35 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
     }
 }
 
+/** One of the four buttons that move a photo in the order; `says` is what a screen reader calls it. */
+@Composable
+private fun MoveButton(label: String, says: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(enabled = enabled, onClick = onClick, contentPadding = PaddingValues(horizontal = 4.dp), modifier = modifier.semantics { contentDescription = says }) {
+        Text(label, maxLines = 1, softWrap = false)
+    }
+}
+
 /** Taking photos off a trip or out of a collection. They stay in the album. */
 @Composable
-private fun TakeOutScreen(api: AlbumApi, a: PlaceSettings, onDone: (String) -> Unit, onBack: () -> Unit) {
+private fun TakeOutScreen(api: AlbumApi, a: PlaceSettings, onDone: (String) -> Unit, onChanged: () -> Unit, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<AlbumItem>?>(null) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // What a taking-out that stopped part of the way said: kept while the photos are fetched again.
+    var partly by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var again by remember { mutableIntStateOf(0) }
     var confirming by remember { mutableStateOf(false) }
     val isTrip = a.kind == "trip"
-    LaunchedEffect(a.slug) {
-        items = arrangeAsk({ problem = it }) { api.items(a.kind, a.slug) } ?: emptyList()
+    LaunchedEffect(a.slug, again) {
+        val got = arrangeAsk({ problem = it }) { api.items(a.kind, a.slug) }
+        if (got != null) {
+            items = got
+            // What is no longer here is no longer chosen.
+            val here = got.map { it.id }.toSet()
+            chosen = chosen.filter { it in here }.toSet()
+        }
     }
     if (confirming) {
         val n = chosen.size
@@ -723,18 +854,25 @@ private fun TakeOutScreen(api: AlbumApi, a: PlaceSettings, onDone: (String) -> U
                 Button(onClick = {
                     confirming = false
                     val ids = chosen.toList()
-                    scope.launch {
-                        busy = true
+                    scope.launchBusy({ busy }, { busy = it }) {
+                        partly = null
                         val r = arrangeAsk({ problem = it }) { api.takeOut(a.kind, a.slug, ids) }
-                        busy = false
-                        if (r != null) onDone(Arranging.takenOutLine(a.kind, r))
+                        if (r != null && r.left > 0) {
+                            // Some came out before the album could not be reached: said, and the photos fetched again
+                            // here and on the page behind, so both show what is really left.
+                            partly = Arranging.takenOutLine(a.kind, r)
+                            onChanged()
+                            again++
+                        } else if (r != null) {
+                            onDone(Arranging.takenOutLine(a.kind, r))
+                        }
                     }
-                }) { Text("Take them out") }
+                }) { Text(if (n == 1) "Take it out" else "Take them out") }
             },
             dismissButton = { OutlinedButton(onClick = { confirming = false }) { Text("Cancel") } },
         )
     }
-    FullScreen(onBack) {
+    FullScreen({ if (!busy) onBack() }) {
         Column(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
@@ -744,17 +882,25 @@ private fun TakeOutScreen(api: AlbumApi, a: PlaceSettings, onDone: (String) -> U
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onBack) { Text("‹ Back") }
+                        OutlinedButton(enabled = !busy, onClick = onBack) { Text("‹ Back") }
                         Heading(if (isTrip) "Take photos off" else "Take photos out")
                         Text("Tap the photos to take out. They stay in the album.", style = MaterialTheme.typography.bodySmall)
-                        problem?.let { Text(it, color = Rust) }
-                        if (items == null) Progress("Fetching the photos…")
+                        partly?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                        val wrong = problem
+                        if (items == null) {
+                            if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the photos…")
+                        } else if (wrong != null) {
+                            Text(wrong, color = Rust, modifier = Modifier.announced())
+                        }
                     }
                 }
                 items(items ?: emptyList(), key = { it.id }) { item ->
                     val picked = item.id in chosen
-                    Box(Modifier.aspectRatio(1f).background(TileGrey).clickable { chosen = if (picked) chosen - item.id else chosen + item.id }) {
-                        AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop)
+                    Box(
+                        Modifier.aspectRatio(1f).background(TileGrey)
+                            .selectable(selected = picked, enabled = !busy, role = Role.Checkbox) { chosen = if (picked) chosen - item.id else chosen + item.id },
+                    ) {
+                        AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(item))
                         if (picked) {
                             Box(Modifier.fillMaxSize().background(Color(0x661F3A5F)))
                             Text("✓ Chosen", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
@@ -781,6 +927,10 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
     var words by remember { mutableStateOf("") }
     var loose by remember { mutableStateOf(false) }
     var asked by remember { mutableIntStateOf(0) }
+    // What the list on screen was searched with: "Show more" asks for more of that same search, whatever has been
+    // typed in the box since.
+    var searchedWords by remember { mutableStateOf("") }
+    var searchedLoose by remember { mutableStateOf(false) }
     var items by remember { mutableStateOf<List<AlbumItem>?>(null) }
     var next by remember { mutableStateOf<String?>(null) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
@@ -791,24 +941,36 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
     val isTrip = show.kind == "trip"
     LaunchedEffect(asked) {
         items = null
-        val got = arrangeAsk({ problem = it }) { api.candidates(show.kind, show.slug, words, loose, null) }
-        items = got?.items ?: emptyList()
-        next = got?.next
-    }
-    fun add() {
-        val ids = chosen.toList()
-        scope.launch {
-            busy = true
-            val done = arrangeAsk({ problem = it }) { api.file(ids, if (isTrip) show.id else null, null, if (isTrip) null else show.id) }
-            busy = false
-            if (done != null) {
-                said = Helpers.filedLine(done, if (isTrip) "the trip ${show.title}" else "the collection ${show.title}")
-                chosen = emptySet()
-                onAdded()
-                asked++
-            }
+        next = null
+        val forWords = words
+        val forLoose = loose
+        val got = arrangeAsk({ problem = it }) { api.candidates(show.kind, show.slug, forWords, forLoose, null) }
+        if (got != null) {
+            searchedWords = forWords
+            searchedLoose = forLoose
+            items = got.items
+            next = got.next
         }
     }
+
+    /** Puts what was chosen here. Called while already marked busy. */
+    suspend fun addNow(ids: List<String>) {
+        val done = arrangeAsk({ problem = it }) { api.file(ids, if (isTrip) show.id else null, null, if (isTrip) null else show.id) }
+        if (done != null) {
+            said = Helpers.filedLine(done, if (isTrip) "the trip ${show.title}" else "the collection ${show.title}")
+            chosen = emptySet()
+            onAdded()
+            asked++
+        } else if (ids.size > 200) {
+            // So many go to the album in parts, and some parts may have got there before it failed: both lists are
+            // fetched again, so they show what really happened.
+            problem = "Some of them may already have been added before this went wrong. The photos below were fetched again: anything still listed was not added. ${problem ?: ""}".trim()
+            chosen = emptySet()
+            onAdded()
+            asked++
+        }
+    }
+
     warnings?.let { lines ->
         AlertDialog(
             onDismissRequest = { warnings = null },
@@ -818,12 +980,18 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
                     for (line in lines) Text(line, color = Rust)
                 }
             },
-            confirmButton = { Button(onClick = { warnings = null; add() }) { Text("Add them anyway") } },
+            confirmButton = {
+                Button(onClick = {
+                    warnings = null
+                    val ids = chosen.toList()
+                    scope.launchBusy({ busy }, { busy = it }) { addNow(ids) }
+                }) { Text("Add them anyway") }
+            },
             dismissButton = { OutlinedButton(onClick = { warnings = null }) { Text("Cancel") } },
         )
     }
     val list = items ?: emptyList()
-    FullScreen(onClose) {
+    FullScreen({ if (!busy) onClose() }) {
         Column(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
@@ -833,22 +1001,29 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onClose) { Text("‹ Back") }
+                        OutlinedButton(enabled = !busy, onClick = onClose) { Text("‹ Back") }
                         Heading(if (isTrip) "Put album photos on ${show.title}" else "Add album photos to ${show.title}")
                         Text("Photos already in the album. Anything already here is not shown. Only photos you added can be put here, unless you are an admin.", style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(value = words, onValueChange = { words = it }, label = { Text("Words, a place, or a file name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Line("Only photos on no trip and in no collection", if (loose) "Yes" else "No", chosen = loose) { loose = !loose; asked++ }
-                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = items != null, onClick = { chosen = emptySet(); asked++ }) { Text("Search") }
-                        said?.let { Text(it, color = Good) }
-                        problem?.let { Text(it, color = Rust) }
-                        if (items == null) Progress("Looking through the album…")
-                        if (items != null && list.isEmpty() && problem == null) Text("Nothing matches that. Try fewer words.")
+                        Line("Only photos on no trip and in no collection", if (loose) "Yes" else "No", chosen = loose) { if (!busy) { loose = !loose; chosen = emptySet(); asked++ } }
+                        val wrong = problem
+                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && (items != null || wrong != null), onClick = { chosen = emptySet(); asked++ }) { Text("Search") }
+                        said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+                        if (items == null) {
+                            if (wrong != null) TryAgain(wrong) { asked++ } else Progress("Looking through the album…")
+                        } else if (wrong != null) {
+                            Text(wrong, color = Rust, modifier = Modifier.announced())
+                        }
+                        if (items != null && list.isEmpty() && wrong == null) Text("Nothing matches that. Try fewer words.")
                     }
                 }
                 items(list, key = { it.id }) { item ->
                     val picked = item.id in chosen
-                    Box(Modifier.aspectRatio(1f).background(TileGrey).clickable(enabled = item.mine) { chosen = if (picked) chosen - item.id else chosen + item.id }) {
-                        AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop)
+                    Box(
+                        Modifier.aspectRatio(1f).background(TileGrey)
+                            .selectable(selected = picked, enabled = item.mine && !busy, role = Role.Checkbox) { chosen = if (picked) chosen - item.id else chosen + item.id },
+                    ) {
+                        AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(item))
                         if (picked) Box(Modifier.fillMaxSize().background(Color(0x661F3A5F)))
                         if (!item.mine) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
                         val mark = when {
@@ -866,12 +1041,16 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
                 if (more != null) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         OutlinedButton(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), enabled = !busy, onClick = {
-                            scope.launch {
-                                busy = true
-                                val got = arrangeAsk({ problem = it }) { api.candidates(show.kind, show.slug, words, loose, more) }
-                                busy = false
-                                if (got != null) {
-                                    items = list + got.items.filter { n -> list.none { it.id == n.id } }
+                            // More of the search the list came from, not of whatever is in the box now.
+                            val search = asked
+                            val forWords = searchedWords
+                            val forLoose = searchedLoose
+                            scope.launchBusy({ busy }, { busy = it }) {
+                                val got = arrangeAsk({ problem = it }) { api.candidates(show.kind, show.slug, forWords, forLoose, more) }
+                                // A new search begun meanwhile has its own list: this page is not put into it.
+                                if (got != null && search == asked) {
+                                    val have = (items ?: emptyList()).map { it.id }.toSet()
+                                    items = (items ?: emptyList()) + got.items.filter { it.id !in have }
                                     next = got.next
                                 }
                             }
@@ -884,19 +1063,17 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
                 enabled = !busy && chosen.isNotEmpty(),
                 onClick = {
                     val ids = chosen.toList()
-                    scope.launch {
-                        busy = true
+                    scope.launchBusy({ busy }, { busy = it }) {
                         val lines = arrangeAsk({ problem = it }) { api.widening(show.kind, show.slug, ids) }
-                        busy = false
                         if (lines != null) {
-                            if (lines.isEmpty()) add() else warnings = lines
+                            if (lines.isEmpty()) addNow(ids) else warnings = lines
                         }
                     }
                 },
             ) {
                 Text(
                     when {
-                        busy -> "Putting them there…"
+                        busy -> "Working…"
                         chosen.isEmpty() -> "Choose photos"
                         isTrip -> "Put ${chosen.size} on the trip"
                         else -> "Add ${chosen.size} to the collection"

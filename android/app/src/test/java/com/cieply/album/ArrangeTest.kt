@@ -80,6 +80,9 @@ class ArrangeTest {
         assertEquals(listOf("a", "c", "b"), Arranging.moved(listOf("a", "b", "c"), 1, 2))
         assertEquals(listOf("a", "b", "c"), Arranging.moved(listOf("a", "b", "c"), 0, -1))
         assertEquals(listOf("a", "b", "c"), Arranging.moved(listOf("a", "b", "c"), 2, 3))
+        // Straight to the top, and straight to the bottom.
+        assertEquals(listOf("c", "a", "b"), Arranging.moved(listOf("a", "b", "c"), 2, 0))
+        assertEquals(listOf("b", "c", "a"), Arranging.moved(listOf("a", "b", "c"), 0, 2))
     }
 
     @Test
@@ -87,22 +90,62 @@ class ArrangeTest {
         assertEquals("Everyone", Arranging.whoLine(0))
         assertEquals("1 of the family", Arranging.whoLine(1))
         assertEquals("3 of the family", Arranging.whoLine(3))
-        assertEquals("2 taken out. They are still in the album, on no trip, and can be filed again. 1 not yours to change.", Arranging.takenOutLine("trip", TakenOut(2, 1)))
+        assertEquals("2 taken out. They are still in the album, on no trip, and can be put on a trip again. 1 not yours to change.", Arranging.takenOutLine("trip", TakenOut(2, 1)))
         assertEquals("1 taken out. It is still in the album.", Arranging.takenOutLine("collection", TakenOut(1, 0)))
     }
 
     @Test
     fun `the page is shown again as just saved`() {
-        val show = Show("trip", "coast", "Coast", "10 to 16 August 2025", 3, id = "t1", cover = "/old", startDate = "2025-08-10", endDate = "2025-08-16")
+        val show = Show("trip", "coast", "Coast", "Aug 10 to 16, 2025", 3, id = "t1", cover = "/old", startDate = "2025-08-10", endDate = "2025-08-16")
         val a = PlaceSettings("trip", "seaside", "t1", "Seaside", true, description = "", startDate = "2025-08-09", endDate = "2025-08-16", coverThumb = "/new")
         val again = Arranging.showFor(show, a)
         assertEquals("seaside", again.slug)
         assertEquals("Seaside", again.title)
         assertNull(again.description)
-        assertEquals("9 to 16 August 2025", again.detail)
+        assertEquals("Aug 9 to 16, 2025", again.detail)
         assertEquals("/new", again.cover)
         assertEquals(3, again.items)
         val same = PlaceSettings("trip", "coast", "t1", "Coast", true, startDate = "2025-08-10", endDate = "2025-08-16", coverThumb = "/old")
         assertEquals(show, Arranging.showFor(show, same))
+    }
+
+    @Test
+    fun `taking out that fails part of the way says how many were done and how many are left`() {
+        val ids = (1..5).map { "p$it" }
+        var calls = 0
+        val r = takeOutInParts(ids, size = 2) { some ->
+            calls++
+            if (calls == 3) throw AlbumException("The album is busy. Try again in a minute.")
+            TakenOut(some.size, 0)
+        }
+        assertEquals(4, r.removed)
+        assertEquals(1, r.left)
+        assertTrue(!r.problem.isNullOrBlank())
+        assertEquals(
+            "4 taken out. They are still in the album. The last 1 was not taken out. The album is busy. Choose it again to finish.",
+            Arranging.takenOutLine("collection", TakenOut(4, 0, left = 1, problem = "The album is busy.")),
+        )
+        assertEquals(
+            "2 taken out. They are still in the album, on no trip, and can be put on a trip again. The other 3 were not taken out. The album could not be reached. Choose them again to finish.",
+            Arranging.takenOutLine("trip", TakenOut(2, 0, left = 3)),
+        )
+        // All done: nothing left to say.
+        assertEquals(TakenOut(5, 0), takeOutInParts(ids, size = 2) { TakenOut(it.size, 0) })
+    }
+
+    @Test
+    fun `taking out that fails before anything was done simply fails`() {
+        try {
+            takeOutInParts(listOf("p1", "p2"), size = 1) { throw AlbumException("No.") }
+            org.junit.Assert.fail("It should have failed")
+        } catch (e: AlbumException) {
+            assertEquals("No.", e.message)
+        }
+    }
+
+    @Test
+    fun `leaving with changes not saved is asked about in words`() {
+        assertEquals("You changed this trip's details and have not saved them.", Arranging.unsavedLine("trip"))
+        assertEquals("You changed this collection's details and have not saved them.", Arranging.unsavedLine("collection"))
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -22,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.work.Constraints
@@ -38,10 +40,11 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /*
- * Sending new photos and videos by themselves, for a member who switches it on. What the camera adds to the phone
- * after that is put on the same queue, and sent by the same sender, as what is chosen by hand: the same "Wi-Fi only",
- * the same size and length limits, the same "already in the album". What the rules are is AutoPick's; this file
- * looks at the library, and asks Android to look again whenever the library changes, and once an hour besides.
+ * Adding new photos and videos to the album by themselves, for a member who switches it on. What the camera adds to
+ * the phone after that is put on the same queue, and sent by the same sender, as what is chosen by hand: the same size
+ * and length limits, the same "already in the album". Unlike what is chosen by hand, it waits for Wi-Fi unless the
+ * member says mobile data may be used too. What the rules are is AutoPick's; this file looks at the library, and
+ * asks Android to look again whenever the library changes, and once an hour besides.
  */
 
 object AutoUpload {
@@ -50,12 +53,26 @@ object AutoUpload {
     private const val STATE = "state"
     internal const val WATCH = "auto-upload-watch"
     private const val HOURLY = "auto-upload-hourly"
+    private const val SETTLE = "auto-upload-settle"
+    private const val MOBILE_DATA = "mobileData"
     private val lock = Any()
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** Off unless the member switches it on: sending everything they take is their choice to make, not the app's. */
     fun isOn(context: Context): Boolean = prefs(context).getBoolean(ON, false)
+
+    /**
+     * Whether what is added by itself may go over mobile data. Off unless chosen: photos nobody picked should not
+     * use up a data plan, least of all abroad. Kept through switching off and on again.
+     */
+    fun mobileData(context: Context): Boolean = prefs(context).getBoolean(MOBILE_DATA, false)
+
+    fun setMobileData(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(MOBILE_DATA, on).apply()
+        // What was waiting for Wi-Fi may go now; or, switched off, what is left waits for it.
+        UploadWorker.kick(context)
+    }
 
     /** Starts from now: what the phone already had is left for the member to choose by hand. */
     fun turnOn(context: Context) {
@@ -75,6 +92,15 @@ object AutoUpload {
         val work = WorkManager.getInstance(context)
         work.cancelUniqueWork(WATCH)
         work.cancelUniqueWork(HOURLY)
+        work.cancelUniqueWork(SETTLE)
+    }
+
+    /** Asks for another look shortly, for a file that was still being written at this one. */
+    private fun lookAgainSoon(context: Context) {
+        val request = OneTimeWorkRequestBuilder<AutoUploadWorker>()
+            .setInitialDelay(AutoPick.QUIET_SECONDS + 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(SETTLE, ExistingWorkPolicy.REPLACE, request)
     }
 
     /**
@@ -106,7 +132,12 @@ object AutoUpload {
         if (Media.libraryAccess(context) != LibraryAccess.ALL || !Media.mediaLocationGranted(context)) return 0
         val prefs = prefs(context)
         val state = AutoPick.read(prefs.getString(STATE, null)) ?: AutoPick.start(System.currentTimeMillis() / 1000)
-        val found = newInLibrary(context, state.lookFrom)
+        val nowSeconds = System.currentTimeMillis() / 1000
+        val all = newInLibrary(context, state.lookFrom)
+        // A file changed within the last minute may still be being written (a video finishing, a photo being edited):
+        // it is left for the next look, and not counted as dealt with.
+        val found = all.filter { AutoPick.settled(it.second.modifiedSeconds, nowSeconds) }
+        if (found.size < all.size) lookAgainSoon(context)
         val queue = UploadQueue.get(context)
         val now = queue.state.value
         val (fresh, next) = AutoPick.plan(state, found.map { it.first }, now.sent, now.items.map { it.key }.toSet())
@@ -121,6 +152,7 @@ object AutoUpload {
                 bytes = item.bytes,
                 lastModifiedMs = item.modifiedSeconds?.times(1000),
                 takenMs = item.takenMs,
+                auto = true,
             )
         }
         val added = if (items.isEmpty()) 0 else queue.add(items)
@@ -166,7 +198,8 @@ object AutoUpload {
                         modifiedSeconds = if (cursor.isNull(4)) null else cursor.getLong(4),
                         takenMs = taken,
                     )
-                    found.add(Found(item.key, addedSeconds) to item)
+                    // Remembered by the library's own entry, so the same photo edited later is not added again.
+                    found.add(Found(item.key, addedSeconds, AutoPick.entryId(id, addedSeconds)) to item)
                 }
             }
         } catch (e: SecurityException) {
@@ -195,17 +228,22 @@ class AutoUploadWorker(context: Context, params: WorkerParameters) : CoroutineWo
     }
 }
 
-/** "Send new photos by themselves", where it can be seen and changed. */
+/** "Add new photos by themselves", where it can be seen and changed. */
 @Composable
 internal fun AutoUploadSwitch() {
     val context = LocalContext.current
     var on by remember { mutableStateOf(AutoUpload.isOn(context)) }
+    var mobileData by remember { mutableStateOf(AutoUpload.mobileData(context)) }
     var asked by remember { mutableIntStateOf(0) }
     // Switching on asks for what it needs first, and switches on once that is allowed.
     var wanted by remember { mutableStateOf(false) }
+    // Android said no (or did not even ask, having been told no before): said in words, with the way to put it right.
+    var refused by remember { mutableStateOf(false) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         asked++
-        if (wanted && Media.libraryAccess(context) == LibraryAccess.ALL && Media.mediaLocationGranted(context)) {
+        val granted = Media.libraryAccess(context) == LibraryAccess.ALL && Media.mediaLocationGranted(context)
+        refused = !granted
+        if (wanted && granted) {
             AutoUpload.turnOn(context)
             on = true
         }
@@ -214,47 +252,97 @@ internal fun AutoUploadSwitch() {
     val access = remember(asked) { Media.libraryAccess(context) }
     val location = remember(asked) { Media.mediaLocationGranted(context) }
     val allowed = access == LibraryAccess.ALL && location
+    val openSettings = {
+        try {
+            context.startActivity(Battery.appPage(context))
+        } catch (e: Exception) {
+            // A phone without that settings page: the words on the screen still say what to do.
+        }
+    }
+    val flip = { to: Boolean ->
+        if (!to) {
+            AutoUpload.turnOff(context)
+            on = false
+            refused = false
+        } else if (allowed) {
+            AutoUpload.turnOn(context)
+            on = true
+        } else {
+            wanted = true
+            permissions.launch(Media.wantedPermissions())
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // The whole row is the switch, so a screen reader says its name with "on" or "off", and a tap anywhere flips it.
+        Row(
+            Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = { flip(it) }),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
-                Text("Send new photos by themselves", fontWeight = FontWeight.Bold)
+                Text("Add new photos by themselves", fontWeight = FontWeight.Bold)
                 Text(
-                    if (on) "New photos and videos from this phone's camera go to the album on their own, as if you had chosen them."
-                    else "Off: only what you choose is sent.",
+                    if (on) "New photos and videos from this phone's camera are added to the album on their own, as if you had chosen them."
+                    else "Off: only what you choose is added to the album.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Switch(
-                checked = on,
-                onCheckedChange = {
-                    if (!it) {
-                        AutoUpload.turnOff(context)
-                        on = false
-                    } else if (allowed) {
-                        AutoUpload.turnOn(context)
-                        on = true
-                    } else {
-                        wanted = true
-                        permissions.launch(Media.wantedPermissions())
-                    }
-                },
-            )
+            Switch(checked = on, onCheckedChange = null)
         }
         if (on) {
             Text(
-                "Only what is taken from now on. Screenshots, screen recordings, pictures from other apps and anything in the bin are left out. Big videos wait in the list for you to decide.",
+                "Only what is taken from now on. Screenshots, screen recordings, pictures from other apps and anything in the trash are left out. Big videos wait in the list for you to decide.",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (!allowed) {
                 Text(
-                    if (access != LibraryAccess.ALL) "Android is only letting the app see some photos, so new ones cannot be sent by themselves. Allow all photos and videos."
-                    else "Android is not letting the app read the location inside photos, so nothing is sent by itself until that is allowed.",
+                    if (access != LibraryAccess.ALL) "Android is only letting the app see some photos, so new ones cannot be added by themselves. Allow all photos and videos."
+                    else "Android is not letting the app read the location inside photos, so nothing is added by itself until that is allowed.",
                     color = Rust,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedButton(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow access") }
+                if (refused) {
+                    Text(
+                        "If tapping \"Allow access\" does nothing, Android has stopped asking. Open the app's settings, tap Permissions, then Photos and videos, and choose to allow all of them.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedButton(onClick = openSettings) { Text("Open the app's settings") }
+                }
             }
+            Row(
+                Modifier.fillMaxWidth().toggleable(
+                    value = mobileData,
+                    role = Role.Switch,
+                    onValueChange = {
+                        AutoUpload.setMobileData(context, it)
+                        mobileData = it
+                    },
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Also use mobile data", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (mobileData) "On: photos added by themselves go over mobile data when there is no Wi-Fi. This can use up a data plan, and can cost extra abroad."
+                        else "Off: photos added by themselves wait until this phone is on Wi-Fi. Photos you choose yourself do not wait for this.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = mobileData, onCheckedChange = null)
+            }
+        } else if (refused) {
+            Text(
+                "This was not switched on, because Android did not let the app see all your photos and videos and the places inside them. Without that, the app cannot tell when you take a new photo.",
+                color = Rust,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.announced(),
+            )
+            Text(
+                "To allow it, open the app's settings, tap Permissions, then Photos and videos, and choose to allow all of them. Then come back and switch this on again.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = openSettings) { Text("Open the app's settings") }
         } else if (!allowed) {
             Text("Switching it on asks Android to let the app see all your photos and videos, and the places inside them.", style = MaterialTheme.typography.bodySmall)
         }

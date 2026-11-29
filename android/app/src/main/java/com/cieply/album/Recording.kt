@@ -57,18 +57,16 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.roundToInt
 
 /*
- * Recording an outing's route on the phone, and adding it to a trip: the route goes to the album as a GPX file
- * through the website's own track import, which makes it an activity on the trip, draws it on the map and puts the
+ * Recording an activity's route on the phone, and adding it to a trip: the route goes to the album as a GPX file
+ * through the website's own route import, which makes it an activity on the trip, draws it on the map and puts the
  * photos taken along the way with it. Who may add a route to a trip is the website's rule (its maker, or an admin).
  */
 
 /**
- * Sends a recorded route to a trip through the album's track import (the phone's own route to it, which the
+ * Sends a recorded route to a trip through the album's route import (the phone's own route to it, which the
  * activity page's import uses too); answers with the import's job, to follow with `importState`.
  */
 fun AlbumApi.sendRoute(gpx: String, fileName: String, tripId: String): String = ActivityJson.importStarted(
@@ -89,7 +87,7 @@ private suspend fun <T> routeAsk(say: (String?) -> Unit, what: () -> T): T? = tr
     say("The album's answer could not be read.")
     null
 } catch (e: Exception) {
-    say(if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}")
+    say(reachProblem(e))
     null
 }
 
@@ -132,7 +130,7 @@ private fun BatteryNotes(tick: Long) {
     val restricted = remember(every) { backgroundRestricted(context) }
     val optimised = remember(every) { batteryOptimised(context) }
     if (saver) {
-        Text("Battery Saver is on, and it may stop the phone finding where it is while the screen is off. Turn Battery Saver off for the outing, or the route may have gaps.", color = Rust)
+        Text("Battery Saver is on, and it may stop the phone finding where it is while the screen is off. Turn Battery Saver off while you record, or the route may have gaps.", color = Rust)
     }
     if (restricted) {
         Text("This app's battery use is restricted, which can stop a recording part way. In the app's settings, under Battery, choose Unrestricted.", color = Rust)
@@ -143,13 +141,15 @@ private fun BatteryNotes(tick: Long) {
     }
 }
 
-/** Recording an outing: start, pause, resume and stop, and then adding the route to a trip. */
+/** Recording a route: start, pause, resume and stop, and then adding the route to a trip. */
 @Composable
 internal fun RecordScreen(api: AlbumApi, onBack: () -> Unit) {
     val context = LocalContext.current
     val status by Recorder.status.collectAsState()
     val capped by Recorder.capped.collectAsState()
     val accuracy by Recorder.accuracy.collectAsState()
+    val full by Recorder.full.collectAsState()
+    val locationOff by Recorder.locationOff.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var asked by remember { mutableIntStateOf(0) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -193,12 +193,13 @@ internal fun RecordScreen(api: AlbumApi, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         OutlinedButton(onClick = onBack) { Text("‹ Back") }
-        Heading("Record an outing")
+        Heading("Record a route")
         val s = status
         if (s == null) {
             Text("Record the route of a walk, a bike ride, a paddle or a drive. When you stop, you can add it to a trip: it is drawn on the trip's map, and photos taken along the way are put with it.")
             Text("You can close the app or lock the phone while it records. Recording stops by itself after ${Route.CAP_MS / 3_600_000} hours.", style = MaterialTheme.typography.bodySmall)
-            problem?.let { Text(it, color = Rust) }
+            problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+            if (full) Text("The phone's storage is full, so a route cannot be saved. Free some space on the phone, then try again.", color = Rust, modifier = Modifier.announced())
             if (!allowed && problem != null) OutlinedButton(onClick = { openSettings(context, appSettings(context)) }) { Text("Open the app's settings") }
             BatteryNotes(now)
             Button(modifier = Modifier.fillMaxWidth(), onClick = { if (preciseAllowed(context)) begin() else explaining = true }) { Text("Start recording") }
@@ -210,7 +211,13 @@ internal fun RecordScreen(api: AlbumApi, onBack: () -> Unit) {
                         Text(if (recording) "Recording" else "Paused", fontWeight = FontWeight.Bold, color = if (recording) Good else Rust)
                         Text(Route.distanceLine(s.distanceM), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Navy)
                         Text(Route.durationLine(s.activeMsAt(now)), style = MaterialTheme.typography.titleMedium)
-                        if (recording) {
+                        if (recording && locationOff) {
+                            Text(
+                                "Location is turned off on this phone, so nothing is being recorded. Turn it on (swipe down from the top of the screen and tap Location) and recording carries on by itself.",
+                                color = Rust,
+                                modifier = Modifier.announced(),
+                            )
+                        } else if (recording) {
                             val acc = accuracy
                             Text(
                                 when {
@@ -225,7 +232,8 @@ internal fun RecordScreen(api: AlbumApi, onBack: () -> Unit) {
                     }
                 }
                 Text("You can close the app or lock the phone: recording carries on. The notification has Pause and Stop too.", style = MaterialTheme.typography.bodySmall)
-                problem?.let { Text(it, color = Rust) }
+                problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                if (full) Text("The phone's storage is full, so the route is no longer being saved. Free some space on the phone, or stop and add what was recorded so far.", color = Rust, modifier = Modifier.announced())
                 BatteryNotes(now)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
@@ -277,8 +285,6 @@ internal fun RecordScreen(api: AlbumApi, onBack: () -> Unit) {
     }
 }
 
-private val clockDay: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.US)
-
 private fun clockOf(ms: Long, zone: ZoneId): String {
     val at = Instant.ofEpochMilli(ms).atZone(zone)
     return Helpers.clock(at.hour, at.minute)
@@ -324,7 +330,7 @@ private fun SendRoute(api: AlbumApi, s: Recorder.Status, capped: Boolean, onDone
     Text(Route.distanceLine(s.distanceM), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Navy)
     Text(Route.durationLine(s.activeMs), style = MaterialTheme.typography.titleMedium)
     if (span != null) {
-        Text("${Instant.ofEpochMilli(span.first).atZone(zone).format(clockDay)}, ${clockOf(span.first, zone)} to ${clockOf(span.second, zone)}")
+        Text("${dayText(Instant.ofEpochMilli(span.first).atZone(zone).toLocalDate())}, ${clockOf(span.first, zone)} to ${clockOf(span.second, zone)}")
     }
     if (capped) Text("Recording stopped by itself after ${Route.CAP_MS / 3_600_000} hours.", color = Rust)
 
@@ -360,7 +366,7 @@ private fun SendRoute(api: AlbumApi, s: Recorder.Status, capped: Boolean, onDone
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Text("What kind of outing?", fontWeight = FontWeight.Bold)
+            Text("What kind of activity?", fontWeight = FontWeight.Bold)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val pick = { k: OutingKind? ->
                     kind = k?.type
@@ -369,16 +375,16 @@ private fun SendRoute(api: AlbumApi, s: Recorder.Status, capped: Boolean, onDone
                 OutlinedButton(onClick = { pick(null) }) { Text(if (kind == null) "✓ Let the album tell" else "Let the album tell") }
                 for (k in Route.KINDS) OutlinedButton(onClick = { pick(k) }) { Text(if (kind == k.type) "✓ ${k.label}" else k.label) }
             }
-            problem?.let { Text(it, color = Rust) }
+            problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
             val ended = result
             if (ended != null && (ended.state == "failed" || ended.state == "cancelled")) {
-                Text(ended.error ?: "The album could not add the route.", color = Rust)
+                Text(ended.error ?: "The album could not add the route.", color = Rust, modifier = Modifier.announced())
             } else if (ended != null) {
                 for (line in ended.summary?.skipped.orEmpty()) Text(line, color = Rust)
             }
-            if (stillReading) Text("The album is still reading the route. It will appear on the trip by itself; if it does not, send it again here.", color = Rust)
+            if (stillReading) Text("The album is still reading the route. It will appear on the trip by itself; if it does not, add it again here.", color = Rust, modifier = Modifier.announced())
             if (sending) {
-                Progress(following ?: "Sending the route…")
+                Progress(following ?: "Adding the route…")
             } else {
                 val t = trip
                 Button(
@@ -451,7 +457,7 @@ private fun TripChooser(api: AlbumApi, span: Pair<Long, Long>?, chosen: Trip?, o
         confirmButton = { OutlinedButton(onClick = onClose) { Text("Back") } },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                problem?.let { said -> item { Text(said, color = Rust, modifier = Modifier.padding(vertical = 8.dp)) } }
+                problem?.let { said -> item { Text(said, color = Rust, modifier = Modifier.padding(vertical = 8.dp).announced()) } }
                 item { Line("＋ New trip", "Starts on the day of this route.") { making = true } }
                 val list = trips
                 if (list == null) item { Text("Fetching the album's trips…", modifier = Modifier.padding(vertical = 8.dp)) }

@@ -88,6 +88,8 @@ export async function favouritePhotos(scope: { tripId?: string; collectionId?: s
   const within: Prisma.PhotoWhereInput = {
     trashedAt: null,
     status: "READY",
+    // A trip that is being deleted is off every page already; what was on it is listed again once it is off it.
+    OR: [{ tripId: null }, { trip: { deletingAt: null } }],
     ...(scope.tripId ? { tripId: scope.tripId } : {}),
     ...(scope.collectionId ? { collections: { some: { collectionId: scope.collectionId } } } : {}),
   };

@@ -113,10 +113,14 @@ export async function removePhotosFromCollection(user: Editor, collectionId: str
   if (!list.length) return { removed: 0, notYours, slug: null };
   const collection = await db.collection.findUnique({ where: { id: collectionId }, select: { slug: true, coverPhotoId: true } });
   if (!collection) return { removed: 0, notYours, slug: null };
-  await db.collectionItem.deleteMany({ where: { collectionId, photoId: { in: list } } });
-  if (collection.coverPhotoId && list.includes(collection.coverPhotoId)) await db.collection.update({ where: { id: collectionId }, data: { coverPhotoId: null } });
-  await db.photo.updateMany({ where: { id: { in: list } }, data: { updatedAt: new Date(), imageVersion: { increment: 1 } } });
-  return { removed: list.length, notYours, slug: collection.slug };
+  // Only what is really in this collection is taken out, counted, and given a new address for its pictures; an id
+  // that was never in it is left exactly as it was.
+  const inIt = (await db.collectionItem.findMany({ where: { collectionId, photoId: { in: list } }, select: { photoId: true } })).map((i) => i.photoId);
+  if (!inIt.length) return { removed: 0, notYours, slug: collection.slug };
+  const gone = await db.collectionItem.deleteMany({ where: { collectionId, photoId: { in: inIt } } });
+  if (collection.coverPhotoId && inIt.includes(collection.coverPhotoId)) await db.collection.update({ where: { id: collectionId }, data: { coverPhotoId: null } });
+  await db.photo.updateMany({ where: { id: { in: inIt } }, data: { updatedAt: new Date(), imageVersion: { increment: 1 } } });
+  return { removed: gone.count, notYours, slug: collection.slug };
 }
 
 /** Persist an explicit item order (item ids, in the new order); from now on the collection opens in it. */

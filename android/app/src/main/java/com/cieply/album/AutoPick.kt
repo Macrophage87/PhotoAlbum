@@ -7,14 +7,20 @@ import org.json.JSONObject
  * machine. AutoUpload.kt does the looking and the queueing; this decides what to queue.
  */
 
-/** One item found in the library: which file it is, and when the library gained it (seconds, as MediaStore keeps it). */
-data class Found(val key: String, val addedSeconds: Long)
+/**
+ * One item found in the library: which file it is, and when the library gained it (seconds, as MediaStore keeps it).
+ * `key` is the file as the queue knows it (its name, size and when it was last changed), which changes when the file
+ * is edited or finished late. `id` is the library's own entry for it, which does not: it is what "already dealt with"
+ * is remembered by, so a photo edited after it was added to the album is not added a second time.
+ */
+data class Found(val key: String, val addedSeconds: Long, val id: String = key)
 
 /**
  * What automatic sending remembers between looks.
  * `since` is when the member switched it on: nothing the phone had before then is sent.
  * `seen` is the newest "added" time looked at so far, and `handled` the files already dealt with near it, each with
- * its "added" time, so that one is never queued twice even after its line has left the queue.
+ * its "added" time, so that one is never queued twice even after its line has left the queue. A file is remembered
+ * by its library entry ([Found.id]); what an older version of the app remembered by [Found.key] still counts.
  */
 data class AutoState(val since: Long, val seen: Long, val handled: Map<String, Long>) {
     /** The oldest "added" time worth looking at again. */
@@ -28,7 +34,20 @@ object AutoPick {
      */
     const val SETTLE_SECONDS = 24L * 60 * 60
 
+    /** How long a file is left alone after it last changed: the camera, or an editor, may still be writing it. */
+    const val QUIET_SECONDS = 60L
+
     fun start(nowSeconds: Long) = AutoState(since = nowSeconds, seen = nowSeconds, handled = emptyMap())
+
+    /** What the library calls one of its entries, for remembering it by: its number there and when it was added. */
+    fun entryId(mediaId: Long, addedSeconds: Long): String = "#$mediaId@$addedSeconds"
+
+    /**
+     * Whether a file has been left alone long enough to be whole. One with no "changed" time, or one that says it
+     * was changed in the future (a camera with the wrong clock), is taken as it is rather than never sent.
+     */
+    fun settled(modifiedSeconds: Long?, nowSeconds: Long): Boolean =
+        modifiedSeconds == null || modifiedSeconds > nowSeconds || nowSeconds - modifiedSeconds >= QUIET_SECONDS
 
     /**
      * What to queue from what was found, and what to remember afterwards. A file the album is known to have (`sent`),
@@ -38,13 +57,14 @@ object AutoPick {
     fun plan(state: AutoState, found: List<Found>, sent: Set<String>, queued: Set<String>): Pair<List<Found>, AutoState> {
         val fresh = found
             .filter { it.addedSeconds >= state.since && it.addedSeconds >= state.lookFrom }
-            .filter { it.key !in sent && it.key !in queued && it.key !in state.handled }
+            .filter { it.key !in sent && it.key !in queued && it.key !in state.handled && it.id !in state.handled }
+            .distinctBy { it.id }
             .distinctBy { it.key }
             .sortedBy { it.addedSeconds }
         val seen = maxOf(state.seen, found.maxOfOrNull { it.addedSeconds } ?: state.seen)
         val keepFrom = maxOf(state.since, seen - SETTLE_SECONDS)
         // Only what a later look could find again is worth remembering: the rest is older than any look reaches.
-        val handled = (state.handled + fresh.associate { it.key to it.addedSeconds }).filterValues { it >= keepFrom }
+        val handled = (state.handled + fresh.associate { it.id to it.addedSeconds }).filterValues { it >= keepFrom }
         return fresh to AutoState(state.since, seen, handled)
     }
 
@@ -59,7 +79,8 @@ object AutoPick {
         val o = JSONObject(text ?: "")
         val handled = HashMap<String, Long>()
         val h = o.optJSONObject("handled")
-        if (h != null) for (key in h.keys()) handled[key] = h.getLong(key)
+        // One entry that will not read is left out, not the whole of what is remembered.
+        if (h != null) for (key in h.keys()) h.optLong(key, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let { handled[key] = it }
         AutoState(o.getLong("since"), o.getLong("seen"), handled)
     } catch (e: Exception) {
         null

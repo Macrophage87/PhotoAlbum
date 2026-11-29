@@ -88,9 +88,10 @@ class TrackFilesTest {
         w.message(0x80 or (0 shl 5) or 5, 99, 0, 0, 0, 7)
         val after = Fit.strip(w.file())
         val text = after.toList()
-        // the session's sport stays 2 (cycling); heart rate and power are gone; the developer bytes are as they were
+        // the session's sport stays 2 (cycling); heart rate and power are gone, and so are the developer bytes,
+        // which could hold anything
         val sessionAt = 14 + 1 + 5 + 9 + 1 + 3 + 1
-        assertEquals(listOf<Byte>(2, -1, -1, -1, 0xAB.toByte(), 0xCD.toByte()), text.subList(sessionAt, sessionAt + 6))
+        assertEquals(listOf<Byte>(2, -1, -1, -1, -1, -1), text.subList(sessionAt, sessionAt + 6))
         // the record's heart rate is gone and its latitude kept
         val recordAt = sessionAt + 6 + 1 + 5 + 6 + 1
         assertEquals(listOf<Byte>(-1, 0, 0, 0, 7), text.subList(recordAt, recordAt + 5))
@@ -141,6 +142,117 @@ class TrackFilesTest {
         }
     }
 
+    /** The bytes of the one data message that ends a file made here, `size` bytes long. */
+    private fun lastMessage(file: ByteArray, size: Int): List<Int> = file.copyOfRange(file.size - 2 - size, file.size - 2).map { it.toInt() and 0xFF }
+
+    @Test
+    fun `a session loses its times in zones, and keeps its temperature and moving time`() {
+        val w = FitWriter()
+        // session: avg_temperature (57, sint8), total_moving_time (59, uint32), avg_pos_vertical_speed (60, sint16),
+        // time_in_hr_zone (65, two uint32), time_in_cadence_zone (67, uint32), time_in_power_zone (68, uint32),
+        // avg_respiration_rate (147, uint8), min_heart_rate (64, uint8)
+        w.define(0, 18, listOf(Triple(57, 1, 0x01), Triple(59, 4, 0x86), Triple(60, 2, 0x83), Triple(65, 8, 0x86), Triple(67, 4, 0x86), Triple(68, 4, 0x86), Triple(147, 1, 0x02), Triple(64, 1, 0x02)))
+        w.message(0x00, 21, 1, 2, 3, 4, 5, 6, 9, 9, 9, 9, 8, 8, 8, 8, 7, 7, 7, 7, 6, 6, 6, 6, 14, 48)
+        val after = Fit.strip(w.file())
+        assertEquals(listOf(21, 1, 2, 3, 4, 5, 6) + List(18) { 0xFF }, lastMessage(after, 25))
+        assertTrue(crcOk(after))
+    }
+
+    @Test
+    fun `a lap loses its heart rate and its times in zones, by the lap's own numbers`() {
+        val w = FitWriter()
+        // lap: total_elapsed_time (7, uint32), avg_heart_rate (15), max_heart_rate (16), time_in_hr_zone (57, uint32),
+        // time_in_power_zone (60, uint32), avg_temperature (50, sint8), total_moving_time (52, uint32)
+        w.define(0, 19, listOf(Triple(7, 4, 0x86), Triple(15, 1, 0x02), Triple(16, 1, 0x02), Triple(57, 4, 0x86), Triple(60, 4, 0x86), Triple(50, 1, 0x01), Triple(52, 4, 0x86)))
+        w.message(0x00, 1, 2, 3, 4, 140, 170, 9, 9, 9, 9, 8, 8, 8, 8, 21, 5, 6, 7, 8)
+        val after = Fit.strip(w.file())
+        assertEquals(listOf(1, 2, 3, 4) + List(10) { 0xFF } + listOf(21, 5, 6, 7, 8), lastMessage(after, 19))
+        assertTrue(crcOk(after))
+    }
+
+    @Test
+    fun `a message that is all health data is blanked but for its time and its index`() {
+        val w = FitWriter()
+        // time_in_zone (216): timestamp, message_index, time_in_hr_zone (2, uint32), resting_heart_rate (8, uint8)
+        w.define(0, 216, listOf(Triple(253, 4, 0x86), Triple(254, 2, 0x84), Triple(2, 4, 0x86), Triple(8, 1, 0x02)))
+        w.message(0x00, 1, 2, 3, 4, 5, 0, 9, 9, 9, 9, 52)
+        val after = Fit.strip(w.file())
+        assertEquals(listOf(1, 2, 3, 4, 5, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF), lastMessage(after, 11))
+        assertTrue(crcOk(after))
+    }
+
+    @Test
+    fun `a developer field is blanked with its own type's no value when the file says its type`() {
+        val w = FitWriter()
+        // field_description: developer_data_index 0, field_definition_number 0, fit_base_type_id sint16 (0x83)
+        w.define(1, 206, listOf(Triple(0, 1, 0x02), Triple(1, 1, 0x02), Triple(2, 1, 0x02)))
+        w.message(0x01, 0, 0, 0x83)
+        // record: latitude, and developer field 0 of developer 0, two bytes
+        w.define(0, 20, listOf(Triple(0, 4, 0x85)), dev = listOf(2))
+        w.message(0x00, 1, 2, 3, 4, 0x2C, 0x01)
+        val after = Fit.strip(w.file())
+        // the description is left alone; the place stays; the value becomes sint16's "no value", 0x7FFF
+        assertEquals(listOf(1, 2, 3, 4, 0xFF, 0x7F), lastMessage(after, 6))
+        assertTrue(after.toList().windowed(4).contains(listOf<Byte>(0x01, 0, 0, 0x83.toByte())))
+        assertTrue(crcOk(after))
+    }
+
+    @Test
+    fun `text and odd-sized fields are blanked too`() {
+        val w = FitWriter()
+        // user_profile (3): friendly_name (0, string of 4), weight (4, uint16 given 3 bytes, which no reader expects)
+        w.define(0, 3, listOf(Triple(0, 4, 0x07), Triple(4, 3, 0x84)))
+        w.message(0x00, 'T'.code, 'o'.code, 'm'.code, 0, 1, 2, 3)
+        val after = Fit.strip(w.file())
+        assertEquals(listOf(0, 0, 0, 0, 0xFF, 0xFF, 0xFF), lastMessage(after, 7))
+    }
+
+    @Test
+    fun `files joined end to end are each stripped, and what follows them is left`() {
+        val one = FitWriter().apply { define(0, 20, recordFields); message(0x00, *recordBytes) }.file()
+        val junk = byteArrayOf(1, 2, 3)
+        val after = Fit.strip(one + one + junk)
+        assertEquals(one.size * 2 + 3, after.size)
+        val first = after.copyOfRange(0, one.size)
+        val second = after.copyOfRange(one.size, one.size * 2)
+        assertArrayEquals(first, second)
+        assertArrayEquals(Fit.strip(one), first)
+        assertTrue(crcOk(first))
+        assertArrayEquals(junk, after.copyOfRange(one.size * 2, after.size))
+        // twelve or more bytes that are not a FIT file's are left as well
+        val longJunk = ByteArray(20) { 7 }
+        assertArrayEquals(longJunk, Fit.strip(one + longJunk).copyOfRange(one.size, one.size + 20))
+    }
+
+    @Test
+    fun `an old file with a twelve-byte header is read`() {
+        val modern = FitWriter().apply { define(0, 20, recordFields); message(0x00, *recordBytes) }.file()
+        // the same file without the header's own checksum, as the first FIT devices wrote it
+        val old = ByteArray(modern.size - 2)
+        modern.copyInto(old, 0, 0, 12)
+        modern.copyInto(old, 12, 14, modern.size)
+        old[0] = 12
+        val after = Fit.strip(old)
+        assertEquals(List(4) { 0xFF }, lastMessage(after, 16).takeLast(4))
+        assertEquals(listOf(1, 2, 3, 4), lastMessage(after, 16).take(4))
+        assertTrue(crcOk(after))
+    }
+
+    @Test
+    fun `a file whose header claims more than is there is refused, however much it claims`() {
+        val file = FitWriter().apply { define(0, 20, recordFields); message(0x00, *recordBytes) }.file()
+        for (claimed in listOf(byteArrayOf(-1, -1, -1, 0x7F), byteArrayOf(-1, -1, -1, -1), byteArrayOf(0x40, 0, 0, 0))) {
+            val bad = file.copyOf()
+            claimed.copyInto(bad, 4)
+            try {
+                Fit.strip(bad)
+                fail("a file shorter than it says should not be read")
+            } catch (e: TrackFileException) {
+                assertTrue(e.message!!.contains("not sent"))
+            }
+        }
+    }
+
     // ---- GPX and TCX ----
 
     private val gpx = """<?xml version="1.0"?><gpx xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"><trk><name>Ride</name><trkseg>
@@ -156,6 +268,52 @@ class TrackFilesTest {
         assertTrue(out.contains("<gpxtpx:atemp>21</gpxtpx:atemp>"))
         assertTrue(out.contains("<ele>12</ele><time>2025-08-11T10:00:00Z</time>"))
         assertTrue(out.contains("<name>Ride</name>"))
+    }
+
+    private fun point(extension: String) = "<gpx><trk><trkseg><trkpt lat=\"44.3\" lon=\"-68.2\"><ele>12</ele><time>2025-08-11T10:00:00Z</time><extensions>$extension</extensions></trkpt></trkseg></trk></gpx>"
+
+    @Test
+    fun `health values come out of a GPX file however the app that wrote it spelled them`() {
+        val spelled = listOf(
+            "<gpxpx:PowerExtension><gpxpx:PowerInWatts>777</gpxpx:PowerInWatts></gpxpx:PowerExtension>",
+            "<gpxtpx:hr><![CDATA[777]]></gpxtpx:hr>",
+            "<gpxtpx:hr><!-- c -->777</gpxtpx:hr>",
+            "<gpxtpx:hr><!-- </gpxtpx:hr> -->777</gpxtpx:hr>",
+            "<gpxdata:bikepower>777</gpxdata:bikepower>",
+            "<gpxdata:cadence>777</gpxdata:cadence>",
+            "<ns3:hr>777</ns3:hr>",
+            "<HR>777</HR>",
+            "<gpxtpx:Hr >777</gpxtpx:hr >",
+            "<gpxtpx:hr unit=\"bpm\">777</gpxtpx:hr>",
+            "<gpxtpx:hr>\n  777\n</gpxtpx:hr>",
+            "<heartrate>777</heartrate><watts>777</watts><pwr>777</pwr>",
+            "<power><value>777</value></power>",
+        )
+        for (one in spelled) {
+            val out = Gpx.strip(point(one))
+            assertFalse("left in: $one -> $out", out.contains("777"))
+            assertTrue(out, out.contains("<ele>12</ele><time>2025-08-11T10:00:00Z</time><extensions>"))
+            assertTrue(out, out.endsWith("</extensions></trkpt></trkseg></trk></gpx>"))
+        }
+        assertEquals(point("<a>1</a><b>2</b>"), Gpx.strip(point("<a>1</a><gpxtpx:hr/><gpxtpx:cad /><power unit=\"W\"/><b>2</b>")))
+    }
+
+    @Test
+    fun `what only looks like a health value stays in a GPX file`() {
+        for (kept in listOf(
+            "<hr-zone>3</hr-zone>",
+            "<hr-zone/>",
+            "<gpxtpx:atemp>21</gpxtpx:atemp>",
+            "<powerline>yes</powerline>",
+            "<cadet>1</cadet>",
+            "<shr>1</shr>",
+            "<desc><![CDATA[Up the hill<hr>and down]]></desc>",
+            "<!-- <hr> is not used here -->",
+        )) {
+            assertEquals(point(kept), Gpx.strip(point(kept)))
+        }
+        // a tag that is never closed is no element: it goes, and nothing after it is lost
+        assertEquals(point("<b>2</b>"), Gpx.strip(point("<hr><b>2</b>")))
     }
 
     private val tcx = """<?xml version="1.0" encoding="UTF-8"?>
@@ -234,9 +392,34 @@ class TrackFilesTest {
         val t = TrackFiles.prepare(TrackKind.TCX, "ride.tcx", tcx.toByteArray(), keepHealth = false)
         assertEquals("ride.gpx", t.fileName)
         assertEquals("gpx", t.hint)
+        assertFalse(String(t.bytes).contains("hr"))
+        assertFalse(String(t.bytes).contains("cad"))
+        assertFalse(String(t.bytes).contains(">140<"))
+        assertTrue(String(t.bytes).contains("<trkpt lat=\"44.3\" lon=\"-68.2\"><ele>12.5</ele>"))
+        assertTrue(String(TrackFiles.prepare(TrackKind.TCX, "ride.tcx", tcx.toByteArray(), keepHealth = true).bytes).contains("<gpxtpx:hr>140</gpxtpx:hr>"))
         val fit = FitWriter().apply { define(0, 20, recordFields); message(0, *recordBytes) }.file()
-        assertEquals("fit", TrackFiles.prepare(TrackKind.FIT, "1_ACTIVITY.fit", fit, keepHealth = false).hint)
+        val stripped = TrackFiles.prepare(TrackKind.FIT, "1_ACTIVITY.fit", fit, keepHealth = false)
+        assertEquals("fit", stripped.hint)
+        assertEquals("1_ACTIVITY.fit", stripped.fileName)
+        assertEquals(fit.size, stripped.bytes.size)
+        assertFalse(fit.contentEquals(stripped.bytes))
+        // the time and the place as they were; heart rate, cadence and power FIT's "no value"; the checksum made again
+        assertEquals(listOf(1, 2, 3, 4, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01, 0xFF, 0xFF, 0xFF, 0xFF), lastMessage(stripped.bytes, 16))
+        assertTrue(crcOk(stripped.bytes))
         assertArrayEquals(fit, TrackFiles.prepare(TrackKind.FIT, "1_ACTIVITY.fit", fit, keepHealth = true).bytes)
+        // a file with no name of its own is given one
+        assertEquals("route.fit", TrackFiles.prepare(TrackKind.FIT, ".fit", fit, keepHealth = true).fileName)
+    }
+
+    @Test
+    fun `a file health data cannot be taken out of is not made ready at all`() {
+        val fit = FitWriter().apply { define(0, 20, recordFields); message(0, *recordBytes) }.file()
+        try {
+            TrackFiles.prepare(TrackKind.FIT, "cut.fit", fit.copyOf(fit.size - 5), keepHealth = false)
+            fail("a damaged file should not be sent with its heart rate in it")
+        } catch (e: TrackFileException) {
+            // as expected
+        }
     }
 
     // ---- Garmin's answers ----
@@ -255,7 +438,7 @@ class TrackFilesTest {
     }
 
     @Test
-    fun `Garmin's list of outings is read in either of its shapes`() {
+    fun `Garmin's list of activities is read in either of its shapes`() {
         val list = TrackFiles.garminActivities(
             """[{"activityId":17000000001,"activityName":"Bar Harbor Cycling","startTimeLocal":"2025-08-12 09:15:02","activityType":{"typeKey":"road_biking"},"distance":37650.5,"duration":5400.0,"hasPolyline":true},
                 {"activityId":17000000002,"activityName":null,"startTimeLocal":"2025-08-12 18:00:00","activityType":{"typeKey":"strength_training"},"distance":0.0,"hasPolyline":false},
@@ -291,7 +474,7 @@ class TrackFilesTest {
     }
 
     @Test
-    fun `an outing already sent or set aside, or with no route, is not offered again`() {
+    fun `an activity already sent or set aside, or with no route, is not offered again`() {
         val a = GarminActivity("1", "Walk", "2025-08-12", "2025-08-12T09:15", "hiking", "Hiking", 1000.0, 600.0, true)
         val b = a.copy(id = "2", start = "2025-08-13T09:15", day = "2025-08-13")
         val indoor = a.copy(id = "3", hasTrack = false)
@@ -304,7 +487,7 @@ class TrackFilesTest {
     }
 
     @Test
-    fun `the trip an outing's day falls on is suggested`() {
+    fun `the trip an activity's day falls on is suggested`() {
         val trips = listOf(Trip("t2", "Acadia", "2025-08-10", "2025-08-16"), Trip("t1", "Spring", "2025-04-01", "2025-04-05"), Trip("t0", "Undated", "", ""))
         assertEquals("t2", TrackFiles.tripFor(trips, "2025-08-16")?.id)
         assertEquals("t1", TrackFiles.tripFor(trips, "2025-04-01")?.id)
@@ -312,13 +495,16 @@ class TrackFilesTest {
     }
 
     @Test
-    fun `an outing is described in a line, in miles as on the website`() {
+    fun `an activity is described in a line, in miles as on the website`() {
         assertEquals("23.4 mi", TrackFiles.miles(37650.5))
         assertEquals("1.00 mi", TrackFiles.miles(1609.344))
         val a = GarminActivity("1", "Ride", "2025-08-12", "2025-08-12T09:15", "road_biking", "Road biking", 37650.5, 5400.0, true)
-        assertEquals("Tuesday 12 August 2025 · 09:15 · Road biking · 23.4 mi", TrackFiles.line(a))
-        assertEquals("Tuesday 12 August 2025 · 09:15 · Road biking", TrackFiles.line(a.copy(distanceM = 0.0)))
+        assertEquals("Tue, Aug 12, 2025 · 9:15 AM · Road biking · 23.4 mi", TrackFiles.line(a))
+        assertEquals("Tue, Aug 12, 2025 · 9:15 AM · Road biking", TrackFiles.line(a.copy(distanceM = 0.0)))
+        assertEquals("Tue, Aug 12, 2025 · 3:04 PM · Road biking", TrackFiles.line(a.copy(start = "2025-08-12T15:04", distanceM = null)))
+        assertEquals("Activity", TrackFiles.kindLabel(""))
     }
+
     // ---- The album's answers ----
 
     @Test
@@ -338,6 +524,10 @@ class TrackFilesTest {
         assertFalse(failed.added)
         assertFalse(failed.read)
         assertEquals("Only the family member who made this, or an admin, can change it.", failed.message)
-        assertEquals("The import did not finish.", TrackFiles.outcome(ImportState("cancelled", null, null))!!.message)
+        assertEquals("The album could not finish reading the file.", TrackFiles.outcome(ImportState("cancelled", null, null))!!.message)
+        // finished without saying what it made: read, so not sent again
+        val quiet = TrackFiles.outcome(ImportState("completed", null, null))!!
+        assertTrue(quiet.read)
+        assertEquals("The album has finished reading the file. Open the trip to see what was added.", quiet.message)
     }
 }

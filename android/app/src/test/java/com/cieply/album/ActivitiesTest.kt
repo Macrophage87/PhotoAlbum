@@ -81,7 +81,7 @@ class ActivitiesTest {
         assertNull(s.tracks[1].activityId)
         assertEquals("Morning walk · 1,204 points · 3.10 mi", ActivityText.importedLine(s.tracks[0]))
         assertEquals("Google trace · 30 points", ActivityText.importedLine(s.tracks[1]))
-        assertEquals("GPX · 2,408 points read · 2 tracks added", ActivityText.importHeadline(s))
+        assertEquals("GPX · 2,408 points read · 2 routes added", ActivityText.importHeadline(s))
         assertEquals(listOf("One track had no times"), s.skipped)
         val failed = ActivityJson.importState("""{"state":"failed","summary":null,"error":"Could not tell what kind of file it is."}""")
         assertTrue(failed.finished)
@@ -102,7 +102,9 @@ class ActivitiesTest {
 
     @Test
     fun `only files the album is known not to read are stopped before sending`() {
-        assertNotNull(ActivityText.fileProblem("ride.tcx"))
+        // a TCX file is made into GPX on the phone (TrackFiles.prepare), so it is no longer turned away
+        assertNull(ActivityText.fileProblem("ride.tcx"))
+        assertNotNull(ActivityText.fileProblem("places.KML"))
         assertNotNull(ActivityText.fileProblem("IMG_1.JPG"))
         assertNull(ActivityText.fileProblem("walk.gpx"))
         assertNull(ActivityText.fileProblem("ride.FIT"))

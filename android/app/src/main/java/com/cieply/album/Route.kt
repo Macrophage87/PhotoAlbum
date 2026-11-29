@@ -11,9 +11,9 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /*
- * The arithmetic of recording an outing's route, kept apart from Android so it is tested on the build machine: the
+ * The arithmetic of recording an activity's route, kept apart from Android so it is tested on the build machine: the
  * file the points are written to as they come, which fixes are kept, how far and how long, and the GPX file the
- * album's track import reads.
+ * album's route import reads.
  */
 
 /** One position from the phone: when (ms since 1970), where, how high (metres) and how sure (metres), where known. */
@@ -35,6 +35,11 @@ data class Recorded(
     /** When the current stretch began, while it is recording; null while paused or stopped. */
     val runningSince: Long?,
     val endedAt: Long?,
+    /**
+     * The time of the last thing the file says: the moment a recording cut short (the phone stopped the app) is
+     * known to have still been going.
+     */
+    val lastAt: Long = startedAt,
 ) {
     val points: Int get() = segments.sumOf { it.size }
     val distanceM: Double get() = Route.distanceM(segments)
@@ -178,7 +183,7 @@ object Route {
             if (startedAt != null) lastAt = max(lastAt, t)
         }
         val began = startedAt ?: return null
-        return Recorded(state, began, segments.filter { it.isNotEmpty() }, activeMs, runningSince, endedAt ?: if (state == RecordingState.STOPPED) lastAt else null)
+        return Recorded(state, began, segments.filter { it.isNotEmpty() }, activeMs, runningSince, endedAt ?: if (state == RecordingState.STOPPED) lastAt else null, max(lastAt, began))
     }
 
     private val gpxTime: DateTimeFormatter = DateTimeFormatter.ISO_INSTANT
@@ -255,10 +260,10 @@ object Route {
         }
     }
 
-    /** A first title for the activity the route becomes: its kind and its day, like "Bike ride on 29 Nov". */
+    /** A first title for the activity the route becomes: its kind and its day, like "Bike ride on Nov 29". */
     fun title(kindLabel: String?, startMs: Long, zone: ZoneId): String {
-        val day = Instant.ofEpochMilli(startMs).atZone(zone).format(DateTimeFormatter.ofPattern("d MMM", Locale.US))
-        return "${kindLabel ?: "Outing"} on $day"
+        val day = Instant.ofEpochMilli(startMs).atZone(zone).format(DateTimeFormatter.ofPattern("MMM d", Locale.US))
+        return "${kindLabel ?: "Activity"} on $day"
     }
 
     /** The file the album is sent: named for the day and time it began, which the album shows nowhere but its import. */

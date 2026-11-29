@@ -202,4 +202,94 @@ describe("arranging from the app", () => {
     expect(said.warnings.length).toBeGreaterThan(0);
     expect((await (await widening(req("/x", token, { kind: "trip", slug: "coast", photoIds: [mine] }))).json()).warnings).toEqual([]);
   });
+
+  const version = async (id: string) => (await db.photo.findUniqueOrThrow({ where: { id } })).imageVersion;
+
+  it("has no trip to arrange once it is being deleted, for its maker or an admin", async () => {
+    await db.trip.update({ where: { id: tripId }, data: { deletingAt: new Date(), coverPhotoId: mine } });
+    for (const who of [token, adminToken]) {
+      expect((await settings(req("/api/v1/album/arrange?kind=trip&slug=coast", who))).status).toBe(404);
+      expect((await save(req("/api/v1/album/arrange", who, { kind: "trip", slug: "coast", title: "Still here" }))).status).toBe(404);
+      expect((await address(req("/x", who, { kind: "trip", slug: "coast", address: "elsewhere" }))).status).toBe(404);
+      expect((await covers(req("/x?kind=trip&slug=coast", who))).status).toBe(404);
+      expect((await cover(req("/x", who, { kind: "trip", slug: "coast", photoId: early }))).status).toBe(404);
+      expect((await cover(req("/x", who, { kind: "trip", slug: "coast", photoId: null }))).status).toBe(404);
+      expect((await remove(req("/x", who, { kind: "trip", slug: "coast", photoIds: [mine] }))).status).toBe(404);
+      expect((await candidates(req("/x?kind=trip&slug=coast", who))).status).toBe(404);
+      expect((await widening(req("/x", who, { kind: "trip", slug: "coast", photoIds: [theirs] }))).status).toBe(404);
+    }
+    // Deleting it a second time is not offered either: it is already on its way.
+    expect((await destroy(req("/x", adminToken, { kind: "trip", slug: "coast" }))).status).toBe(404);
+    // Nothing above changed it.
+    expect(await db.trip.findUniqueOrThrow({ where: { id: tripId } })).toMatchObject({ title: "Coast", slug: "coast", coverPhotoId: mine });
+    expect((await db.photo.findUniqueOrThrow({ where: { id: mine } })).tripId).toBe(tripId);
+  });
+
+  it("lets a trip's maker take off somebody else's photo, and anybody else only their own", async () => {
+    const samsOnTrip = (await photo({ uploaderId: otherId, tripId })).id;
+    const activityId = (await db.activity.create({ data: { tripId, title: "Walk", type: "HIKE", startTime: new Date("2025-08-11T08:00:00Z"), endTime: new Date("2025-08-11T10:00:00Z") } })).id;
+    await db.photo.update({ where: { id: samsOnTrip }, data: { activityId, activitySetById: otherId } });
+    // Sam, who did not make the trip: his own comes off, Pat's does not.
+    expect(await (await remove(req("/x", otherToken, { kind: "trip", slug: "coast", photoIds: [samsOnTrip, mine] }))).json()).toEqual({ removed: 1, notYours: 1 });
+    expect(await db.photo.findUniqueOrThrow({ where: { id: samsOnTrip } })).toMatchObject({ tripId: null, activityId: null, activitySetById: null });
+    expect((await db.photo.findUniqueOrThrow({ where: { id: mine } })).tripId).toBe(tripId);
+    // Pat, who made it, takes off another of Sam's.
+    const another = (await photo({ uploaderId: otherId, tripId })).id;
+    expect(await (await remove(req("/x", token, { kind: "trip", slug: "coast", photoIds: [another] }))).json()).toEqual({ removed: 1, notYours: 0 });
+    expect((await db.photo.findUniqueOrThrow({ where: { id: another } })).tripId).toBeNull();
+    // One that is on no trip, or on another, is not counted as taken off.
+    expect(await (await remove(req("/x", token, { kind: "trip", slug: "coast", photoIds: [theirs] }))).json()).toEqual({ removed: 0, notYours: 0 });
+    expect(await db.photo.count()).toBe(5);
+  });
+
+  it("forgets a trip's cover when that photo is taken off it, and keeps it otherwise", async () => {
+    await db.trip.update({ where: { id: tripId }, data: { coverPhotoId: mine } });
+    await remove(req("/x", token, { kind: "trip", slug: "coast", photoIds: [early] }));
+    expect((await db.trip.findUniqueOrThrow({ where: { id: tripId } })).coverPhotoId).toBe(mine);
+    await remove(req("/x", token, { kind: "trip", slug: "coast", photoIds: [mine] }));
+    expect((await db.trip.findUniqueOrThrow({ where: { id: tripId } })).coverPhotoId).toBeNull();
+  });
+
+  it("counts only what was really in a collection as taken out, and leaves any other photo untouched", async () => {
+    const outside = (await photo({})).id;
+    const before = { outside: await version(outside), mine: await version(mine) };
+    expect(await (await remove(req("/x", token, { kind: "collection", slug: "best", photoIds: [outside] }))).json()).toEqual({ removed: 0, notYours: 0 });
+    expect(await version(outside)).toBe(before.outside);
+    expect(await (await remove(req("/x", token, { kind: "collection", slug: "best", photoIds: [outside, mine, "no-such-photo"] }))).json()).toEqual({ removed: 1, notYours: 0 });
+    expect(await version(outside)).toBe(before.outside);
+    // What did leave it has a new address, since who may fetch it can have changed.
+    expect(await version(mine)).toBeGreaterThan(before.mine);
+    expect(await db.collectionItem.count({ where: { collectionId } })).toBe(2);
+    // Taking the same one out again takes nothing.
+    const after = await version(mine);
+    expect(await (await remove(req("/x", token, { kind: "collection", slug: "best", photoIds: [mine] }))).json()).toEqual({ removed: 0, notYours: 0 });
+    expect(await version(mine)).toBe(after);
+  });
+
+  it("deletes a trip's activities and routes with it, and gives a deleted collection's photos new addresses", async () => {
+    const track = await db.track.create({ data: { tripId, uploaderId: userId, source: "GPX", name: "Walk", startTime: new Date("2025-08-11T08:00:00Z"), endTime: new Date("2025-08-11T10:00:00Z"), pointCount: 2, minLat: 0, maxLat: 1, minLng: 0, maxLng: 1, simplified: [], pointsBlob: Buffer.from([1]), stats: { create: { distanceM: 10, movingTimeS: 5, elapsedTimeS: 6 } } } });
+    const activity = await db.activity.create({ data: { tripId, trackId: track.id, title: "Walk", type: "HIKE", startTime: track.startTime, endTime: track.endTime } });
+    await db.photo.update({ where: { id: early }, data: { activityId: activity.id } });
+    const before = { mine: await version(mine), theirs: await version(theirs) };
+    const loose = (await photo({})).id;
+    const looseBefore = await version(loose);
+
+    expect(await (await destroy(req("/x", adminToken, { kind: "trip", slug: "coast" }))).json()).toEqual({ done: "done" });
+    expect(await db.trip.count({ where: { id: tripId } })).toBe(0);
+    expect(await db.activity.count()).toBe(0);
+    expect(await db.track.count()).toBe(0);
+    expect(await db.trackStats.count()).toBe(0);
+    expect(await db.photo.findUniqueOrThrow({ where: { id: early } })).toMatchObject({ tripId: null, activityId: null });
+    // Still in the collection they were in.
+    expect(await db.collectionItem.count({ where: { collectionId } })).toBe(3);
+
+    const midway = { mine: await version(mine), theirs: await version(theirs) };
+    expect(midway.mine).toBeGreaterThanOrEqual(before.mine);
+    expect(await (await destroy(req("/x", adminToken, { kind: "collection", slug: "best" }))).json()).toEqual({ done: "done" });
+    expect(await version(mine)).toBeGreaterThan(midway.mine);
+    expect(await version(theirs)).toBeGreaterThan(midway.theirs);
+    expect(await version(loose)).toBe(looseBefore);
+    expect(await db.collectionItem.count()).toBe(0);
+    expect(await db.photo.count()).toBe(4);
+  });
 });

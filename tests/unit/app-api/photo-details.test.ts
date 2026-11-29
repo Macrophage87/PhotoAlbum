@@ -112,4 +112,83 @@ describe("one photo from the app", () => {
     expect(await db.photo.findUniqueOrThrow({ where: { id: photoId } })).toMatchObject({ trashedById: otherId, trashReason: "DUPLICATE", trashNote: "same as the next" });
     expect((await trash(req("/api/v1/album/photos/nothing/trash", token, { reason: "BLURRY" }), ctx("nothing"))).status).toBe(404);
   });
+
+  const details = async (who = token) => (await (await GET(req(`/api/v1/album/photos/${photoId}`, who), ctx(photoId))).json()).photo;
+
+  it("keeps who trashed it first, and why, when a second member trashes it again", async () => {
+    await trash(req(`/api/v1/album/photos/${photoId}/trash`, otherToken, { reason: "DUPLICATE", note: "same as the next" }), ctx(photoId));
+    const first = await db.photo.findUniqueOrThrow({ where: { id: photoId } });
+    const again = await trash(req(`/api/v1/album/photos/${photoId}/trash`, token, { reason: "BLURRY" }), ctx(photoId));
+    expect(again.status).toBe(200);
+    expect((await again.json()).photo).toMatchObject({ trashed: true, canTrash: false });
+    const after = await db.photo.findUniqueOrThrow({ where: { id: photoId } });
+    expect(after).toMatchObject({ trashedById: otherId, trashReason: "DUPLICATE", trashNote: "same as the next" });
+    expect(after.trashedAt).toEqual(first.trashedAt);
+  });
+
+  it("still describes an item in the trash to a member, with nothing to save and no second trip to the trash", async () => {
+    await db.photo.update({ where: { id: photoId }, data: { trashedAt: new Date(), trashedById: otherId, trashReason: "BLURRY" } });
+    const res = await GET(req(`/api/v1/album/photos/${photoId}`, token), ctx(photoId));
+    expect(res.status).toBe(200);
+    expect((await res.json()).photo).toMatchObject({ id: photoId, trashed: true, canTrash: false, save: null, caption: "Lunch", canEdit: true, trip: { slug: "coast" } });
+  });
+
+  // As it is today: the trash does not lock an item's heart or its words, so what is restored comes back as it was left.
+  it("still takes a heart and a caption while it is in the trash", async () => {
+    await db.photo.update({ where: { id: photoId }, data: { trashedAt: new Date(), trashedById: otherId, trashReason: "BLURRY" } });
+    const hearted = await favourite(req(`/api/v1/album/photos/${photoId}/favourite`, otherToken, { on: true }), ctx(photoId));
+    expect(hearted.status).toBe(200);
+    expect((await hearted.json()).favourite).toEqual({ mine: true, count: 1 });
+    const saved = await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch, before the rain" }), ctx(photoId));
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).photo).toMatchObject({ caption: "Lunch, before the rain", trashed: true });
+    expect((await POST(req(`/api/v1/album/photos/${photoId}`, otherToken, { caption: "Not mine" }), ctx(photoId))).status).toBe(403);
+    // Still in the trash, by whoever put it there.
+    expect(await db.photo.findUniqueOrThrow({ where: { id: photoId } })).toMatchObject({ trashedById: otherId, trashReason: "BLURRY", caption: "Lunch, before the rain" });
+  });
+
+  it("names no trip for an item whose trip is being deleted", async () => {
+    await db.trip.update({ where: { slug: "coast" }, data: { deletingAt: new Date() } });
+    const photo = await details();
+    expect(photo.trip).toBeNull();
+    expect(photo).toMatchObject({ id: photoId, caption: "Lunch", trashed: false });
+  });
+
+  it("offers nothing to save until the item is finished, or for anything but a photo", async () => {
+    for (const status of ["PENDING", "PROCESSING", "FAILED"] as const) {
+      await db.photo.update({ where: { id: photoId }, data: { status } });
+      expect((await details()).save, status).toBeNull();
+    }
+    await db.photo.update({ where: { id: photoId }, data: { status: "READY", kind: "VIDEO" } });
+    expect((await details()).save).toBeNull();
+    await db.photo.update({ where: { id: photoId }, data: { kind: "PHOTO" } });
+    expect((await details()).save).not.toBeNull();
+  });
+
+  it("keeps the helper's members-only title apart from the item's own, and never saves it as the item's own", async () => {
+    await db.photo.update({ where: { id: photoId }, data: { membersTitle: "Aunt Mabel on the dock", annotationMembersOnly: true } });
+    // No title of its own: the helper's is a suggestion, to show and to hint with, not the title.
+    expect(await details()).toMatchObject({ title: null, suggestedTitle: "Aunt Mabel on the dock" });
+
+    // An app that filled its box with the suggestion and sends it back untouched has changed nothing.
+    await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch", title: "  Aunt Mabel on the dock " }), ctx(photoId));
+    expect(await db.photo.findUniqueOrThrow({ where: { id: photoId } })).toMatchObject({ title: null, titleByHelper: null, membersTitle: "Aunt Mabel on the dock" });
+    expect(await details()).toMatchObject({ title: null, suggestedTitle: "Aunt Mabel on the dock" });
+
+    // Words of the member's own are the title, and there is nothing left to suggest.
+    const saved = (await (await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch", title: "On the dock" }), ctx(photoId))).json()).photo;
+    expect(saved).toMatchObject({ title: "On the dock", suggestedTitle: null });
+    expect(await db.photo.findUniqueOrThrow({ where: { id: photoId } })).toMatchObject({ title: "On the dock", titleByHelper: false });
+
+    // With a title of its own, typing the same words as the helper's is a member's choice like any other.
+    await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch", title: "Aunt Mabel on the dock" }), ctx(photoId));
+    expect((await db.photo.findUniqueOrThrow({ where: { id: photoId } })).title).toBe("Aunt Mabel on the dock");
+
+    // Cleared, the suggestion is offered again.
+    await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch", title: "" }), ctx(photoId));
+    expect(await details()).toMatchObject({ title: null, suggestedTitle: "Aunt Mabel on the dock" });
+    // An item with neither has neither.
+    await db.photo.update({ where: { id: photoId }, data: { membersTitle: null } });
+    expect(await details()).toMatchObject({ title: null, suggestedTitle: null });
+  });
 });

@@ -27,7 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /*
- * Android's battery saving can pause the app in the background: sending then stops until the app is opened again,
+ * Android's battery saving can pause the app in the background: adding photos then stops until the app is opened again,
  * and a slideshow on the television can stop with the phone's screen. Samsung's Galaxy phones add their own
  * "sleeping apps" on top. The app cannot change any of this itself; it can say so plainly and open the right page.
  * It never asks Android's "stop optimising this app?" question directly, which Google Play allows only to a few
@@ -72,9 +72,9 @@ internal fun BatteryNote() {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Battery saving", fontWeight = FontWeight.Bold)
             if (unrestricted) {
-                Text("Android is letting this app run in the background, so sending and slideshows on the television carry on with the screen off.", color = Good)
+                Text("Android is letting this app run in the background, so adding photos and slideshows on the television carry on with the screen off.", color = Good)
             } else {
-                Text("To save battery, Android may pause this app in the background. Photos then wait to be sent until you open the app, and a slideshow on the television may stop when the phone's screen goes off.")
+                Text("To save battery, Android may pause this app in the background. Photos then wait to be added to the album until you open the app, and a slideshow on the television may stop when the phone's screen goes off.")
                 Text("To stop that, let the app use the battery without limits.")
             }
             if (Battery.samsung) {
@@ -90,7 +90,7 @@ internal fun BatteryNote() {
             }
             if (!unrestricted) {
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { open(Battery.optimisationList()) }) { Text("Open Android's battery list") }
-                Text("In that list, choose All apps, find Family Album and choose Don't optimise.", style = MaterialTheme.typography.bodySmall)
+                Text("In that list, choose All apps, find Family Album and choose Don't optimize.", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

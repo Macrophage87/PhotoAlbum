@@ -69,7 +69,7 @@ class ExploreTest {
         val c = FilterChoices(listOf(Who("p1", "Ada", false), Who("p2", "Ben", false)), listOf(Choice("u1", "Pat")), listOf(2024))
         assertEquals("", Exploring.filterLine(BrowseFilter(words = "tide"), c))
         assertEquals("Showing photos and videos with Ada and Ben, from 2024.", Exploring.filterLine(BrowseFilter(people = setOf("p2", "p1"), year = 2024), c))
-        assertEquals("Showing clips sent by Pat.", Exploring.filterLine(BrowseFilter(kind = "VIDEO", uploader = "u1"), c))
+        assertEquals("Showing videos added by Pat.", Exploring.filterLine(BrowseFilter(kind = "VIDEO", uploader = "u1"), c))
     }
 
     @Test

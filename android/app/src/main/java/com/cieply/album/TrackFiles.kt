@@ -8,13 +8,14 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.zip.ZipInputStream
 
 /*
- * The plain logic behind sending tracks to the album: what kind of file one is, Garmin's answers read, and what the
+ * The plain logic behind sending route files to the album: what kind of file one is, Garmin's answers read, and what the
  * file is turned into before it leaves the phone. Nothing here touches Android, so it is all tested on the build
  * machine (TrackFilesTest).
  */
@@ -34,7 +35,7 @@ data class ImportOutcome(val added: Boolean, val message: String, val read: Bool
 /** A file could not be read or made ready. The message is written to be shown as it is. */
 class TrackFileException(message: String) : Exception(message)
 
-/** One outing as Garmin lists it, reduced to what the "Outings to file" list shows and what sending it needs. */
+/** One activity as Garmin lists it, reduced to what the "Garmin activities to add" list shows and what sending it needs. */
 data class GarminActivity(
     val id: String,
     val name: String,
@@ -51,8 +52,11 @@ data class GarminActivity(
 )
 
 object TrackFiles {
-    /** More than any real outing's file; a ZIP that unpacks to more than this is not one of Garmin's. */
-    const val MOST_BYTES = 64L * 1024 * 1024
+    /**
+     * More than any real activity's file (a day-long ride recorded every second is a few megabytes); a ZIP that
+     * unpacks to more than this is not one of Garmin's. Kept low because the file is held in memory while it is read.
+     */
+    const val MOST_BYTES = 20L * 1024 * 1024
 
     // ---- What a file is ----
 
@@ -84,7 +88,7 @@ object TrackFiles {
     fun isZip(head: ByteArray): Boolean = head.size >= 4 && head[0] == 0x50.toByte() && head[1] == 0x4B.toByte() && head[2] == 0x03.toByte() && head[3] == 0x04.toByte()
 
     /**
-     * The track file inside one of Garmin's downloads, which is a ZIP holding the outing's original file (a FIT for
+     * The track file inside one of Garmin's downloads, which is a ZIP holding the activity's original file (a FIT for
      * anything a watch recorded). Null when there is none.
      */
     fun unzipTrack(zip: ByteArray): Pair<String, ByteArray>? {
@@ -99,7 +103,7 @@ object TrackFiles {
         }
     }
 
-    /** All of a file, up to the most any outing's file could be. */
+    /** All of a file, up to the most any activity's file could be. */
     fun readAll(input: java.io.InputStream): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(64 * 1024)
@@ -108,7 +112,7 @@ object TrackFiles {
             val n = input.read(buffer)
             if (n < 0) break
             total += n
-            if (total > MOST_BYTES) throw TrackFileException("This file is far larger than any outing's, so it was not opened.")
+            if (total > MOST_BYTES) throw TrackFileException("This file is far larger than any activity's route file, so it was not opened.")
             out.write(buffer, 0, n)
         }
         return out.toByteArray()
@@ -120,7 +124,7 @@ object TrackFiles {
      * went. A file they cannot be taken out of is not sent at all, rather than sent with them.
      */
     fun prepare(kind: TrackKind, name: String, bytes: ByteArray, keepHealth: Boolean): PreparedTrack {
-        val base = name.substringBeforeLast('.').ifBlank { "track" }
+        val base = name.substringBeforeLast('.').ifBlank { "route" }
         return when (kind) {
             TrackKind.FIT -> PreparedTrack("$base.fit", if (keepHealth) bytes else Fit.strip(bytes), "fit")
             TrackKind.GPX -> {
@@ -137,8 +141,10 @@ object TrackFiles {
     fun outcome(state: ImportState): ImportOutcome? {
         if (!state.finished) return null
         val summary = state.summary
-        if (state.state != "completed" || summary == null) return ImportOutcome(false, state.error ?: "The import did not finish.", read = false)
-        val added = summary.tracks.map { t -> t.name.ifBlank { "A track" } + (if (t.distanceM > 0) " (${miles(t.distanceM)})" else "") }
+        if (state.state != "completed") return ImportOutcome(false, state.error ?: "The album could not finish reading the file.", read = false)
+        // Finished, but without saying what it made: the file was read, so it is not sent again.
+        if (summary == null) return ImportOutcome(true, "The album has finished reading the file. Open the trip to see what was added.")
+        val added = summary.tracks.map { t -> t.name.ifBlank { "A route" } + (if (t.distanceM > 0) " (${miles(t.distanceM)})" else "") }
         val line = buildList {
             if (added.isNotEmpty()) add("Added to the trip: " + added.joinToString(", ") + ".")
             addAll(summary.skipped.filter { it.isNotBlank() })
@@ -148,20 +154,20 @@ object TrackFiles {
 
     // ---- Not offering the same thing twice ----
 
-    /** What marks a Garmin outing as sent or set aside, so it is not offered again. */
+    /** What marks a Garmin activity as sent or set aside, so it is not offered again. */
     fun garminKey(id: String): String = "garmin:$id"
 
     /** What marks a shared file as sent: its contents, so the same file under another name is still recognised. */
     fun fileKey(bytes: ByteArray): String =
         "file:" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    /** The outings still to offer: not already sent or set aside, not without a route, newest first, each once. */
+    /** The activities still to offer: not already sent or set aside, not without a route, newest first, each once. */
     fun toFile(all: List<GarminActivity>, handled: Set<String>): List<GarminActivity> =
         all.filter { garminKey(it.id) !in handled && it.hasTrack != false }
             .distinctBy { it.id }
             .sortedByDescending { it.start }
 
-    /** The trip whose days the outing's day falls on, to suggest first; the newest when several do. Null when none does. */
+    /** The trip whose days the activity's day falls on, to suggest first; the newest when several do. Null when none does. */
     fun tripFor(trips: List<Trip>, day: String): Trip? =
         trips.filter { it.startDate.isNotEmpty() && it.endDate.isNotEmpty() && it.startDate <= day && day <= it.endDate }
             .maxByOrNull { it.startDate }
@@ -184,7 +190,7 @@ object TrackFiles {
     }
 
     /**
-     * Garmin's list of recent outings. The field names are those Garmin Connect's activity list has long used
+     * Garmin's list of recent activities. The field names are those Garmin Connect's activity list has long used
      * (activityId, activityName, startTimeLocal, activityType.typeKey, distance in metres, duration in seconds,
      * hasPolyline). They are NOT yet checked against the Personal API's own answers, so the other shape Garmin uses
      * (summaryId, startTimeInSeconds with startTimeOffsetInSeconds, distanceInMeters, durationInSeconds) is read too,
@@ -240,7 +246,7 @@ object TrackFiles {
     /** "road_biking" as "Road biking". */
     fun kindLabel(typeKey: String): String {
         val words = typeKey.replace(Regex("_v\\d+$"), "").replace('_', ' ').trim().lowercase(Locale.ROOT)
-        return if (words.isEmpty()) "Outing" else words.replaceFirstChar { it.titlecase(Locale.ROOT) }
+        return if (words.isEmpty()) "Activity" else words.replaceFirstChar { it.titlecase(Locale.ROOT) }
     }
 
     /** A distance as the website writes it: miles, to two places under ten miles and one above. */
@@ -249,17 +255,24 @@ object TrackFiles {
         return String.format(Locale.US, if (meters >= 16_093) "%.1f mi" else "%.2f mi", mi)
     }
 
-    /** One outing in a line: its day, its kind and how far. */
+    /** One activity in a line: its day, when it started, its kind and how far ("Tue, Aug 12, 2025 · 9:15 AM · Road biking · 23.4 mi"). */
     fun line(a: GarminActivity): String {
         val day = try {
-            LocalDate.parse(a.day).format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.UK))
+            dayText(LocalDate.parse(a.day))
         } catch (e: Exception) {
             a.day
         }
-        return listOfNotNull(day, a.start.drop(11).takeIf { it.isNotEmpty() }, a.kind, a.distanceM?.takeIf { it > 0 }?.let(::miles)).joinToString(" · ")
+        val time = a.start.drop(11).takeIf { it.isNotEmpty() }?.let {
+            try {
+                timeText(LocalTime.parse(it))
+            } catch (e: Exception) {
+                it
+            }
+        }
+        return listOfNotNull(day, time, a.kind, a.distanceM?.takeIf { it > 0 }?.let(::miles)).joinToString(" · ")
     }
 
-    /** The outings list as it is kept on the phone between fetches, and read back. */
+    /** The activities list as it is kept on the phone between fetches, and read back. */
     fun saveActivities(list: List<GarminActivity>): String = JSONArray().apply {
         for (a in list) {
             put(
@@ -273,33 +286,58 @@ object TrackFiles {
 }
 
 /**
- * Takes heart rate, cadence and power out of a FIT file without changing anything else in it. Each such value is
- * overwritten with FIT's own "no value" for its type, which every FIT reader (the album's included) treats as
+ * Takes heart rate, cadence, power and the like out of a FIT file without changing anything else in it. Each such
+ * value is overwritten with FIT's own "no value" for its type, which every FIT reader (the album's included) treats as
  * missing, and the file's checksum is made again. Messages that are nothing but health data (heart rate variability,
- * heart rate zones, the wearer's profile) have all their fields blanked the same way.
+ * heart rate zones, the wearer's profile) have all their fields blanked the same way, and so do the "developer"
+ * fields that apps on the watch add to any message, since nothing says what those hold.
  */
 object Fit {
-    /** Fields blanked in the messages that also carry the route (by FIT's message and field numbers). */
+    /**
+     * Fields blanked in the messages that also carry the route, by FIT's message and field numbers. The numbers are
+     * those of Garmin's FIT profile (checked against the album's own reader, fit-file-parser); a field has a
+     * different number in each message, so the session's and the lap's lists are not the same.
+     */
     private val FIELDS: Map<Int, Set<Int>> = mapOf(
-        // record: heart_rate, cadence, power, accumulated_power, left_right_balance, torque effectiveness and pedal
-        // smoothness (left, right, combined), fractional_cadence.
-        20 to setOf(3, 4, 7, 29, 30, 43, 44, 45, 46, 47, 53),
-        // session: avg/max heart rate, avg/max cadence, avg/max power, normalized power, training stress score,
-        // intensity factor, left_right_balance, threshold power, total work, times in heart rate, cadence and power
-        // zones, min heart rate, training effect, fractional cadence, torque effectiveness, pedal smoothness.
-        18 to setOf(16, 17, 18, 19, 20, 21, 24, 34, 35, 36, 37, 45, 48, 57, 59, 60, 64, 92, 93, 101, 102, 103, 104, 105, 137),
-        // lap: avg/max heart rate, avg/max cadence, avg/max power, normalized power, total work, zone times, min heart rate.
-        19 to setOf(15, 16, 17, 18, 19, 20, 33, 41, 57, 59, 60, 63),
+        // record: heart_rate, cadence, power, compressed_accumulated_power, accumulated_power, left_right_balance,
+        // torque effectiveness and pedal smoothness (left, right, combined), cadence256, fractional_cadence,
+        // respiration_rate and enhanced_respiration_rate, current_stress, core_temperature.
+        20 to setOf(3, 4, 7, 28, 29, 30, 43, 44, 45, 46, 47, 52, 53, 99, 108, 116, 139),
+        // session: avg/max heart rate, avg/max cadence, avg/max power, training effect, normalized power, training
+        // stress score, intensity factor, left_right_balance, threshold power, total work, min heart rate, times in
+        // heart rate (65), cadence (67) and power (68) zones, fractional cadence, torque effectiveness, pedal
+        // smoothness, anaerobic training effect, respiration rates (147-149, 169, 170, 180), avg_spo2, avg_stress,
+        // heart rate variability (197, 198), core temperature (208-210).
+        18 to setOf(
+            16, 17, 18, 19, 20, 21, 24, 34, 35, 36, 37, 45, 48, 64, 65, 67, 68, 92, 93, 101, 102, 103, 104, 105, 137,
+            147, 148, 149, 169, 170, 180, 194, 195, 197, 198, 208, 209, 210,
+        ),
+        // lap: avg/max heart rate, avg/max cadence, avg/max power, normalized power, left_right_balance, total work,
+        // times in heart rate (57), cadence (59) and power (60) zones, min heart rate, fractional cadence, torque
+        // effectiveness, pedal smoothness, respiration rates (136, 137, 147, 148), core temperature (158-160).
+        19 to setOf(15, 16, 17, 18, 19, 20, 33, 34, 41, 57, 59, 60, 63, 80, 81, 91, 92, 93, 94, 95, 136, 137, 147, 148, 158, 159, 160),
     )
 
-    /** Messages blanked whole (but for their time and index): user_profile, zones_target, hr_zone, power_zone, hrv, hr, and Garmin's undocumented 140, where VO2 max is kept. */
-    private val WHOLE = setOf(3, 7, 8, 9, 78, 132, 140)
+    /**
+     * Messages blanked whole (but for their time and index): user_profile, zones_target, hr_zone, power_zone,
+     * met_zone, hrv, user_metrics, cadence_zone, hr, Garmin's undocumented 140 (where VO2 max is kept),
+     * monitoring_hr_data, time_in_zone, stress_level, max_met_data, spo2_data, beat_intervals, respiration_rate, the
+     * health snapshot's stress, respiration, heart rate and body battery, hrv_status_summary, hrv_value and raw_bbi.
+     */
+    private val WHOLE = setOf(3, 7, 8, 9, 10, 78, 79, 131, 132, 140, 211, 216, 227, 229, 269, 290, 297, 306, 307, 308, 314, 370, 371, 372)
 
     private const val TIMESTAMP = 253
     private const val MESSAGE_INDEX = 254
 
+    /** field_description: where a developer field's type is said. */
+    private const val FIELD_DESCRIPTION = 206
+
+    /** FIT's plain "byte" type, whose "no value" is 0xFF: what a developer field of unknown type is filled with. */
+    private const val BYTE_TYPE = 13
+
+    /** For a developer field, `baseType` holds its developer data index instead: its type is looked up when it is blanked. */
     private class Field(val num: Int, val size: Int, val baseType: Int)
-    private class Definition(val global: Int, val bigEndian: Boolean, val fields: List<Field>, val devBytes: Int)
+    private class Definition(val global: Int, val bigEndian: Boolean, val fields: List<Field>, val devFields: List<Field>)
 
     fun strip(input: ByteArray): ByteArray {
         val out = input.copyOf()
@@ -318,8 +356,9 @@ object Fit {
             }
             val dataSize = u32le(out, at + 4)
             val dataStart = at + headerSize
+            // Compared this way round so that a huge size in a damaged header cannot wrap round to a small one.
+            if (dataSize < 0 || dataSize > out.size - dataStart - 2) throw unreadable()
             val dataEnd = dataStart + dataSize
-            if (dataSize < 0 || dataEnd + 2 > out.size) throw unreadable()
             blank(out, dataStart, dataEnd)
             val crc = crc(out, at, dataEnd)
             out[dataEnd] = (crc and 0xFF).toByte()
@@ -334,6 +373,8 @@ object Fit {
 
     private fun blank(b: ByteArray, start: Int, end: Int) {
         val definitions = arrayOfNulls<Definition>(16)
+        // The type of each developer field, by its developer data index and its number, as the file describes them.
+        val devTypes = HashMap<Int, Int>()
         var p = start
         while (p < end) {
             val header = b[p].toInt() and 0xFF
@@ -341,7 +382,7 @@ object Fit {
             if (header and 0x80 != 0) {
                 // A compressed-timestamp header: a data message of local type 0 to 3.
                 val def = definitions[(header shr 5) and 0x03] ?: throw unreadable()
-                p = data(b, p, end, def)
+                p = data(b, p, end, def, devTypes)
             } else if (header and 0x40 != 0) {
                 if (p + 5 > end) throw unreadable()
                 val bigEndian = b[p + 1].toInt() == 1
@@ -351,36 +392,56 @@ object Fit {
                 if (p + count * 3 > end) throw unreadable()
                 val fields = (0 until count).map { i -> Field(b[p + i * 3].toInt() and 0xFF, b[p + i * 3 + 1].toInt() and 0xFF, b[p + i * 3 + 2].toInt() and 0xFF) }
                 p += count * 3
-                var devBytes = 0
+                var devFields = emptyList<Field>()
                 if (header and 0x20 != 0) {
                     if (p + 1 > end) throw unreadable()
                     val devCount = b[p].toInt() and 0xFF
                     p++
                     if (p + devCount * 3 > end) throw unreadable()
-                    for (i in 0 until devCount) devBytes += b[p + i * 3 + 1].toInt() and 0xFF
+                    // Each is its number, its size, and the developer data index its description is filed under.
+                    devFields = (0 until devCount).map { i -> Field(b[p + i * 3].toInt() and 0xFF, b[p + i * 3 + 1].toInt() and 0xFF, b[p + i * 3 + 2].toInt() and 0xFF) }
                     p += devCount * 3
                 }
-                definitions[header and 0x0F] = Definition(global, bigEndian, fields, devBytes)
+                definitions[header and 0x0F] = Definition(global, bigEndian, fields, devFields)
             } else {
                 val def = definitions[header and 0x0F] ?: throw unreadable()
-                p = data(b, p, end, def)
+                p = data(b, p, end, def, devTypes)
             }
         }
     }
 
     /** Blanks what is to go in one data message, and says where the next message starts. */
-    private fun data(b: ByteArray, start: Int, end: Int, def: Definition): Int {
+    private fun data(b: ByteArray, start: Int, end: Int, def: Definition, devTypes: HashMap<Int, Int>): Int {
         val wanted = FIELDS[def.global]
         val whole = def.global in WHOLE
         var p = start
+        // A field description's own three facts: whose field it is, its number, and its type.
+        var devIndex = -1
+        var devNum = -1
+        var devType = -1
         for (f in def.fields) {
             if (p + f.size > end) throw unreadable()
             val blankIt = if (whole) f.num != TIMESTAMP && f.num != MESSAGE_INDEX else wanted != null && f.num in wanted
             if (blankIt) fill(b, p, f.size, f.baseType, def.bigEndian)
+            if (def.global == FIELD_DESCRIPTION && f.size >= 1) {
+                val value = b[p].toInt() and 0xFF
+                when (f.num) {
+                    0 -> devIndex = value
+                    1 -> devNum = value
+                    2 -> devType = value
+                }
+            }
             p += f.size
         }
-        if (p + def.devBytes > end) throw unreadable()
-        return p + def.devBytes
+        if (devIndex >= 0 && devNum >= 0 && devType >= 0) devTypes[devIndex * 256 + devNum] = devType
+        // Developer fields are whatever an app on the watch chose to record (often heart rate or power from another
+        // sensor), so every one is blanked, with its own type's "no value" when the file said its type.
+        for (f in def.devFields) {
+            if (p + f.size > end) throw unreadable()
+            fill(b, p, f.size, devTypes[f.baseType * 256 + f.num] ?: BYTE_TYPE, def.bigEndian)
+            p += f.size
+        }
+        return p
     }
 
     /** Writes FIT's "no value" for this base type over a field, element by element. */
@@ -435,13 +496,55 @@ object Fit {
     }
 }
 
-/** Takes heart rate, cadence and power out of a GPX file, leaving every point, time, height and the rest as they were. */
+/**
+ * Takes heart rate, cadence and power out of a GPX file, leaving every point, time, height and the rest as they were.
+ * Each such element goes whole, from its opening tag to its closing one, whatever is between them (a number, a
+ * comment, a CDATA section) and whatever prefix or capitals the app that wrote the file gave its name.
+ */
 object Gpx {
-    private val NAMES = "hr|heartrate|cad|cadence|power|pwr|watts"
-    private val PAIRED = Regex("<((?:[\\w.-]+:)?)($NAMES)\\b[^>]*>[^<]*</\\1\\2\\s*>", RegexOption.IGNORE_CASE)
-    private val EMPTY = Regex("<(?:[\\w.-]+:)?(?:$NAMES)\\b[^>]*/>", RegexOption.IGNORE_CASE)
+    /**
+     * The names health values go by in the GPX files of Garmin (hr, cad, PowerInWatts), Strava (power), Cluetrust's
+     * gpxdata (hr, cadence, bikepower) and others. Only a whole name counts: "hr-zone" or "powerline" stay.
+     */
+    private const val NAMES = "hr|heartrate|heart_rate|cad|cadence|runcadence|bikecadence|power|pwr|watts|powerinwatts|bikepower"
+    private const val ASIDE = "<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>"
+    private val OPEN = Regex("$ASIDE|<((?:[\\w.-]+:)?(?:$NAMES))(?=[\\s/>])[^>]*>", RegexOption.IGNORE_CASE)
 
-    fun strip(text: String): String = EMPTY.replace(PAIRED.replace(text, ""), "")
+    fun strip(text: String): String {
+        val out = StringBuilder(text.length)
+        val closers = HashMap<String, Regex>()
+        var at = 0
+        while (true) {
+            val open = OPEN.find(text, at) ?: break
+            val name = open.groupValues[1]
+            // A comment or a CDATA section between elements (a description written as a web page, say) holds no
+            // elements, so it stays as it is.
+            if (name.isEmpty()) {
+                out.append(text, at, open.range.last + 1)
+                at = open.range.last + 1
+                continue
+            }
+            out.append(text, at, open.range.first)
+            at = open.range.last + 1
+            if (open.value.endsWith("/>")) continue
+            // Its closing tag, looked for past any comment or CDATA section inside it, whose contents are not tags.
+            // With no closing tag anywhere it was never an element, and only the tag goes.
+            val closer = closers.getOrPut(name.lowercase(Locale.ROOT)) {
+                Regex("$ASIDE|</\\s*" + Regex.escape(name) + "\\s*>", RegexOption.IGNORE_CASE)
+            }
+            var from = at
+            while (true) {
+                val next = closer.find(text, from) ?: break
+                from = next.range.last + 1
+                if (next.value.startsWith("</")) {
+                    at = from
+                    break
+                }
+            }
+        }
+        out.append(text, at, text.length)
+        return out.toString()
+    }
 }
 
 /**
@@ -508,7 +611,7 @@ object Tcx {
             out.append("</trk>\n")
         }
         out.append("</gpx>\n")
-        if (points == 0) throw TrackFileException("This TCX file has no points with a place and a time, so there is nothing to put on a map.")
+        if (points == 0) throw TrackFileException("This TCX file has no points with a place and a time, so there is no route to put on a map.")
         return out.toString()
     }
 

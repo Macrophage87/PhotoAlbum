@@ -45,12 +45,15 @@ describe("arranging the album from the app", () => {
     const res = await newTrip(req("/api/v1/trips", token, { title: "  Acadia 2025 ", startDate: "2025-08-10", endDate: "2025-08-16", timezone: "America/New_York" }));
     expect(res.status).toBe(201);
     const { trip } = await res.json();
-    expect(trip).toMatchObject({ slug: "acadia-2025", title: "Acadia 2025", startDate: "2025-08-10", endDate: "2025-08-16" });
+    expect(trip).toMatchObject({ slug: "acadia-2025", title: "Acadia 2025", startDate: "2025-08-10", endDate: "2025-08-16", timezone: "America/New_York" });
     expect(await db.trip.findUniqueOrThrow({ where: { id: trip.id } })).toMatchObject({ createdById: userId, timezone: "America/New_York", visibility: "PRIVATE", themeKey: "default" });
     // The same title again gets an address of its own, and is offered where photos are sent.
     const again = await (await newTrip(req("/api/v1/trips", token, { title: "Acadia 2025", startDate: "2025-09-01", endDate: "2025-09-01" }))).json();
     expect(again.trip.slug).not.toBe(trip.slug);
-    expect((await (await trips(req("/api/v1/trips", token))).json()).trips).toHaveLength(2);
+    const listed = (await (await trips(req("/api/v1/trips", token))).json()).trips;
+    expect(listed).toHaveLength(2);
+    // Each says what clock it is on: the one asked for, or UTC when the phone did not say.
+    expect(listed.map((t: { slug: string; timezone: string }) => [t.slug, t.timezone]).sort()).toEqual([[trip.slug, "America/New_York"], [again.trip.slug, "UTC"]].sort());
 
     const backwards = await newTrip(req("/api/v1/trips", token, { title: "Back", startDate: "2025-08-16", endDate: "2025-08-10" }));
     expect(backwards.status).toBe(400);
@@ -65,7 +68,7 @@ describe("arranging the album from the app", () => {
     const after = await photo(userId, { tripId, takenAt: new Date("2025-08-12T22:00:00Z") });
 
     const empty = await (await activities(req(`/api/v1/trips/${tripId}/activities`, token), at(tripId))).json();
-    expect(empty).toMatchObject({ activities: [], canAdd: true });
+    expect(empty).toMatchObject({ activities: [], canAdd: true, timezone: "America/New_York" });
     expect(empty.types).toContainEqual({ type: "HIKE", label: "Hike" });
     expect((await (await activities(req(`/api/v1/trips/${tripId}/activities`, otherToken), at(tripId))).json()).canAdd).toBe(false);
 

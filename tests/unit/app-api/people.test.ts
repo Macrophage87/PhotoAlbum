@@ -76,6 +76,53 @@ describe("people and pets in the app", () => {
   });
 });
 
+describe("one person's photos, a page at a time", () => {
+  it("reads a page of a hundred, oldest first, with no photo twice or missed when many share a moment", async () => {
+    const jo = await db.person.create({ data: { name: "Grandma Jo", createdById: me } });
+    const same = new Date("2024-05-01T10:00:00Z");
+    const made: string[] = [];
+    // 120 at one instant, 5 undated, and 2 earlier ones: the date alone cannot order them.
+    for (let i = 0; i < 127; i++) made.push(await photo(me, `p${i}.jpg`, { takenAt: i < 2 ? new Date(`2020-01-0${i + 1}T10:00:00Z`) : i < 122 ? same : null }));
+    // Not finished, in the trash, and somebody else's: none of them hers to list.
+    const busy = await photo(me, "busy.jpg", { status: "PROCESSING", takenAt: same });
+    const binned = await photo(me, "binned.jpg", { trashedAt: new Date(), takenAt: same });
+    const unconfirmed = await photo(me, "maybe.jpg", { takenAt: same });
+    await db.face.createMany({ data: [...made, busy, binned].map((id) => ({ photoId: id, personId: jo.id, status: "CONFIRMED" as const, box, confidence: 0 })) });
+    // Two faces of hers on one photo are still one photo.
+    await db.face.create({ data: { photoId: made[5]!, personId: jo.id, status: "CONFIRMED", box: [0.6, 0.2, 0.1, 0.1], confidence: 0 } });
+    await db.face.create({ data: { photoId: unconfirmed, personId: jo.id, status: "PROPOSED", box, confidence: 0.9 } });
+
+    const page = async (from: number) => (await one(req(`/api/v1/album/people/${jo.id}?from=${from}`, token), { params: Promise.resolve({ id: jo.id }) })).json();
+    const first = await page(0);
+    expect(first.items).toHaveLength(100);
+    expect(first).toMatchObject({ total: 127, next: 100, person: { photos: 127 } });
+    expect(first.items.slice(0, 2).map((i: { id: string }) => i.id)).toEqual(made.slice(0, 2));
+    const second = await page(first.next);
+    expect(second.items).toHaveLength(27);
+    expect(second).toMatchObject({ total: 127, next: null });
+    const all = [...first.items, ...second.items].map((i: { id: string }) => i.id);
+    expect(new Set(all).size).toBe(127);
+    expect([...all].sort()).toEqual([...made].sort());
+    // The undated ones come last.
+    expect(all.slice(-5).sort()).toEqual(made.slice(122).sort());
+    for (const id of [busy, binned, unconfirmed]) expect(all).not.toContain(id);
+    // Past the end there is nothing, and no next.
+    expect(await page(500)).toMatchObject({ items: [], total: 127, next: null });
+    // The same answer asked twice comes in the same order.
+    expect((await page(0)).items.map((i: { id: string }) => i.id)).toEqual(all.slice(0, 100));
+  });
+
+  it("counts a pet's photos found by the animal matcher along with the ones tagged by hand", async () => {
+    const biscuit = await db.person.create({ data: { name: "Biscuit", kind: "PET", species: "DOG", createdById: me } });
+    await db.face.create({ data: { photoId, personId: biscuit.id, status: "CONFIRMED", box: [0, 0, 1, 1], confidence: 0 } });
+    await db.animalDetection.create({ data: { photoId: theirs, personId: biscuit.id, status: "CONFIRMED", species: "DOG", box: [0.1, 0.1, 0.5, 0.5], confidence: 0.9 } });
+    await db.animalDetection.create({ data: { photoId, personId: biscuit.id, status: "CONFIRMED", species: "DOG", box: [0.1, 0.1, 0.5, 0.5], confidence: 0.9 } });
+    const body = await (await personOf(biscuit.id)).json();
+    expect(body.total).toBe(2);
+    expect(body.items.map((i: { id: string }) => i.id).sort()).toEqual([photoId, theirs].sort());
+  });
+});
+
 describe("who is in a photo, from the app", () => {
   const add = (t: string, body: Record<string, unknown>) => change(req("/api/v1/album/people/tags", t, { action: "add", ...body }));
 

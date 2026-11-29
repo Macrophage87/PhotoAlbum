@@ -140,4 +140,38 @@ describe("family comments", () => {
     expect(asAdmin.comments[0]).toMatchObject({ author: "A former member", canChange: true });
     expect((await DELETE(req(`${path()}/${rows[0].id}`, adminToken, "DELETE"), one(photoId, rows[0].id))).status).toBe(200);
   });
+
+  it("does not mark a comment as edited when it is saved with the same words", async () => {
+    await add(patToken, "Grandma's 80th");
+    const [c] = await db.photoComment.findMany();
+    const url = `${path()}/${c.id}`;
+    const same = await EDIT(req(url, patToken, "POST", { body: "  Grandma's 80th\r\n" }), one(photoId, c.id));
+    expect(same.status).toBe(200);
+    expect((await same.json()).comments[0]).toMatchObject({ body: "Grandma's 80th", editedAt: null });
+    expect((await db.photoComment.findUniqueOrThrow({ where: { id: c.id } })).editedAt).toBeNull();
+    // An admin opening and saving it unchanged leaves it unmarked too; a real change marks it.
+    await EDIT(req(url, adminToken, "POST", { body: "Grandma's 80th" }), one(photoId, c.id));
+    expect((await db.photoComment.findUniqueOrThrow({ where: { id: c.id } })).editedAt).toBeNull();
+    const changed = await (await EDIT(req(url, patToken, "POST", { body: "Grandma's 80th!" }), one(photoId, c.id))).json();
+    expect(changed.comments[0].editedAt).not.toBeNull();
+    // Somebody else is still refused, even with the same words.
+    expect((await EDIT(req(url, samToken, "POST", { body: "Grandma's 80th!" }), one(photoId, c.id))).status).toBe(403);
+    // And an empty one is still refused rather than read as "no change".
+    expect((await EDIT(req(url, patToken, "POST", { body: "   " }), one(photoId, c.id))).status).toBe(400);
+  });
+
+  it("reads the newest two hundred of a photograph's comments, oldest of those first", async () => {
+    const start = new Date("2025-09-01T10:00:00Z").getTime();
+    await db.photoComment.createMany({ data: Array.from({ length: 205 }, (_, i) => ({ photoId, authorId: i % 2 ? pat : sam, body: `comment ${i + 1}`, createdAt: new Date(start + i * 60_000) })) });
+    const body = await (await GET(req(path(), patToken), at(photoId))).json();
+    expect(body.comments).toHaveLength(200);
+    expect(body.comments[0].body).toBe("comment 6");
+    expect(body.comments.at(-1).body).toBe("comment 205");
+    // A new one is in the answer that adding it gives.
+    const after = await add(samToken, "and one more");
+    expect(after.comments).toHaveLength(200);
+    expect(after.comments.at(-1)).toMatchObject({ body: "and one more", author: "Sam", mine: true });
+    expect(after.comments[0].body).toBe("comment 7");
+    expect(await db.photoComment.count()).toBe(206);
+  });
 });

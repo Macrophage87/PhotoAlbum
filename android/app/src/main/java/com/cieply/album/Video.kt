@@ -26,6 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -135,8 +138,8 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
                 problem = "This video would not play. Check the connection and try again, or open it on the website."
             }
         })
+        // Told what to play, but nothing is fetched until Play is tapped: a video swiped past costs no data.
         made.setMediaItem(MediaItem.fromUri(api.address(path)))
-        made.prepare()
         player = made
         // Put away or switched from, the clip stops where it is rather than playing on in the background.
         val pauser = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) made.pause() }
@@ -176,6 +179,7 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
         ) {
             problem?.let { Text(it, color = Color.White) }
             if (state == Player.STATE_BUFFERING && problem == null) Text("Loading the video…", color = Color.White)
+            val shown = seeking?.let { (it * length).toLong() } ?: position
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = {
@@ -189,6 +193,8 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
                                     p.play()
                                 }
                                 else -> {
+                                    // The first Play is what starts fetching the video.
+                                    if (p.playbackState == Player.STATE_IDLE) p.prepare()
                                     if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
                                     p.play()
                                 }
@@ -197,7 +203,6 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Rust),
                 ) { Text(if (playing) "❚❚  Pause" else if (state == Player.STATE_ENDED) "▶  Play again" else "▶  Play") }
-                val shown = seeking?.let { (it * length).toLong() } ?: position
                 Text("${Clips.clock(shown)} / ${Clips.clock(length)}", color = Color.White)
             }
             Slider(
@@ -213,7 +218,10 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
                     seeking = null
                 },
                 enabled = length > 0,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = "Position in the video"
+                    stateDescription = "${Clips.clock(shown)} of ${Clips.clock(length)}"
+                },
             )
         }
     }

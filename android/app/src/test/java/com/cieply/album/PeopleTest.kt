@@ -90,4 +90,23 @@ class PeopleTest {
         assertEquals("1 photo", PeopleJson.photoCount(1))
         assertEquals("3 photos", PeopleJson.photoCount(3))
     }
+
+    @Test
+    fun `somebody's photos are asked for a page at a time, the first without a place to start from`() {
+        assertEquals("/api/v1/album/people/p%2F1", PeopleJson.personPath("p/1", null))
+        assertEquals("/api/v1/album/people/p1?from=100", PeopleJson.personPath("p1", "100"))
+    }
+
+    @Test
+    fun `somebody tagged without a place is put on the whole picture`() {
+        val o = JSONObject(PeopleJson.addRequest("x", "p1", null, PeopleJson.WHOLE))
+        val box = o.getJSONArray("box")
+        assertEquals(listOf(0.0, 0.0, 1.0, 1.0), (0 until 4).map { box.getDouble(it) })
+    }
+
+    @Test
+    fun `a photo in a grid is said by what it is, its day and its words`() {
+        assertEquals("Photo, Tue, Aug 12, 2025, Lunch", PeopleJson.tileWords(AlbumItem("a", "/t", "2025-08-12", false, true, caption = "Lunch", title = "T")))
+        assertEquals("Video", PeopleJson.tileWords(AlbumItem("a", "/t", null, true, true)))
+    }
 }

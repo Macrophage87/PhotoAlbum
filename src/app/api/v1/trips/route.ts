@@ -21,9 +21,9 @@ export async function GET(request: Request) {
   const trips = await db.trip.findMany({
     where: { deletingAt: null },
     orderBy: [{ startDate: "desc" }, { id: "asc" }],
-    select: { id: true, slug: true, title: true, startDate: true, endDate: true },
+    select: { id: true, slug: true, title: true, startDate: true, endDate: true, timezone: true },
   });
-  return Response.json({ trips: trips.map((t) => ({ id: t.id, slug: t.slug, title: t.title, startDate: day(t.startDate), endDate: day(t.endDate) })) });
+  return Response.json({ trips: trips.map((t) => ({ id: t.id, slug: t.slug, title: t.title, startDate: day(t.startDate), endDate: day(t.endDate), timezone: t.timezone })) });
 }
 
 /**
@@ -40,8 +40,8 @@ export async function POST(request: Request) {
   const slug = await uniqueSlug(v.title, async (s) => Boolean(await db.trip.findUnique({ where: { slug: s }, select: { id: true } })));
   const trip = await db.trip.create({
     data: { slug, title: v.title, description: v.description, descriptionMembersOnly: await handWrittenMembersOnly(null, v.description), startDate: dayToDateColumn(v.startDate), endDate: dayToDateColumn(v.endDate), timezone: v.timezone, themeKey: v.themeKey, createdById: viewer.user.id },
-    select: { id: true, slug: true, title: true, startDate: true, endDate: true },
+    select: { id: true, slug: true, title: true, startDate: true, endDate: true, timezone: true },
   });
   revalidatePath("/", "layout");
-  return Response.json({ trip: { id: trip.id, slug: trip.slug, title: trip.title, startDate: day(trip.startDate), endDate: day(trip.endDate) } }, { status: 201 });
+  return Response.json({ trip: { id: trip.id, slug: trip.slug, title: trip.title, startDate: day(trip.startDate), endDate: day(trip.endDate), timezone: trip.timezone } }, { status: 201 });
 }

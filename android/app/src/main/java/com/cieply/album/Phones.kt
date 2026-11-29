@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,8 +33,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /*
  * "Phones signed in": the phones signed in to the app as this member, as the website's account page lists them,
@@ -47,8 +46,6 @@ data class PhoneSignedIn(val id: String, val name: String, val createdAt: String
 data class PhonesAfter(val signedOut: Boolean, val phones: List<PhoneSignedIn>)
 
 object PhonesJson {
-    private val dayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
-
     fun phones(body: String): List<PhoneSignedIn> = list(JSONObject(body))
 
     fun after(body: String): PhonesAfter = JSONObject(body).let { PhonesAfter(it.optBoolean("signedOut", false), list(it)) }
@@ -63,9 +60,9 @@ object PhonesJson {
 
     fun request(id: String): String = JSONObject().put("id", id).toString()
 
-    /** A day as the list shows it, "3 Nov 2026"; an answer that will not read is shown as nothing. */
+    /** A day as the list shows it, "Tue, Nov 3, 2026"; an answer that will not read is shown as nothing. */
     fun day(iso: String, zone: ZoneId): String = try {
-        Instant.parse(iso).atZone(zone).toLocalDate().format(dayFormat)
+        dayText(Instant.parse(iso).atZone(zone).toLocalDate())
     } catch (e: Exception) {
         ""
     }
@@ -90,6 +87,22 @@ fun AlbumApi.signOutPhone(id: String): PhonesAfter = try {
     throw AlbumException("The album answered, but not in a way the app could read.")
 }
 
+/**
+ * Signs out the phone that asks, on the album: its sign-in stops working at once, there and everywhere. The album
+ * names a phone by the SHA-256 of its sign-in, which is how this phone says which one it is without asking for the list.
+ */
+fun AlbumApi.signOutThisPhone(): Boolean {
+    val token = authorization()["Authorization"]?.removePrefix("Bearer ") ?: return false
+    val id = Helpers.hex(java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8)))
+    return signOutPhone(id).signedOut
+}
+
+/** What signing out of this phone takes with it, said before it is done. */
+internal const val SIGN_OUT_CLEARS =
+    "Photos and videos still waiting to be added from this phone will not be added. Adding new photos by itself is turned off. " +
+        "The Garmin key, the Garmin activities waiting here, and any route being recorded are removed from this phone. " +
+        "Nothing already in the album is changed, and you can sign in again at any time."
+
 /** Asks the album off the main thread; what goes wrong is put in words, and the answer is then null. */
 private suspend fun <T> askingAbout(say: (String?) -> Unit, what: () -> T): T? = try {
     say(null)
@@ -97,7 +110,7 @@ private suspend fun <T> askingAbout(say: (String?) -> Unit, what: () -> T): T? =
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    say(if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}")
+    say(reachProblem(e))
     null
 }
 
@@ -111,8 +124,13 @@ internal fun PhonesScreen(api: AlbumApi, onBack: () -> Unit, onSignedOut: () -> 
     var busy by remember { mutableStateOf(false) }
     val zone = remember { ZoneId.systemDefault() }
 
-    LaunchedEffect(api) {
-        phones = askingAbout({ problem = it }) { api.phones() } ?: emptyList()
+    // Why the list could not be fetched, with a button to ask again; apart from `problem`, which is a failed sign-out.
+    var notFetched by remember { mutableStateOf<String?>(null) }
+    var asked by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(api, asked) {
+        phones = null
+        phones = askingAbout({ notFetched = it }) { api.phones() } ?: emptyList()
     }
 
     confirming?.let { phone ->
@@ -121,8 +139,8 @@ internal fun PhonesScreen(api: AlbumApi, onBack: () -> Unit, onSignedOut: () -> 
             title = { Text(if (phone.thisPhone) "Sign this phone out?" else "Sign ${phone.name} out?") },
             text = {
                 Text(
-                    if (phone.thisPhone) "This phone will no longer be signed in to the album. Anything still waiting to be sent from it will not be sent. You can sign in again at any time."
-                    else "${phone.name} will no longer be able to see the album or send photos to it, until someone signs in on it again. Your other phones carry on.",
+                    if (phone.thisPhone) "This phone will no longer be signed in to the album. $SIGN_OUT_CLEARS"
+                    else "${phone.name} will no longer be able to see the album or add photos to it, until someone signs in on it again. Your other phones carry on.",
                 )
             },
             confirmButton = {
@@ -152,11 +170,13 @@ internal fun PhonesScreen(api: AlbumApi, onBack: () -> Unit, onSignedOut: () -> 
         OutlinedButton(onClick = onBack) { Text("‹ Back") }
         Heading("Phones signed in")
         Text("Each phone signed in to the album's app as you. Sign one out if it is lost or no longer yours; the others carry on. The album's website lists the same phones under Your account.")
-        problem?.let { Text(it, color = Rust) }
+        problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
         val list = phones
+        val failed = notFetched
         when {
             list == null -> Progress("Asking the album…")
-            list.isEmpty() && problem == null -> Text("No phones are signed in.")
+            failed != null -> TryAgain(failed) { asked++ }
+            list.isEmpty() -> Text("No phones are signed in.")
             else -> list.forEach { phone ->
                 Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -1,5 +1,7 @@
 package com.cieply.album
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.Cache
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -31,8 +33,12 @@ data class PhotoStatus(
 /** A file the album already holds, found by its hash. */
 data class Have(val photoId: String, val mine: Boolean)
 
-/** A trip the member can send to, as `/api/v1/trips` lists it. Dates are calendar days ("2025-08-10"). */
-data class Trip(val id: String, val title: String, val startDate: String, val endDate: String)
+/**
+ * A trip the member can add to, as `/api/v1/trips` lists it. Dates are calendar days ("2025-08-10"). `timezone` is the
+ * trip's own (an IANA name such as "America/New_York"), which its activities' clock times are read in; empty when the
+ * album did not say.
+ */
+data class Trip(val id: String, val title: String, val startDate: String, val endDate: String, val timezone: String = "")
 
 /** One of a trip's activities. Its times are the clock's on the trip, to the minute ("2025-08-12T15:04"). */
 data class Outing(val id: String, val title: String, val label: String, val start: String, val end: String)
@@ -106,6 +112,8 @@ data class Show(
     val description: String? = null,
     val startDate: String = "",
     val endDate: String = "",
+    /** A trip's own time zone (an IANA name); empty for a collection, or when the album did not say. */
+    val timezone: String = "",
 )
 
 /** One page of the album's list of trips or collections, and where the next page starts (null at the end). */
@@ -221,13 +229,13 @@ object AlbumJson {
 
     fun trips(body: String): List<Trip> {
         val array = JSONObject(body).getJSONArray("trips")
-        return (0 until array.length()).map {
-            val t = array.getJSONObject(it)
-            Trip(t.getString("id"), t.getString("title"), t.optString("startDate"), t.optString("endDate"))
-        }
+        return (0 until array.length()).map { tripOf(array.getJSONObject(it)) }
     }
 
-    private fun tripOf(t: JSONObject) = Trip(t.getString("id"), t.getString("title"), t.optString("startDate"), t.optString("endDate"))
+    private fun tripOf(t: JSONObject) = Trip(t.getString("id"), t.getString("title"), t.optString("startDate"), t.optString("endDate"), zoneOf(t))
+
+    /** A trip's time zone as the album names it; empty when it is missing or null. */
+    private fun zoneOf(o: JSONObject): String = if (o.isNull("timezone")) "" else o.optString("timezone")
 
     /** The answer to making a trip. */
     fun trip(body: String): Trip = tripOf(JSONObject(body).getJSONObject("trip"))
@@ -340,6 +348,7 @@ object AlbumJson {
                 description = text(o, "description"),
                 startDate = o.optString("startDate"),
                 endDate = o.optString("endDate"),
+                timezone = zoneOf(o),
             )
         }
         return ShowPage(shows, if (root.isNull("next")) null else root.optInt("next"))
@@ -414,14 +423,26 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
     private fun request(path: String): Request.Builder =
         Request.Builder().url("$baseUrl$path").header("Authorization", "Bearer $token").header("Accept", "application/json")
 
+    /**
+     * The album no longer takes this phone's sign-in (it was signed out from the website or another phone, or left
+     * unused too long). Said once, here, for every call: the app shows "Sign in again" from [signedOut].
+     */
+    private fun refused(code: Int) {
+        if (code != 401) return
+        // An answer to an older sign-in, arriving after a new one was made, says nothing about the new one.
+        val now = current
+        if (now == null || now == token) signedOut.value = true
+    }
+
     private fun send(request: Request): String {
         client.newCall(request).execute().use { response ->
             val body = response.body?.string()
             if (response.isSuccessful && body != null) return body
+            refused(response.code)
             val said = AlbumJson.error(body)
             throw AlbumException(
                 when {
-                    response.code == 401 -> "The album did not accept this sign-in. The token may be mistyped, revoked, or unused for too long."
+                    response.code == 401 -> SIGNED_OUT
                     said != null -> said
                     else -> "The album answered with an error (${response.code})."
                 },
@@ -584,11 +605,18 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
         throw AlbumException("The album's music could not be read.")
     }
 
-    /** A picture's bytes from one of the album's own paths, as this member. */
+    /**
+     * A picture's bytes from one of the album's own paths, as this member. Pictures the album says may be kept (its
+     * small and medium copies, whose addresses change when the picture does) are kept on the phone, so a grid seen
+     * before is drawn without asking again.
+     */
     fun bytes(path: String): ByteArray {
-        client.newCall(request(path).get().build()).execute().use { response ->
-            val body = response.body?.bytes()
-            if (!response.isSuccessful || body == null) throw AlbumException("The album would not give that picture (${response.code}).", response.code)
+        pictures().newCall(request(path).get().build()).execute().use { response ->
+            val body = if (response.isSuccessful) response.body?.bytes() else null
+            if (body == null) {
+                refused(response.code)
+                throw AlbumException(if (response.code == 401) SIGNED_OUT else "The album would not give that picture (${response.code}).", response.code)
+            }
             return body
         }
     }
@@ -597,7 +625,10 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
     fun download(path: String, to: java.io.File) {
         client.newCall(request(path).get().build()).execute().use { response ->
             val body = response.body
-            if (!response.isSuccessful || body == null) throw AlbumException("The album would not give that file (${response.code}).", response.code)
+            if (!response.isSuccessful || body == null) {
+                refused(response.code)
+                throw AlbumException(if (response.code == 401) SIGNED_OUT else "The album would not give that file (${response.code}).", response.code)
+            }
             to.outputStream().use { out -> body.byteStream().use { it.copyTo(out) } }
         }
     }
@@ -611,6 +642,48 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
     fun status(id: String): PhotoStatus? = AlbumJson.status(send(request("/api/photos/status?ids=$id").get().build()), id)
 
     companion object {
+        /** What every call says when the album no longer takes this phone's sign-in. */
+        const val SIGNED_OUT = "This phone was signed out. Sign in again."
+
+        /**
+         * True once the album has answered 401 to any call: this phone's sign-in no longer works. The app shows
+         * "Sign in again" from this, and sets it back to false when the member has signed in.
+         */
+        val signedOut = MutableStateFlow(false)
+
+        /** The sign-in the app is using now, once it has said so; a 401 to any other does not count. */
+        @Volatile
+        internal var current: String? = null
+
+        /** Where fetched pictures are kept, once the app has said where (see [keepPicturesIn]). */
+        @Volatile
+        private var pictureClient: OkHttpClient? = null
+
+        private fun pictures(): OkHttpClient = pictureClient ?: client
+
+        /**
+         * Keeps the album's pictures in `folder` (the app's cache, which Android may empty when short of room), up to
+         * 150 MB. The album marks what may be kept and for how long; nothing else is. Asked once, at the app's start.
+         */
+        @Synchronized
+        fun keepPicturesIn(folder: java.io.File) {
+            if (pictureClient != null) return
+            pictureClient = try {
+                client.newBuilder().cache(Cache(java.io.File(folder, "album-pictures"), 150L * 1024 * 1024)).build()
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        /** Signing out: nothing fetched as the member who left stays on the phone. */
+        fun forgetPictures() {
+            try {
+                pictureClient?.cache?.evictAll()
+            } catch (e: Exception) {
+                // Nothing to be done about a cache that will not empty; Android clears it with the app's cache.
+            }
+        }
+
         /**
          * The last step of signing in: the code the website handed back, with the secret only this app holds, for
          * this phone's token. Nobody is signed in yet, so it carries no Authorization header.

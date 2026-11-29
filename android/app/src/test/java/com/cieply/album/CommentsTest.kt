@@ -36,8 +36,8 @@ class CommentsTest {
     fun `the byline says who, the day it was written here, and whether it was changed`() {
         val utc = ZoneId.of("UTC")
         val c = Comment("c1", "x", "Pat", true, true, "2025-08-12T10:00:00.000Z", null)
-        assertEquals("Pat · 12 Aug 2025", CommentJson.byline(c, utc))
-        assertEquals("Pat · 13 Aug 2025 · edited", CommentJson.byline(c.copy(createdAt = "2025-08-12T23:30:00Z", editedAt = "2025-08-14T08:00:00Z"), ZoneId.of("Asia/Tokyo")))
+        assertEquals("Pat · Tue, Aug 12, 2025", CommentJson.byline(c, utc))
+        assertEquals("Pat · Wed, Aug 13, 2025 · edited", CommentJson.byline(c.copy(createdAt = "2025-08-12T23:30:00Z", editedAt = "2025-08-14T08:00:00Z"), ZoneId.of("Asia/Tokyo")))
         assertEquals("Pat", CommentJson.byline(c.copy(createdAt = ""), utc))
     }
 
@@ -47,5 +47,18 @@ class CommentsTest {
         assertTrue(JSONObject(CommentJson.deleteRequest()).getBoolean("delete"))
         assertEquals("/api/v1/album/photos/abc/comments", CommentJson.path("abc"))
         assertEquals("/api/v1/album/photos/abc/comments/c%2F1", CommentJson.path("abc", "c/1"))
+    }
+
+    @Test
+    fun `a comment whose answer was lost is found in the thread read again, and not mistaken for an older one`() {
+        fun c(id: String, body: String, mine: Boolean) = Comment(id, body, "Pat", mine, mine, "2025-08-12T10:00:00.000Z", null)
+        val before = CommentThread("p1", listOf(c("c1", "Lovely day", true)), true)
+        val after = CommentThread("p1", before.comments + c("c2", "Lovely day", true), true)
+        assertTrue(CommentJson.landed(before, after, " Lovely day \n"))
+        // The same words from before the try do not count, nor do somebody else's.
+        assertFalse(CommentJson.landed(before, before, "Lovely day"))
+        assertFalse(CommentJson.landed(before, CommentThread("p1", before.comments + c("c3", "Lovely day", false), true), "Lovely day"))
+        assertFalse(CommentJson.landed(before, after, "Something else"))
+        assertTrue(CommentJson.landed(null, after, "Lovely day"))
     }
 }

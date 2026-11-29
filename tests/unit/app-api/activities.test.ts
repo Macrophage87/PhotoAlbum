@@ -166,6 +166,51 @@ describe("activities from the app", () => {
     expect((await importStatus(req(`/api/v1/tracks/import/${jobId}`, otherToken), jobCtx(jobId))).status).toBe(404);
     expect((await importStatus(req("/api/v1/tracks/import/not-a-job", token), jobCtx("not-a-job"))).status).toBe(404);
   });
+
+  it("shows only finished photos that are out of the trash", async () => {
+    const extra = (name: string, data: Record<string, unknown>) =>
+      db.photo.create({ data: { tripId, activityId, uploaderId: makerId, originalName: name, mimeType: "image/jpeg", storageKey: name, originalPath: `${name}/o.jpg`, sizeBytes: 1, status: "READY", width: 100, height: 80, takenAt: new Date("2025-08-11T13:30:00Z"), ...data } });
+    const binned = (await extra("binned", { trashedAt: new Date() })).id;
+    const busy = (await extra("busy", { status: "PROCESSING" })).id;
+    const waiting = (await extra("waiting", { status: "PENDING" })).id;
+    const broken = (await extra("broken", { status: "FAILED" })).id;
+    const body = await (await GET(req(`/api/v1/activities/${activityId}`, token), ctx(activityId))).json();
+    const shown = body.items.map((i: { id: string }) => i.id);
+    expect(shown).toEqual([onIt]);
+    for (const id of [binned, busy, waiting, broken, later]) expect(shown).not.toContain(id);
+  });
+
+  it("takes no route file for a trip that is being deleted, or one that is not there", async () => {
+    await db.trip.update({ where: { id: tripId }, data: { deletingAt: new Date() } });
+    for (const who of [token, adminToken]) {
+      const res = await sendTrack(tripId, who);
+      expect(res.status).toBe(404);
+      expect((await res.json()).error).toBe("Trip not found");
+    }
+    expect((await sendTrack("no-such-trip", token)).status).toBe(404);
+    expect(boss.sent).toEqual([]);
+  });
+
+  it("refuses a route file sent without its name or its trip", async () => {
+    const send = (headers: Record<string, string>) => importTrack(new Request("http://album.test/api/v1/tracks/import", { method: "POST", body: GPX, headers: { authorization: `Bearer ${token}`, ...headers } }));
+    expect((await send({ "x-trip-id": tripId })).status).toBe(400);
+    expect((await send({ "x-trip-id": tripId, "x-file-name": "" })).status).toBe(400);
+    expect((await send({ "x-file-name": "walk.gpx" })).status).toBe(400);
+    expect((await send({ "x-file-name": "walk.gpx", "x-trip-id": tripId, "x-source-hint": "strava" })).status).toBe(400);
+    expect(boss.sent).toEqual([]);
+  });
+
+  it("lets an admin ask how another member's import went, and import into a trip they did not make", async () => {
+    const { jobId } = await (await sendTrack(tripId, token)).json();
+    boss.jobs.get(jobId)!.state = "failed";
+    boss.jobs.get(jobId)!.output = { message: "No points in this file" };
+    const asAdmin = await importStatus(req(`/api/v1/tracks/import/${jobId}`, adminToken), jobCtx(jobId));
+    expect(asAdmin.status).toBe(200);
+    expect(await asAdmin.json()).toMatchObject({ state: "failed", summary: null });
+    expect((await importStatus(req(`/api/v1/tracks/import/${jobId}`, otherToken), jobCtx(jobId))).status).toBe(404);
+    expect((await sendTrack(tripId, adminToken)).status).toBe(200);
+    expect(boss.sent).toHaveLength(2);
+  });
 });
 
 describe("thinLine", () => {

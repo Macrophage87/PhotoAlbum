@@ -3,6 +3,7 @@ package com.cieply.album
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -15,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,11 +63,32 @@ internal fun WeeklyEmailSwitch(api: AlbumApi) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = if (e is AlbumException) e.message else "Could not reach the album."
+            problem = reachProblem(e)
         }
     }
 
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val current = on
+    val change: (Boolean) -> Unit = { wanted ->
+        busy = true
+        problem = null
+        scope.launch {
+            try {
+                on = withContext(Dispatchers.IO) { api.setWeeklyDigest(wanted) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                problem = reachProblem(e)
+            } finally {
+                busy = false
+            }
+        }
+    }
+    // The whole row is the switch: TalkBack reads its name and what it does with "on" or "off", and a tap anywhere
+    // on it changes it.
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = current == true, enabled = current != null && !busy, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text("Weekly email of what's new", fontWeight = FontWeight.Bold)
             Text(
@@ -77,27 +100,8 @@ internal fun WeeklyEmailSwitch(api: AlbumApi) {
                 style = MaterialTheme.typography.bodySmall,
             )
             val said = problem
-            if (on != null && said != null) Text(said, style = MaterialTheme.typography.bodySmall, color = Rust)
+            if (on != null && said != null) Text(said, style = MaterialTheme.typography.bodySmall, color = Rust, modifier = Modifier.announced())
         }
-        val current = on
-        Switch(
-            checked = current == true,
-            enabled = current != null && !busy,
-            onCheckedChange = { wanted ->
-                busy = true
-                problem = null
-                scope.launch {
-                    try {
-                        on = withContext(Dispatchers.IO) { api.setWeeklyDigest(wanted) }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        problem = if (e is AlbumException) e.message else "Could not reach the album. Try again."
-                    } finally {
-                        busy = false
-                    }
-                }
-            },
-        )
+        Switch(checked = current == true, enabled = current != null && !busy, onCheckedChange = null)
     }
 }

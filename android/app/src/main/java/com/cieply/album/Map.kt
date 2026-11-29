@@ -3,15 +3,17 @@ package com.cieply.album
 import android.graphics.PointF
 import android.graphics.RectF
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -19,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,7 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -63,7 +70,7 @@ import org.maplibre.geojson.Point
 
 /*
  * The website's maps on the phone: the whole album's, one trip's and one collection's. Photographs are pins, grouped
- * into numbered circles where they crowd together, and tracks are lines in their activity's colour, as on the
+ * into numbered circles where they crowd together, and routes are lines in their activity's colour, as on the
  * website. The map is drawn on the very basemap the website uses (the album says which), with MapLibre, the library
  * the website draws its maps with. Where photographs were taken is the family's: the album answers these for
  * members only.
@@ -218,6 +225,39 @@ object MapJson {
         return order.mapNotNull { byId[it] }
     }
 
+    /** A longitude brought back between -180 and 180, however far round the map was turned. */
+    private fun wrapped(lng: Double): Double = (((lng + 180) % 360) + 360) % 360 - 180
+
+    /** Whether a place is inside one view of the map; a view across the date line has its east edge west of its west edge. */
+    fun inView(lng: Double, lat: Double, west: Double, south: Double, east: Double, north: Double): Boolean {
+        if (lat < south || lat > north) return false
+        if (east - west >= 360) return true
+        val w = wrapped(west)
+        val e = wrapped(east)
+        val x = wrapped(lng)
+        return if (w <= e) x in w..e else x >= w || x <= e
+    }
+
+    /** The pins inside one view of the map, for "Photos on this map". */
+    fun pinsInView(pins: List<MapPin>, west: Double, south: Double, east: Double, north: Double): List<MapPin> =
+        pins.filter { inView(it.lng, it.lat, west, south, east, north) }
+
+    /**
+     * What "Photos on this map" says when it cannot show everything in view: nothing here, too many grouped into
+     * numbered circles to list, or more than can be opened at once. Null when all the photos in view are opened.
+     */
+    fun inViewNote(pins: Int, grouped: Int): String? = when {
+        pins == 0 && grouped > 0 -> "There are too many photos in this part of the map to show at once. Zoom in with the + button, then tap Photos on this map again."
+        pins == 0 -> "There are no photos in this part of the map. Zoom out with the − button, or move the map."
+        pins > MOST_LISTED -> "Showing the first $MOST_LISTED of the $pins photos in this part of the map. Zoom in to see the others."
+        grouped > 0 -> "Some photos here are still grouped in numbered circles. Zoom in to see those too."
+        else -> null
+    }
+
+    /** What a screen reader says for the map itself, which it cannot look at. */
+    fun mapWords(title: String, tracks: Int, photos: Int): String =
+        "$title, showing ${summary(tracks, photos)}. To see the photos, use the Photos on this map button above. To zoom, use the Zoom in and Zoom out buttons."
+
     /** "1.2k", as MapLibre and the website label a group. */
     fun countLabel(n: Int): String = when {
         n >= 10_000 -> "${Math.round(n / 1000.0)}k"
@@ -255,16 +295,16 @@ object MapJson {
 
     /** What a tapped track says: its activity or its own name, and how far it went. */
     fun trackLabel(activityTitle: String?, name: String?, distanceM: Double?): String {
-        val what = activityTitle?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: "A track"
+        val what = activityTitle?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: "A route"
         if (distanceM == null || distanceM <= 0) return what
         val km = distanceM / 1000
         val miles = distanceM / 1609.344
         return String.format(java.util.Locale.ROOT, "%s · %.1f km (%.1f miles)", what, km, miles)
     }
 
-    /** "3 tracks · 120 photos", as the website says under its map. */
+    /** "3 routes · 120 photos", as the website says under its map. */
     fun summary(tracks: Int, photos: Int): String {
-        val t = if (tracks == 1) "1 track" else "$tracks tracks"
+        val t = if (tracks == 1) "1 route" else "$tracks routes"
         val p = if (photos == 1) "1 photo" else "$photos photos"
         return if (tracks == 0) p else "$t · $p"
     }
@@ -299,7 +339,7 @@ private suspend fun <T> askAlbum(say: (String?) -> Unit, what: () -> T): T? = tr
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    say(if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}")
+    say(reachProblem(e))
     null
 }
 
@@ -314,8 +354,12 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
     var first by remember { mutableStateOf(0) }
     var note by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var again by remember { mutableIntStateOf(0) }
+    // The map once it is drawn, and the photographs on it just now, for the buttons that work without touching the map.
+    var drawn by remember { mutableStateOf<MapLibreMap?>(null) }
+    var shown by remember { mutableStateOf(MapPhotos(emptyList(), emptyList(), true)) }
 
-    LaunchedEffect(of) { data = askAlbum({ problem = it }) { api.albumMap(of) } }
+    LaunchedEffect(of, again) { data = askAlbum({ problem = it }) { api.albumMap(of) } ?: data }
 
     val mapView = remember {
         // MapLibre must be started before its first map is made; starting it again does nothing.
@@ -347,20 +391,43 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
 
     fun open(ids: List<String>, tapped: String?) {
         if (ids.isEmpty() || busy) return
+        // Marked busy before the work starts, so a second tap cannot ask twice.
+        busy = true
         scope.launch {
-            busy = true
-            val items = askAlbum({ problem = it }) { api.mapPhotos(ids) }
-            busy = false
-            if (!items.isNullOrEmpty()) {
-                first = items.indexOfFirst { it.id == tapped }.coerceAtLeast(0)
-                viewing = items
+            try {
+                val items = askAlbum({ problem = it }) { api.mapPhotos(ids) }
+                if (!items.isNullOrEmpty()) {
+                    first = items.indexOfFirst { it.id == tapped }.coerceAtLeast(0)
+                    viewing = items
+                }
+            } finally {
+                busy = false
             }
         }
     }
 
+    /** Opens the photographs in the part of the map now showing, as a tap on each of their pins would. */
+    fun openInView() {
+        val map = drawn ?: return
+        val box = map.projection.visibleRegion.latLngBounds
+        val pins = MapJson.pinsInView(shown.pins, box.longitudeWest, box.latitudeSouth, box.longitudeEast, box.latitudeNorth)
+        val grouped = shown.cells.count { MapJson.inView(it.lng, it.lat, box.longitudeWest, box.latitudeSouth, box.longitudeEast, box.latitudeNorth) }
+        note = MapJson.inViewNote(pins.size, grouped)
+        if (pins.isNotEmpty()) open(pins.map { it.id }, null)
+    }
+
     val loaded = data
+    val mapTitle = if (of.kind == "album") "Album map" else "Map of ${of.title}"
+    // While a photo is open over the map, a screen reader is kept off the map underneath it.
+    val covered = viewing != null
+    LaunchedEffect(covered, loaded) {
+        mapView.importantForAccessibility =
+            if (covered) android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        mapView.contentDescription = if (loaded == null) mapTitle else MapJson.mapWords(mapTitle, loaded.trackCount, loaded.total)
+    }
     LaunchedEffect(loaded) {
         if (loaded == null) return@LaunchedEffect
+        shown = loaded.photos
         mapView.getMapAsync { map ->
             val style = when {
                 loaded.styleUrl != null -> Style.Builder().fromUri(loaded.styleUrl)
@@ -368,29 +435,56 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
                 else -> Style.Builder().fromJson(MapJson.DEFAULT_STYLE)
             }
             map.setStyle(style) { s ->
-                drawMap(map, s, loaded, mapView, scope, api, of, onPhotos = { ids, tapped -> open(ids, tapped) }, onNote = { note = it }, onProblem = { problem = it })
+                drawMap(map, s, loaded, mapView, scope, api, of, onPhotos = { ids, tapped -> open(ids, tapped) }, onNote = { note = it }, onProblem = { problem = it }, onShown = { shown = it })
+                drawn = map
             }
         }
     }
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                    Text(if (of.kind == "album") "Album map" else "Map of ${of.title}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text(mapTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                 }
+                val wrong = problem
                 when {
-                    loaded == null && problem == null -> Progress("Fetching the map…")
+                    loaded == null && wrong == null -> Progress("Fetching the map…")
+                    loaded == null && wrong != null -> TryAgain(wrong) { again++ }
                     loaded != null && loaded.total == 0 && loaded.trackCount == 0 ->
-                        Text("Nothing to put on the map here yet. A photo gets its place from the camera, from a track covering the moment it was taken, or from one a family member sets on the website.")
-                    loaded != null -> Text("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a photo's pin to see it; tap a numbered circle to zoom in.", style = MaterialTheme.typography.bodySmall)
+                        Text("Nothing to put on the map here yet. A photo gets its place from the camera, from a route covering the moment it was taken, or from one a family member sets on the website.")
+                    loaded != null -> Text("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a photo's pin to see it, or tap a numbered circle to zoom in. Photos on this map opens the photos in the part of the map now showing.", style = MaterialTheme.typography.bodySmall)
                 }
-                problem?.let { Text(it, color = Rust) }
-                if (busy) Text("Getting the photos…", style = MaterialTheme.typography.bodySmall)
+                if (loaded != null && wrong != null) Text(wrong, color = Rust, modifier = Modifier.announced())
+                if (loaded != null && loaded.total > 0) {
+                    // The pins can only be tapped by sight: this opens the same photos without touching the map.
+                    OutlinedButton(enabled = drawn != null && !busy, onClick = { openInView() }) { Text("Photos on this map") }
+                }
+                if (busy) Text("Getting the photos…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+                AndroidView(
+                    factory = { mapView },
+                    modifier = Modifier.fillMaxSize().semantics {
+                        contentDescription = if (loaded == null) mapTitle else MapJson.mapWords(mapTitle, loaded.trackCount, loaded.total)
+                    },
+                )
+                // Pinching is not something everybody can do: these zoom a step at a time.
+                Column(Modifier.align(Alignment.CenterEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = drawn != null,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(48.dp).semantics { contentDescription = "Zoom in" },
+                        onClick = { drawn?.animateCamera(CameraUpdateFactory.zoomIn()) },
+                    ) { Text("+", style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics { }) }
+                    Button(
+                        enabled = drawn != null,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(48.dp).semantics { contentDescription = "Zoom out" },
+                        onClick = { drawn?.animateCamera(CameraUpdateFactory.zoomOut()) },
+                    ) { Text("−", style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics { }) }
+                }
                 // OpenStreetMap asks for its credit to be seen on the map, not only behind the map's ⓘ button.
                 if (loaded != null && loaded.styleUrl == null) {
                     Text(
@@ -404,15 +498,16 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
                     Text(
                         said,
                         color = Color.White,
-                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp).background(Color(0xCC000000)).padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp).background(Color(0xCC000000)).padding(horizontal = 12.dp, vertical = 6.dp).announced(),
                     )
                 }
             }
         }
         // Drawn over the map rather than in its place, so going back finds the map just where it was left.
-        // It takes every touch that lands on it, so a tap on the photo never reaches the map underneath.
+        // It takes every touch that lands on it, so a tap on the photo never reaches the map underneath; and it does
+        // so without being a button itself, so a screen reader finds the viewer's own buttons one by one.
         viewing?.let { items ->
-            Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
                 Viewer(api, baseUrl, items, first, of.title.ifEmpty { null }, onClose = { viewing = null })
             }
         }
@@ -431,6 +526,7 @@ private fun drawMap(
     onPhotos: (List<String>, String?) -> Unit,
     onNote: (String?) -> Unit,
     onProblem: (String?) -> Unit,
+    onShown: (MapPhotos) -> Unit,
 ) {
     val density = view.resources.displayMetrics.density
     val px = { dp: Float -> (dp * density).toInt() }
@@ -622,6 +718,7 @@ private fun drawMap(
                 if (answer != null && !view.isDestroyed) {
                     photos.setGeoJson(MapJson.pinsJson(answer.pins))
                     cells.setGeoJson(MapJson.cellsJson(answer.cells))
+                    onShown(answer)
                 }
             }
         }

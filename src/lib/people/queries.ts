@@ -124,8 +124,23 @@ async function suggestedPeople(clusterIds: string[]): Promise<Map<string, { id: 
 
 /** Media a person appears in, over time, restricted to what the viewer may see. */
 export async function personMedia(viewer: Viewer, personId: string) {
+  return db.photo.findMany({ where: personMediaWhere(viewer, personId), orderBy: PERSON_MEDIA_ORDER, select: photoCardSelect });
+}
+
+/** Which items a person or pet is in, for this viewer. */
+function personMediaWhere(viewer: Viewer, personId: string): Prisma.PhotoWhereInput {
   // Both routes to a photograph count, as in idsWithPerson: a tag or confirmed face, or a confirmed animal match.
-  return db.photo.findMany({ where: { AND: [visibleMediaWhere(viewer), { OR: [{ faces: { some: { personId, status: "CONFIRMED" } } }, { animals: { some: { personId, status: "CONFIRMED" } } }] }] }, orderBy: [{ takenAt: "asc" }], select: photoCardSelect });
+  return { AND: [visibleMediaWhere(viewer), { OR: [{ faces: { some: { personId, status: "CONFIRMED" } } }, { animals: { some: { personId, status: "CONFIRMED" } } }] }] };
+}
+
+/** Oldest first; the id settles two taken in the same second (or with no date), so pages never repeat or skip one. */
+const PERSON_MEDIA_ORDER = [{ takenAt: "asc" }, { id: "asc" }] satisfies Prisma.PhotoOrderByWithRelationInput[];
+
+/** One page of the finished items a person or pet is in, and how many there are in all: only that page is read. */
+export async function personMediaPage(viewer: Viewer, personId: string, skip: number, take: number) {
+  const where = { AND: [personMediaWhere(viewer, personId), { status: "READY" as const }] } satisfies Prisma.PhotoWhereInput;
+  const [items, total] = await Promise.all([db.photo.findMany({ where, orderBy: PERSON_MEDIA_ORDER, skip, take, select: photoCardSelect }), db.photo.count({ where })]);
+  return { items, total };
 }
 
 export type FaceCounts = { templates: number; unnamed: number; people: number; nextPurge: Date | null };

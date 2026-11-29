@@ -25,9 +25,9 @@ class PhonesTest {
     fun saysWhenEachWasSignedInAndLastUsed() {
         val phones = PhonesJson.phones(body)
         val utc = ZoneId.of("UTC")
-        assertEquals("Signed in 3 Nov 2026 · last used 29 Nov 2026", PhonesJson.detail(phones[0], utc))
-        assertEquals("Signed in 2 Jan 2025", PhonesJson.detail(phones[1], utc))
-        assertEquals("Signed in 3 Jan 2025", PhonesJson.detail(phones[1], ZoneId.of("Europe/Warsaw")))
+        assertEquals("Signed in Tue, Nov 3, 2026 · last used Sun, Nov 29, 2026", PhonesJson.detail(phones[0], utc))
+        assertEquals("Signed in Thu, Jan 2, 2025", PhonesJson.detail(phones[1], utc))
+        assertEquals("Signed in Fri, Jan 3, 2025", PhonesJson.detail(phones[1], ZoneId.of("Europe/Warsaw")))
     }
 
     @Test

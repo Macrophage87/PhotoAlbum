@@ -47,7 +47,11 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|fontScale|density"
             android:windowSoftInputMode="adjustResize">
+            <!-- configChanges: turning the phone, a larger font, dark mode or a keyboard does not start the activity
+                 again. Compose redraws for each of these by itself, and starting again would throw away where the
+                 member was (back to the front page) and end a slideshow on a television. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -94,6 +98,44 @@
                 <data android:mimeType="application/tcx+xml" />
                 <data android:mimeType="application/vnd.ant.fit" />
                 <data android:mimeType="application/fit" />
+            </intent-filter>
+            <!-- The same files from a file manager that does not know their kind and calls them "any file" or plain
+                 XML. Offered only when the name ends in .gpx, .fit or .tcx, so the app is not put forward for every
+                 file on the phone. (The pattern stops at the first dot it meets, hence one line for each number of
+                 dots that may come before the ending.) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/xml" />
+                <data android:mimeType="application/xml" />
+                <data android:pathPattern=".*\\.gpx" />
+                <data android:pathPattern=".*\\..*\\.gpx" />
+                <data android:pathPattern=".*\\..*\\..*\\.gpx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.gpx" />
+                <data android:pathPattern=".*\\.fit" />
+                <data android:pathPattern=".*\\..*\\.fit" />
+                <data android:pathPattern=".*\\..*\\..*\\.fit" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.fit" />
+                <data android:pathPattern=".*\\.tcx" />
+                <data android:pathPattern=".*\\..*\\.tcx" />
+                <data android:pathPattern=".*\\..*\\..*\\.tcx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.tcx" />
+                <data android:pathPattern=".*\\.GPX" />
+                <data android:pathPattern=".*\\..*\\.GPX" />
+                <data android:pathPattern=".*\\..*\\..*\\.GPX" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.GPX" />
+                <data android:pathPattern=".*\\.FIT" />
+                <data android:pathPattern=".*\\..*\\.FIT" />
+                <data android:pathPattern=".*\\..*\\..*\\.FIT" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.FIT" />
+                <data android:pathPattern=".*\\.TCX" />
+                <data android:pathPattern=".*\\..*\\.TCX" />
+                <data android:pathPattern=".*\\..*\\..*\\.TCX" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.TCX" />
             </intent-filter>
         </activity>
 

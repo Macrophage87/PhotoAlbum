@@ -70,4 +70,16 @@ class PhotoDetailsTest {
         assertEquals("Old", withDetails(item.copy(id = "p9"), details).caption)
         assertEquals(item, withDetails(item, null))
     }
+
+    @Test
+    fun `the helper's title is read apart from the photo's own, and is never what is sent`() {
+        val p = PhotoJson.answer("""{"photo":{"id":"p3","title":null,"suggestedTitle":"Grandma at the harbor","canEdit":true,"canEditTitle":true}}""").photo
+        assertNull(p.title)
+        assertEquals("Grandma at the harbor", p.suggestedTitle)
+        // The box starts from the photo's own title, so an untouched box sends an empty title, not the suggestion.
+        assertEquals("", JSONObject(PhotoJson.wordsRequest("Lunch", p.title ?: "")).getString("title"))
+        assertNull(PhotoJson.answer("""{"photo":{"id":"p4","title":"Boat"}}""").photo.suggestedTitle)
+        assertTrue(PhotoJson.titleHint("Grandma at the harbor").contains("Grandma at the harbor"))
+        assertEquals("Shown when the item is listed or shared.", PhotoJson.titleHint(null))
+    }
 }

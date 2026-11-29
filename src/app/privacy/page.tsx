@@ -8,6 +8,7 @@ import { mlConfigured } from "@/lib/ml/client";
 import { faceGates } from "@/lib/people/gates";
 import { petGates } from "@/lib/pets/gates";
 import { faceCounts } from "@/lib/people/queries";
+import { originOf, DEFAULT_TILE_ORIGIN, DEFAULT_GLYPH_ORIGIN } from "@/lib/security/csp";
 
 export const metadata = { title: "Privacy", robots: { index: false, follow: false } };
 
@@ -24,6 +25,9 @@ export default async function PrivacyPage() {
   const gates = await annotationGates();
   const fg = await faceGates();
   const fc = await faceCounts(fg.retentionDays);
+  // The map provider's host names as this album is set up, the same ones the browser is allowed to reach.
+  const hostOf = (origin: string) => origin.replace(/^https?:\/\//, "");
+  const mapHosts = [...new Set([originOf(process.env.NEXT_PUBLIC_TILE_URL) ?? DEFAULT_TILE_ORIGIN, originOf(process.env.NEXT_PUBLIC_MAP_STYLE_URL), originOf(process.env.NEXT_PUBLIC_MAP_GLYPHS_URL) ?? DEFAULT_GLYPH_ORIGIN].filter((o): o is string => Boolean(o)).map(hostOf))].join(" and ");
   const flows: Flow[] = [
     {
       name: "AI descriptions (Anthropic)",
@@ -41,15 +45,15 @@ export default async function PrivacyPage() {
     },
     {
       name: "Weekly email of what's new",
-      what: "To each member who turned it on: the titles of trips and collections that had something added, how many photos, and up to four pictures. The pictures are only ones already open to everyone on the album's public pages, fetched by the mail program from the album like a link's preview; nothing only the family can see is put in the email.",
+      what: "To each member who turned it on: what the rest of the family added that week. Trips and collections that are not family-only are named, with how many photos each gained. Family-only trips and collections are never named: the email only counts what was added to them (for example, \u201c3 new photos in family-only trips and collections\u201d). It shows up to four pictures, and only pictures anyone could already see on the album's public pages; the mail program fetches them from the album, like a link's preview. No family-only picture, title, caption or comment is put in the email.",
       when: "Once a week, on Sunday morning, and only when something is new.",
       off: "Each member turns it off on their account page, in the app, or from the link in the email. Leave SMTP_HOST empty and it is printed to the server log instead.",
       enabled: Boolean(e.SMTP_HOST),
     },
     {
       name: "Map tiles",
-      what: "Your browser asks the configured tile server for map images as you pan; the server learns this site's origin, never a photo, trip or share link.",
-      when: "Whenever a map is open.",
+      what: `Your browser, or the phone app, asks the map provider (${mapHosts}) for map pictures and the lettering on them as you move around the map. The request goes straight from your device to the provider, not through the album. The provider learns which part of the world is being looked at and the device's internet address; a browser also tells it this site's address. It never gets a photo, a trip, a route or a share link.`,
+      when: "Whenever a map is open, on the website or in the phone app.",
       off: "Point NEXT_PUBLIC_TILE_URL at a self-hosted tile server, or avoid the map pages.",
       enabled: true,
     },
@@ -131,6 +135,17 @@ export default async function PrivacyPage() {
           <p>Every signed-in family member sees everything. Anonymous visitors see only trips and collections marked public. A secret link opens exactly one trip or collection and never the front page, timeline, map or search.</p>
           <p>A photo is visible to anyone who may open its trip or any collection holding it. Putting a private trip&apos;s photo into a public collection publishes that photo; the album warns before it happens and again when lowering a container would leave photos exposed elsewhere.</p>
           <p>Who uploaded a photo is shown to family members only, by name; email addresses appear only on the admin page.</p>
+          <p>Family comments on a photo are for signed-in family members only, on the website and in the phone app. Visitors and people with a secret link never see them, they are not in search or the weekly email, and they are never sent to the AI helper. Only the person who wrote a comment, or an admin, can change or delete it.</p>
+          <p>Any signed-in family member can download a whole trip or collection as one zip file. The zip holds the original files exactly as they were added, which can include where and when each photo was taken. Visitors and people with a secret link cannot download it.</p>
+        </section>
+
+        <section className="space-y-2 text-sm">
+          <h2 className="font-display text-xl font-semibold">The phone app</h2>
+          <p>Signing in: the app stays signed in on a phone until you sign it out. You can do that in the app, or on Your account on the website, where every phone you have connected is listed. Signing a phone out there stops it straight away, which is the thing to do if a phone is lost.</p>
+          <p>Adding photos on their own: this is off unless you turn it on in the app. When it is on, new photos and videos taken with that phone&apos;s camera are added to the album without you choosing them. Only camera photos and videos go: never screenshots, downloads, or pictures saved from messages or other apps.</p>
+          <p>Recording a route: the app uses the phone&apos;s GPS only while you are recording. The route is kept on the phone and nowhere else until you add it to a trip. If you discard it, the album never receives it.</p>
+          <p>Garmin: if you connect a Garmin account, your Garmin key stays on your phone. It is never sent to the album. The app talks to Garmin directly (personal.connectapi.garmin.com) to fetch your activities, and the album only receives the route files you choose to add to a trip. Heart rate, cadence and power are removed from each file before it is added, unless you turn on &ldquo;Send heart rate, cadence and power&rdquo; in the app.</p>
+          <p>Maps: the app&apos;s map loads its map pictures directly from the map provider ({mapHosts}), the same as the website does. See &ldquo;Map tiles&rdquo; above.</p>
         </section>
 
         <section className="space-y-2 text-sm">
@@ -147,7 +162,7 @@ export default async function PrivacyPage() {
             {e.VISITOR_STATS_RETENTION_DAYS} days, nothing is sent anywhere, and only admins can see it. Set
             VISITOR_STATS_ENABLED=false to count nothing.
           </p>
-          <p>Originals are kept as uploaded, plus web-sized renditions. Deleting a photo removes its files. Sign-in sessions last about three months; magic links expire after fifteen minutes and work once. A member&apos;s Google connection is one encrypted refresh token, deleted when they disconnect or are removed. Photos brought over from Google keep the Google item id so a second import skips them.</p>
+          <p>Originals are kept as uploaded, plus web-sized renditions. Deleting a photo removes its files. Sign-in sessions on the website last about three months; a phone connected to the app stays signed in until it is signed out. Magic links expire after fifteen minutes and work once. A member&apos;s Google connection is one encrypted refresh token, deleted when they disconnect or are removed. Photos brought over from Google keep the Google item id so a second import skips them.</p>
         </section>
       </Container>
     </AppShell>

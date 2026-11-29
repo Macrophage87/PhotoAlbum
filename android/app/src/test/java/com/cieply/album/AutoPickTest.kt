@@ -72,5 +72,85 @@ class AutoPickTest {
         assertFalse(AutoPick.isCameraFolder("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/"))
         assertFalse(AutoPick.isCameraFolder("DCIM/.Trash/"))
         assertFalse(AutoPick.isCameraFolder(null))
+        // However the phone writes the folder's name.
+        assertTrue(AutoPick.isCameraFolder("dcim/camera/"))
+        assertTrue(AutoPick.isCameraFolder("/DCIM/Camera/"))
+        assertTrue(AutoPick.isCameraFolder(" DCIM/Camera"))
+        assertFalse(AutoPick.isCameraFolder("dcim/SCREENSHOTS/"))
+        assertFalse(AutoPick.isCameraFolder("DCIM"))
+        assertFalse(AutoPick.isCameraFolder(""))
+    }
+
+    @Test
+    fun theSameFileFoundTwiceInOneLookIsQueuedOnce() {
+        val (fresh, next) = AutoPick.plan(AutoPick.start(1000), listOf(Found("a", 1100), Found("a", 1100), Found("b", 1050)), emptySet(), emptySet())
+        assertEquals(listOf("b", "a"), fresh.map { it.key })
+        assertEquals(setOf("a", "b"), next.handled.keys)
+        // The same library entry under two keys (its size was read part way through a change) is one file too.
+        val (one, _) = AutoPick.plan(AutoPick.start(1000), listOf(Found("a|1|1", 1100, "#7@1100"), Found("a|2|2", 1100, "#7@1100")), emptySet(), emptySet())
+        assertEquals(1, one.size)
+    }
+
+    @Test
+    fun aLookReachesBackExactlyADayAndNoFurther() {
+        val (_, state) = AutoPick.plan(AutoPick.start(1000), listOf(Found("newest", 1000 + 3 * day)), emptySet(), emptySet())
+        val edge = state.seen - day
+        assertEquals(edge, state.lookFrom)
+        val (fresh, next) = AutoPick.plan(state, listOf(Found("at", edge), Found("older", edge - 1)), emptySet(), emptySet())
+        assertEquals(listOf("at"), fresh.map { it.key })
+        // What is remembered reaches back just as far.
+        assertEquals(setOf("newest", "at"), next.handled.keys)
+    }
+
+    @Test
+    fun aPhotoEditedOrFinishedLateIsNotQueuedAgain() {
+        // Queued as the camera wrote it; then edited in place, which changes its size and its "changed" time but
+        // not which entry of the library it is.
+        val (first, state) = AutoPick.plan(AutoPick.start(1000), listOf(Found("IMG_1.jpg|500|1100", 1100, AutoPick.entryId(7, 1100))), emptySet(), emptySet())
+        assertEquals(1, first.size)
+        assertEquals(setOf("#7@1100"), state.handled.keys)
+        val (again, after) = AutoPick.plan(state, listOf(Found("IMG_1.jpg|650|1900", 1100, AutoPick.entryId(7, 1100))), setOf("IMG_1.jpg|500|1100"), emptySet())
+        assertTrue(again.isEmpty())
+        assertEquals(state.handled, after.handled)
+        // Another photo that happens to have the same name and size is still a different entry.
+        val (other, _) = AutoPick.plan(state, listOf(Found("IMG_1.jpg|500|1100", 1200, AutoPick.entryId(8, 1200))), emptySet(), emptySet())
+        assertEquals(1, other.size)
+    }
+
+    @Test
+    fun whatAnOlderVersionRememberedStillCounts() {
+        // Before, a file was remembered by its name, size and "changed" time.
+        val old = AutoPick.read("{\"since\":1000,\"seen\":1100,\"handled\":{\"IMG_1.jpg|500|1100\":1100}}")!!
+        val (fresh, next) = AutoPick.plan(
+            old,
+            listOf(Found("IMG_1.jpg|500|1100", 1100, AutoPick.entryId(7, 1100)), Found("IMG_2.jpg|600|1150", 1150, AutoPick.entryId(8, 1150))),
+            emptySet(),
+            emptySet(),
+        )
+        assertEquals(listOf("IMG_2.jpg|600|1150"), fresh.map { it.key })
+        assertEquals(setOf("IMG_1.jpg|500|1100", "#8@1150"), next.handled.keys)
+        assertEquals(next, AutoPick.read(AutoPick.write(next)))
+    }
+
+    @Test
+    fun aFileStillBeingWrittenIsLeftForTheNextLook() {
+        assertFalse(AutoPick.settled(1000, 1000))
+        assertFalse(AutoPick.settled(1000, 1000 + AutoPick.QUIET_SECONDS - 1))
+        assertTrue(AutoPick.settled(1000, 1000 + AutoPick.QUIET_SECONDS))
+        // No "changed" time, or one in the future, is not waited for.
+        assertTrue(AutoPick.settled(null, 1000))
+        assertTrue(AutoPick.settled(5000, 1000))
+    }
+
+    @Test
+    fun whatIsKeptThatWillNotReadDoesNotStopTheApp() {
+        assertNull(AutoPick.read("{}"))
+        assertNull(AutoPick.read(""))
+        assertNull(AutoPick.read("[]"))
+        assertNull(AutoPick.read("{\"since\":\"soon\",\"seen\":5}"))
+        // No list of what was dealt with reads as none; one entry that is not a number is left out.
+        assertEquals(AutoState(1, 2, emptyMap()), AutoPick.read("{\"since\":1,\"seen\":2}"))
+        assertEquals(AutoState(1, 2, emptyMap()), AutoPick.read("{\"since\":1,\"seen\":2,\"handled\":[]}"))
+        assertEquals(AutoState(1, 2, mapOf("good" to 9L)), AutoPick.read("{\"since\":1,\"seen\":2,\"handled\":{\"bad\":\"x\",\"good\":9}}"))
     }
 }

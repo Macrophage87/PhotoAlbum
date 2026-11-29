@@ -93,7 +93,8 @@ export async function deleteTripAs(user: Editor, trip: EditableTrip): Promise<"d
  * may tidy it, whatever anyone else put on it; everybody else may take off only the photographs they uploaded.
  */
 export async function removePhotosFromTrip(user: Editor, slug: string, asked: string[]): Promise<{ removed: number; notYours: number }> {
-  const trip = await db.trip.findUnique({ where: { slug }, select: { id: true, createdById: true, coverPhotoId: true } });
+  // A trip that is being deleted is not there to be arranged: its photos are already on their way off it.
+  const trip = await db.trip.findUnique({ where: { slug, deletingAt: null }, select: { id: true, createdById: true, coverPhotoId: true } });
   if (!trip) throw new ArrangeError("Trip not found", 404);
   const list = canEditContainer(user, trip) ? asked : await editableMediaIds(user, asked);
   if (!list.length) return { removed: 0, notYours: asked.length };

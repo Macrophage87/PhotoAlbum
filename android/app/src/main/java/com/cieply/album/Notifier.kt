@@ -13,12 +13,16 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 /**
- * The one notification the app shows: how sending is going, and how it ended. It is only a sign. Sending does not
- * depend on it, so a member who says no to notifications loses nothing but the sign.
+ * The notification about adding photos to the album: how it is going, and how it ended. It is only a sign. Adding
+ * does not depend on it, so a member who says no to notifications loses nothing but the sign. A second one asks the
+ * member to sign in again when the album no longer accepts this phone.
  */
 object Notifier {
     private const val CHANNEL = "uploads"
     private const val ID = 1
+
+    /** Its own number, so that "Sign in again" stays until it is dealt with, whatever else is shown. (2 and 3 are taken.) */
+    private const val SIGN_IN_ID = 5
 
     /** The permission to ask for before the first send, on the Android versions that ask at all. */
     val permission: String? = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
@@ -31,8 +35,8 @@ object Notifier {
 
     private fun channel(context: Context) {
         // Low importance: it sits in the shade without a sound, as a progress bar should.
-        val channel = NotificationChannel(CHANNEL, "Sending to the album", NotificationManager.IMPORTANCE_LOW)
-        channel.description = "Shows how many photos and videos are still to send."
+        val channel = NotificationChannel(CHANNEL, "Adding to the album", NotificationManager.IMPORTANCE_LOW)
+        channel.description = "Shows how many photos and videos are still to be added to the album."
         context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
     }
 
@@ -52,10 +56,10 @@ object Notifier {
             .setOnlyAlertOnce(true)
     }
 
-    private fun show(context: Context, builder: NotificationCompat.Builder) {
+    private fun show(context: Context, builder: NotificationCompat.Builder, id: Int = ID) {
         if (!allowed(context)) return
         try {
-            NotificationManagerCompat.from(context).notify(ID, builder.build())
+            NotificationManagerCompat.from(context).notify(id, builder.build())
         } catch (e: SecurityException) {
             // Taken away between the check and the call: nothing is shown, and nothing else changes.
         }
@@ -63,20 +67,38 @@ object Notifier {
 
     /** While files are going. */
     fun sending(context: Context, left: Int) =
-        show(context, builder(context, "Sending to the album", Helpers.progressLine(left)).setOngoing(true).setProgress(0, 0, true))
+        show(context, builder(context, "Adding to the album", Helpers.progressLine(left)).setOngoing(true).setProgress(0, 0, true))
 
     /** Stopped part way with files still to go: no connection, or Android called time. They go on their own later. */
     fun waiting(context: Context, left: Int, wifiOnly: Boolean) = show(
         context,
-        builder(context, if (wifiOnly) "Waiting for Wi-Fi" else "Waiting for a connection", "${Helpers.progressLine(left)}. They will go on their own."),
+        builder(context, if (wifiOnly) "Waiting for Wi-Fi" else "Waiting for a connection", "${Helpers.progressLine(left)}. They will be added on their own."),
     )
 
     /** Nothing left to send. */
     fun finished(context: Context, inAlbum: Int, failed: Int, tooBig: Int) = show(
         context,
-        builder(context, if (failed + tooBig > 0) "Sending finished, with some left over" else "All sent to the album", Helpers.finishedLine(inAlbum, failed, tooBig))
+        builder(context, if (failed + tooBig > 0) "Finished, with some not added" else "All added to the album", Helpers.finishedLine(inAlbum, failed, tooBig))
             .setAutoCancel(true),
     )
+
+    /**
+     * The album no longer accepts this phone's sign-in, found out while adding photos in the background. Nothing is
+     * lost: what was waiting stays on the phone, and goes once the member has signed in again. Tapping opens the app.
+     */
+    fun signInAgain(context: Context, waiting: Int) = show(
+        context,
+        builder(
+            context,
+            "Sign in again to keep adding photos",
+            if (waiting == 1) "1 photo or video is waiting on this phone. Tap to open the app and sign in."
+            else "$waiting photos and videos are waiting on this phone. Tap to open the app and sign in.",
+        ).setAutoCancel(true),
+        SIGN_IN_ID,
+    )
+
+    /** The sign-in works again. */
+    fun signedIn(context: Context) = NotificationManagerCompat.from(context).cancel(SIGN_IN_ID)
 
     fun clear(context: Context) = NotificationManagerCompat.from(context).cancel(ID)
 }

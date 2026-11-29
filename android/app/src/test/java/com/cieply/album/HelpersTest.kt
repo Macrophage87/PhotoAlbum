@@ -102,8 +102,8 @@ class HelpersTest {
     @Test
     fun `the queue is summed up in a line`() {
         assertEquals(null, Helpers.queueSummary(0, 0, 0))
-        assertEquals("3 waiting to send", Helpers.queueSummary(3, 0, 0))
-        assertEquals("3 waiting to send, 12 in the album, 1 not sent", Helpers.queueSummary(3, 12, 1))
+        assertEquals("3 waiting to be added", Helpers.queueSummary(3, 0, 0))
+        assertEquals("3 waiting to be added, 12 in the album, 1 not added", Helpers.queueSummary(3, 12, 1))
     }
 
     @Test
@@ -126,22 +126,22 @@ class HelpersTest {
 
     @Test
     fun `a trip's days are written in a line`() {
-        assertEquals("10 to 16 August 2025", Helpers.tripDays("2025-08-10", "2025-08-16"))
-        assertEquals("30 July to 2 August 2025", Helpers.tripDays("2025-07-30", "2025-08-02"))
-        assertEquals("28 December 2025 to 3 January 2026", Helpers.tripDays("2025-12-28", "2026-01-03"))
-        assertEquals("4 July 2025", Helpers.tripDays("2025-07-04", "2025-07-04"))
+        assertEquals("Aug 10 to 16, 2025", Helpers.tripDays("2025-08-10", "2025-08-16"))
+        assertEquals("Jul 30 to Aug 2, 2025", Helpers.tripDays("2025-07-30", "2025-08-02"))
+        assertEquals("Dec 28, 2025 to Jan 3, 2026", Helpers.tripDays("2025-12-28", "2026-01-03"))
+        assertEquals("Jul 4, 2025", Helpers.tripDays("2025-07-04", "2025-07-04"))
         assertEquals("", Helpers.tripDays("", "nonsense"))
     }
 
     @Test
     fun `the notification says what is left and how it ended`() {
-        assertEquals("1 left to send", Helpers.progressLine(1))
-        assertEquals("7 left to send", Helpers.progressLine(7))
+        assertEquals("1 left to add", Helpers.progressLine(1))
+        assertEquals("7 left to add", Helpers.progressLine(7))
         assertEquals("12 in the album", Helpers.finishedLine(12, 0, 0))
-        assertEquals("12 in the album, 1 not sent, 1 video is too big and needs YouTube", Helpers.finishedLine(12, 1, 1))
+        assertEquals("12 in the album, 1 not added, 1 video is too big and needs YouTube", Helpers.finishedLine(12, 1, 1))
         assertEquals("2 videos are too big and need YouTube", Helpers.finishedLine(0, 0, 2))
-        assertEquals("Nothing left to send", Helpers.finishedLine(0, 0, 0))
-        assertEquals("1 waiting to send, 2 for YouTube", Helpers.queueSummary(1, 0, 0, 2))
+        assertEquals("Nothing left to add", Helpers.finishedLine(0, 0, 0))
+        assertEquals("1 waiting to be added, 2 for YouTube", Helpers.queueSummary(1, 0, 0, 2))
     }
 
     private fun slide(id: String, dayKey: String?) = Slide(id, null, null, null, null, "/t/$id", "/c/$id", dayKey)
@@ -305,5 +305,30 @@ class HelpersTest {
         assertEquals("11:59 PM", Helpers.clock(23, 59))
         assertEquals(Pair(10L, 30L), Helpers.span(listOf(20L, 10L, 30L)))
         assertNull(Helpers.span(emptyList()))
+    }
+
+    @Test
+    fun `days and times are written one way everywhere`() {
+        assertEquals("Tue, Aug 12, 2025", dayText(java.time.LocalDate.of(2025, 8, 12)))
+        assertEquals("Tue, Aug 12, 2025", Helpers.dayLabel("2025-08-12", true))
+        assertEquals("3:04 PM", timeText(java.time.LocalTime.of(15, 4)))
+        assertEquals("12:00 AM", timeText(java.time.LocalTime.MIDNIGHT))
+    }
+
+    @Test
+    fun `a failed call is said in the album's words or in plain ones, never the phone's`() {
+        assertEquals("That trip is not yours to change.", reachProblem(AlbumException("That trip is not yours to change.", 403)))
+        val plain = "Could not reach the album. Check the internet connection and try again."
+        assertEquals(plain, reachProblem(java.net.UnknownHostException("Unable to resolve host \"album.example.com\": No address associated with hostname")))
+        assertEquals(plain, reachProblem(java.io.IOException("unexpected end of stream")))
+        assertEquals(plain, reachProblem(AlbumException("")))
+    }
+
+    @Test
+    fun `a picture over the edge is always shrunk as it is read`() {
+        assertEquals(1, Helpers.sampleSize(4096, 3000))
+        assertEquals(2, Helpers.sampleSize(4097, 3000))
+        assertEquals(2, Helpers.sampleSize(8160, 6120))
+        assertEquals(4, Helpers.sampleSize(8200, 6000))
     }
 }

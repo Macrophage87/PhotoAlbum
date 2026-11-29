@@ -37,55 +37,103 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 /*
  * Sharing, as the website does it and as a phone does it: who can see a trip, a collection or an activity, and its
- * link for people without an account; and sending photos and clips on to another app (Messages, WhatsApp, email)
+ * link for people without an account; and sending photos and videos on to another app (Messages, WhatsApp, email)
  * through Android's share sheet.
  */
 
 /** The most sent on at once: a share sheet handed hundreds of files tends to give up. */
 const val MOST_TO_SEND = 50
 
-/** Gets photos and clips ready to hand to another app, and hands them over. */
+/** What was got ready: the share sheet to open (null when there is nothing to send), how many are in it, and how many photos could not be prepared. */
+class Prepared(val intent: Intent?, val ready: Int, val failed: Int)
+
+/** Gets photos and videos ready to hand to another app, and hands them over. */
 object Outgoing {
-    private fun folder(context: Context): File = File(context.cacheDir, "outgoing").apply { mkdirs() }
+    private fun root(context: Context): File = File(context.cacheDir, "outgoing")
+
+    /** Deletes everything that was prepared for sending: the copies are only for the app they were handed to. */
+    fun clear(context: Context) {
+        try {
+            root(context).deleteRecursively()
+        } catch (e: Exception) {
+            // Whatever could not be deleted is in the app's own cache, which the phone clears itself.
+        }
+    }
 
     /**
      * Each photo is fetched as the album gives it to anybody outside the family (no location, no camera details) and
-     * written as a JPEG, which every app takes; each clip is its playable copy; a YouTube video is its link.
-     * `progress` is told how many are ready. Blocks: call off the main thread.
+     * written as a JPEG, which every app takes; each video is its playable copy; a YouTube video is its link.
+     * `progress` is told how many are ready. Every send gets a folder of its own under a name nobody can guess, and
+     * the folder is deleted again if the send is cancelled or fails. Call off the main thread.
      */
-    fun prepare(context: Context, api: AlbumApi, items: List<AlbumItem>, title: String?, progress: (Int) -> Unit): Intent? {
-        val dir = folder(context)
+    suspend fun prepare(context: Context, api: AlbumApi, items: List<AlbumItem>, title: String?, progress: (Int) -> Unit): Prepared {
         // What was sent last time has been handed over; nothing else keeps it.
-        dir.listFiles()?.forEach { it.delete() }
+        clear(context)
+        val dir = File(root(context), UUID.randomUUID().toString())
+        if (!dir.mkdirs()) throw AlbumException("The phone could not make room to get them ready.")
         val files = ArrayList<Uri>()
         val links = ArrayList<String>()
         var photos = 0
         var clips = 0
-        items.take(MOST_TO_SEND).forEachIndexed { index, item ->
-            when {
-                item.youtubeId != null -> links.add("https://youtu.be/${item.youtubeId}")
-                item.clip != null -> {
-                    val file = File(dir, Helpers.outgoingName(title, index, "mp4"))
-                    api.download(item.clip, file)
-                    files.add(uriOf(context, file))
-                    clips++
+        var failed = 0
+        try {
+            for ((index, item) in items.take(MOST_TO_SEND).withIndex()) {
+                // Cancelled between two of them: stop here rather than fetch the rest.
+                currentCoroutineContext().ensureActive()
+                val clip = item.clip
+                when {
+                    item.youtubeId != null -> links.add("https://youtu.be/${item.youtubeId}")
+                    clip != null -> {
+                        val file = File(dir, Helpers.outgoingName(title, index, "mp4"))
+                        // Interruptible, so that Cancel stops a long download too.
+                        runInterruptible { api.download(clip, file) }
+                        files.add(uriOf(context, file))
+                        clips++
+                    }
+                    else -> {
+                        val file = File(dir, Helpers.outgoingName(title, index, "jpg"))
+                        // Fetched to a file and read from there, so the download is never held in memory beside the picture.
+                        val fetched = File(dir, "fetched-$index.tmp")
+                        val written = try {
+                            runInterruptible { api.download(item.send ?: item.medium, fetched) }
+                            writeJpeg(fetched, file)
+                        } catch (e: OutOfMemoryError) {
+                            // Too big for this phone to hold: leave this one out and carry on with the rest.
+                            false
+                        } finally {
+                            fetched.delete()
+                        }
+                        if (written) {
+                            files.add(uriOf(context, file))
+                            photos++
+                        } else {
+                            file.delete()
+                            failed++
+                        }
+                    }
                 }
-                else -> {
-                    val file = File(dir, Helpers.outgoingName(title, index, "jpg"))
-                    writeJpeg(api.bytes(item.send ?: item.medium), file)
-                    files.add(uriOf(context, file))
-                    photos++
-                }
+                progress(index + 1)
             }
-            progress(index + 1)
+        } catch (e: Throwable) {
+            dir.deleteRecursively()
+            // A download stopped by Cancel fails like any other; say it was cancelled, not that the album failed.
+            currentCoroutineContext().ensureActive()
+            throw e
         }
-        if (files.isEmpty() && links.isEmpty()) return null
+        if (files.isEmpty() && links.isEmpty()) {
+            dir.deleteRecursively()
+            return Prepared(null, 0, failed)
+        }
         val type = when {
             files.isEmpty() -> "text/plain"
             clips == 0 -> "image/jpeg"
@@ -106,26 +154,35 @@ object Outgoing {
             send.clipData = clip
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        return Intent.createChooser(send, if (items.size == 1) "Send this to…" else "Send these to…")
+        val ready = files.size + links.size
+        return Prepared(Intent.createChooser(send, if (ready == 1) "Send this to…" else "Send these to…"), ready, failed)
     }
 
     private fun uriOf(context: Context, file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 
-    /** Read small enough to hold, made no bigger than [Helpers.SEND_EDGE], and written as a JPEG with nothing else in it. */
-    private fun writeJpeg(bytes: ByteArray, file: File) {
+    /**
+     * Read from the file small enough to hold, made no bigger than [Helpers.SEND_EDGE], and written as a JPEG with
+     * nothing else in it. False when the file is not a picture this phone can read.
+     */
+    private fun writeJpeg(from: File, to: File): Boolean {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        BitmapFactory.decodeFile(from.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
         val options = BitmapFactory.Options().apply { inSampleSize = Helpers.sampleSize(bounds.outWidth, bounds.outHeight) }
-        var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: throw AlbumException("That picture could not be read.")
-        val long = maxOf(bitmap.width, bitmap.height)
-        if (long > Helpers.SEND_EDGE) {
-            val scale = Helpers.SEND_EDGE.toDouble() / long
-            val smaller = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), true)
+        var bitmap = BitmapFactory.decodeFile(from.path, options) ?: return false
+        try {
+            val long = maxOf(bitmap.width, bitmap.height)
+            if (long > Helpers.SEND_EDGE) {
+                val scale = Helpers.SEND_EDGE.toDouble() / long
+                val smaller = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+                if (smaller !== bitmap) bitmap.recycle()
+                bitmap = smaller
+            }
+            to.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        } finally {
             bitmap.recycle()
-            bitmap = smaller
         }
-        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-        bitmap.recycle()
+        return true
     }
 
     /** Hands a link to another app: the title, then the link. */
@@ -151,43 +208,79 @@ object Outgoing {
 
 /**
  * Gets what was chosen ready and opens the share sheet with it, saying how far it has got. Closes itself once the
- * share sheet is open, or when the member cancels.
+ * share sheet is open, or when the member cancels. When some photos could not be prepared it says how many, and
+ * offers to send the others.
  */
 @Composable
 internal fun SendDialog(api: AlbumApi, items: List<AlbumItem>, title: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     var ready by remember { mutableIntStateOf(0) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var again by remember { mutableIntStateOf(0) }
+    // Set only when some could not be prepared, so the member is told before anything is sent.
+    var partly by remember { mutableStateOf<Prepared?>(null) }
     val count = minOf(items.size, MOST_TO_SEND)
-    LaunchedEffect(items) {
-        val intent = try {
+    LaunchedEffect(items, again) {
+        problem = null
+        ready = 0
+        val made = try {
             withContext(Dispatchers.IO) { Outgoing.prepare(context, api, items, title) { n -> ready = n } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = if (e is AlbumException) e.message else "Could not get them from the album: ${e.message ?: e.javaClass.simpleName}"
+            problem = reachProblem(e)
             return@LaunchedEffect
         }
-        if (intent != null) Outgoing.start(context, intent)
-        onClose()
+        if (made.failed > 0) {
+            partly = made
+        } else {
+            made.intent?.let { Outgoing.start(context, it) }
+            onClose()
+        }
     }
+    val left = partly
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(if (count == 1) "Sending one" else "Sending $count") },
+        title = { Text("Send to another app") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (problem == null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator()
-                        Text(if (count == 1) "Getting it ready…" else "Getting them ready: $ready of $count")
+                val failed = problem
+                when {
+                    left != null -> {
+                        Text(
+                            (if (left.failed == 1) "Could not prepare 1 photo. It may be too large for this phone." else "Could not prepare ${left.failed} photos. They may be too large for this phone.") +
+                                when (left.ready) {
+                                    0 -> ""
+                                    1 -> " The other one is ready to send."
+                                    else -> " The other ${left.ready} are ready to send."
+                                },
+                            color = Rust,
+                            modifier = Modifier.announced(),
+                        )
                     }
-                    Text("Photos go without their location or camera details, as the album gives them to anyone outside the family.", style = MaterialTheme.typography.bodySmall)
-                    if (items.size > MOST_TO_SEND) Text("Only the first $MOST_TO_SEND are sent at once.", style = MaterialTheme.typography.bodySmall)
+                    failed != null -> TryAgain(failed) { again++ }
+                    else -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator()
+                            Text(if (count == 1) "Getting it ready…" else "Getting them ready: $ready of $count")
+                        }
+                        Text("Photos go without their location or camera details, as the album gives them to anyone outside the family.", style = MaterialTheme.typography.bodySmall)
+                        if (items.size > MOST_TO_SEND) Text("Only the first $MOST_TO_SEND are sent. $MOST_TO_SEND at a time is the most another app will take.", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                problem?.let { Text(it, color = Rust) }
             }
         },
-        confirmButton = { OutlinedButton(onClick = onClose) { Text(if (problem == null) "Cancel" else "Close") } },
+        confirmButton = {
+            val intent = left?.intent
+            if (left != null && intent != null) {
+                Button(onClick = { Outgoing.start(context, intent); onClose() }) { Text(if (left.ready == 1) "Send the other one" else "Send the other ${left.ready}") }
+            } else {
+                OutlinedButton(onClick = onClose) { Text(if (problem == null && left == null) "Cancel" else "Close") }
+            }
+        },
+        dismissButton = {
+            if (left?.intent != null) OutlinedButton(onClick = { Outgoing.clear(context); onClose() }) { Text("Cancel") }
+        },
     )
 }
 
@@ -207,15 +300,18 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
     var confirming by remember { mutableStateOf<ShareChoice?>(null) }
     var replacing by remember { mutableStateOf(false) }
     var outing by remember { mutableStateOf<Outing?>(null) }
+    // What went wrong fetching it in the first place, which "Try again" asks for once more.
+    var loadProblem by remember { mutableStateOf<String?>(null) }
+    var again by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(kind, slug, activityId) {
-        sharing = try {
-            withContext(Dispatchers.IO) { api.sharing(kind, slug, activityId) }
+    LaunchedEffect(kind, slug, activityId, again) {
+        loadProblem = null
+        try {
+            sharing = withContext(Dispatchers.IO) { api.sharing(kind, slug, activityId) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
-            null
+            loadProblem = reachProblem(e)
         }
     }
 
@@ -223,18 +319,30 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
     if (picked != null) return ShareDialog(api, "activity", slug, picked.id, onClose = { outing = null })
 
     fun change(visibility: String?, newLink: Boolean) {
+        if (busy) return
+        busy = true
+        said = null
+        problem = null
         scope.launch {
-            busy = true
             try {
                 sharing = withContext(Dispatchers.IO) { api.changeSharing(kind, slug, activityId, visibility, newLink) }
                 said = if (newLink) "Made a new link. The old one no longer opens anything." else "Saved."
-                problem = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                problem = if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
+                // The album may have made the change even though its answer never came: ask how things stand now,
+                // so what is shown is who can really see it.
+                try {
+                    sharing = withContext(Dispatchers.IO) { api.sharing(kind, slug, activityId) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (ignored: Exception) {
+                    // Still out of reach: what was shown before stays, and the problem below says so.
+                }
+                problem = reachProblem(e)
+            } finally {
+                busy = false
             }
-            busy = false
         }
     }
 
@@ -247,7 +355,16 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
     confirming?.let { choice ->
         return AlertDialog(
             onDismissRequest = { confirming = null },
-            title = { Text("Make this ${choice.label.lowercase()}?") },
+            title = {
+                Text(
+                    when (choice.value) {
+                        "PUBLIC" -> "Make this $what public?"
+                        "LINK" -> "Let anyone with the link see this $what?"
+                        "PRIVATE" -> "Show this $what to the family only?"
+                        else -> "Change who can see this $what?"
+                    },
+                )
+            },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(choice.help)
@@ -272,11 +389,15 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
         onDismissRequest = onClose,
         title = { Text(now?.title?.let { "Share $it" } ?: "Share") },
         text = {
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (now == null && problem == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // What was just done, or what went wrong, stays in view under the list however far the list is scrolled.
+            Column(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val failed = loadProblem
+                if (now == null && failed == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator()
                     Text("Asking the album…")
                 }
+                if (now == null && failed != null) TryAgain(failed) { again++ }
                 if (now != null) {
                     Text("Who can see this $what", fontWeight = FontWeight.Bold)
                     if (now.canChange) {
@@ -311,12 +432,13 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
                     }
                     if (kind == "trip" && outings.isNotEmpty()) {
                         Text("Or share one activity", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-                        Text("Its own link opens its photos and track and nothing else of the trip.", style = MaterialTheme.typography.bodySmall)
+                        Text("Its own link opens its photos and route and nothing else of the trip.", style = MaterialTheme.typography.bodySmall)
                         for (o in outings) Line(o.title, o.label) { outing = o }
                     }
                 }
-                said?.let { Text(it, color = Good) }
-                problem?.let { Text(it, color = Rust) }
+              }
+              said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+              problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
             }
         },
         confirmButton = { Button(onClick = onClose) { Text("Done") } },

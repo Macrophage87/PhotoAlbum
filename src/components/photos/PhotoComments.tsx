@@ -1,15 +1,29 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import type { PhotoComments as Comments, PhotoCommentView } from "@/lib/comments/comments";
 
-/** "Aug 12, 2025" in the reader's own zone: when it was written, not when the photo was taken. */
-function writtenOn(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+/**
+ * "Aug 12, 2025": when it was written, not when the photo was taken. In the reader's own zone once the page is
+ * running in their browser; the server does not know that zone, so what it sends (and what the browser first draws
+ * over it) is the day in UTC, the same on both sides, and the reader's own day replaces it straight after.
+ */
+function writtenOn(iso: string, local: boolean): string {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...(local ? {} : { timeZone: "UTC" }) });
 }
+
+const never = () => () => {};
+/** False on the server and for the first draw in the browser, true from then on. */
+function useInBrowser(): boolean {
+  return useSyncExternalStore(never, () => true, () => false);
+}
+
+/** The album said no because nobody is signed in any more (the session ran out, or was signed out elsewhere). */
+class SignedOut extends Error {}
 
 async function ask(path: string, init?: RequestInit): Promise<Comments> {
   const res = await fetch(path, { credentials: "same-origin", cache: "no-store", ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });
+  if (res.status === 401) throw new SignedOut("Please sign in again to comment.");
   const body = (await res.json().catch(() => null)) as (Comments & { error?: string }) | null;
   if (!res.ok || !body) throw new Error(body?.error ?? "That did not work. Please try again.");
   return body;
@@ -27,7 +41,30 @@ export function PhotoComments({ photoId, initial, dark = false }: { photoId: str
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /** Set with the message when the album wants a sign-in: where the link goes, so the member comes back to this page. */
+  const [signIn, setSignIn] = useState<string | null>(null);
+  /** What just worked, said quietly to a screen reader as well as shown. */
+  const [notice, setNotice] = useState("");
   const [pending, start] = useTransition();
+  const inBrowser = useInBrowser();
+  const draftBox = useRef<HTMLTextAreaElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const editButtons = useRef(new Map<string, HTMLButtonElement>());
+  /**
+   * Where the keyboard should be once the list has been drawn again: a comment's Edit button (by its id) after saving
+   * or cancelling, or "add" for the box underneath after adding or deleting. Without it the control that was just
+   * used is gone from the page and the next Tab starts from the top.
+   */
+  const focusNext = useRef<string | null>(null);
+  useEffect(() => {
+    const want = focusNext.current;
+    if (!want) return;
+    const el = want === "add" ? (draftBox.current ?? heading.current) : editButtons.current.get(want);
+    // A button still greyed out while the album answers cannot take the keyboard: wait for the next draw.
+    if (!el || (el as HTMLButtonElement).disabled) return;
+    el.focus();
+    focusNext.current = null;
+  });
   const base = `/api/v1/album/photos/${encodeURIComponent(photoId)}/comments`;
 
   useEffect(() => {
@@ -39,14 +76,19 @@ export function PhotoComments({ photoId, initial, dark = false }: { photoId: str
     return () => { live = false; };
   }, [base, initial]);
 
-  const run = (fn: () => Promise<Comments>, after?: () => void) =>
+  const run = (fn: () => Promise<Comments>, done: string, focus: string, after?: () => void) =>
     start(async () => {
       setMessage(null);
+      setSignIn(null);
+      setNotice("");
       try {
         setData(await fn());
         after?.();
+        focusNext.current = focus;
+        setNotice(done);
       } catch (err) {
         setMessage(err instanceof Error ? err.message : "That did not work. Please try again.");
+        if (err instanceof SignedOut) setSignIn(`/auth/signin?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
       }
     });
 
@@ -62,15 +104,16 @@ export function PhotoComments({ photoId, initial, dark = false }: { photoId: str
   const one = (c: PhotoCommentView) => (
     <li key={c.id} className="space-y-1" data-testid="photo-comment">
       <p className={`text-xs ${muted}`}>
-        <span className={dark ? "font-medium text-white/85" : "font-medium text-text"}>{c.author}</span> · {writtenOn(c.createdAt)}
+        <span className={dark ? "font-medium text-white/85" : "font-medium text-text"}>{c.author}</span> · <time dateTime={c.createdAt}>{writtenOn(c.createdAt, inBrowser)}</time>
         {c.editedAt ? " · edited" : ""}
       </p>
       {editing?.id === c.id ? (
-        <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); run(() => ask(`${base}/${c.id}`, { method: "POST", body: JSON.stringify({ body: editing.body }) }), () => setEditing(null)); }}>
-          <textarea aria-label="Change your comment" rows={3} maxLength={2000} value={editing.body} onChange={(e) => setEditing({ id: c.id, body: e.target.value })} className={field} />
+        <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); run(() => ask(`${base}/${c.id}`, { method: "POST", body: JSON.stringify({ body: editing.body }) }), "Comment saved.", c.id, () => setEditing(null)); }}>
+          {/* The keyboard goes into the box that Edit opened; it is what the member asked for. */}
+          <textarea autoFocus aria-label="Change your comment" rows={3} maxLength={2000} value={editing.body} onChange={(e) => setEditing({ id: c.id, body: e.target.value })} className={field} />
           <div className="flex gap-3 items-center">
             <button type="submit" disabled={pending || !editing.body.trim()} className={primary}>Save comment</button>
-            <button type="button" disabled={pending} onClick={() => setEditing(null)} className={plain}>Cancel</button>
+            <button type="button" disabled={pending} onClick={() => { focusNext.current = c.id; setEditing(null); }} className={plain}>Cancel</button>
           </div>
         </form>
       ) : (
@@ -78,8 +121,8 @@ export function PhotoComments({ photoId, initial, dark = false }: { photoId: str
       )}
       {c.canChange && editing?.id !== c.id && (
         <div className="flex gap-3">
-          <button type="button" disabled={pending} onClick={() => { setMessage(null); setEditing({ id: c.id, body: c.body }); }} className={plain}>Edit</button>
-          <button type="button" disabled={pending} onClick={() => { if (window.confirm("Delete this comment? This cannot be undone.")) run(() => ask(`${base}/${c.id}`, { method: "DELETE" })); }} className={plain}>Delete</button>
+          <button type="button" ref={(el) => { if (el) editButtons.current.set(c.id, el); else editButtons.current.delete(c.id); }} disabled={pending} onClick={() => { setMessage(null); setSignIn(null); setNotice(""); setEditing({ id: c.id, body: c.body }); }} className={plain}>Edit</button>
+          <button type="button" disabled={pending} onClick={() => { if (window.confirm("Delete this comment? This cannot be undone.")) run(() => ask(`${base}/${c.id}`, { method: "DELETE" }), "Comment deleted.", "add"); }} className={plain}>Delete</button>
         </div>
       )}
     </li>
@@ -88,7 +131,7 @@ export function PhotoComments({ photoId, initial, dark = false }: { photoId: str
   return (
     <section className={`space-y-3 ${dark ? "text-sm" : ""}`} data-testid="photo-comments" aria-label="Family comments">
       <div>
-        <h2 className={dark ? "text-white/60 text-xs uppercase tracking-wide" : "font-medium"}>Family comments</h2>
+        <h2 ref={heading} tabIndex={-1} className={dark ? "text-white/60 text-xs uppercase tracking-wide" : "font-medium"}>Family comments</h2>
         <p className={`text-xs ${muted} mt-0.5`}>Say who is in it, or share a memory. Only signed-in family members see these: never visitors, share links or the AI helper.</p>
       </div>
       {!data ? (
@@ -97,8 +140,8 @@ export function PhotoComments({ photoId, initial, dark = false }: { photoId: str
         <>
           {data.comments.length ? <ul className="space-y-3">{data.comments.map(one)}</ul> : <p className={`text-xs ${muted}`}>No comments yet.</p>}
           {data.canAdd ? (
-            <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); run(() => ask(base, { method: "POST", body: JSON.stringify({ body: draft }) }), () => setDraft("")); }}>
-              <textarea aria-label="Write a comment" rows={2} maxLength={2000} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="That's Aunt Rose on the left…" className={field} />
+            <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); run(() => ask(base, { method: "POST", body: JSON.stringify({ body: draft }) }), "Comment added.", "add", () => setDraft("")); }}>
+              <textarea ref={draftBox} aria-label="Write a comment" rows={2} maxLength={2000} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="That's Aunt Rose on the left…" className={field} />
               <button type="submit" disabled={pending || !draft.trim()} className={primary}>Add comment</button>
             </form>
           ) : (
@@ -106,7 +149,14 @@ export function PhotoComments({ photoId, initial, dark = false }: { photoId: str
           )}
         </>
       )}
-      {message && <p role="alert" className={`text-xs ${dark ? "text-amber-300" : "text-red-700"}`}>{message}</p>}
+      {/* Always on the page, so a screen reader is already listening when the words arrive. */}
+      <p role="status" className={`text-xs ${muted}`} data-testid="photo-comments-status">{notice}</p>
+      {message && (
+        <p role="alert" className={`text-xs ${dark ? "text-amber-300" : "text-red-700"}`}>
+          {message}
+          {signIn ? <> <a href={signIn} className="underline underline-offset-2">Sign in</a></> : null}
+        </p>
+      )}
     </section>
   );
 }

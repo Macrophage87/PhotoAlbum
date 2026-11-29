@@ -115,6 +115,31 @@ class MapTest {
         assertEquals("Walk · 5.2 km (3.2 miles)", MapJson.trackLabel("Walk", "walk.gpx", 5200.0))
         assertEquals("walk.gpx", MapJson.trackLabel(null, "walk.gpx", null))
         assertEquals("1 photo", MapJson.summary(0, 1))
-        assertEquals("1 track · 2 photos", MapJson.summary(1, 2))
+        assertEquals("1 route · 2 photos", MapJson.summary(1, 2))
+    }
+
+    @Test
+    fun `the photos in the part of the map showing are found, across the date line too`() {
+        val pins = listOf(MapPin("a", -70.6, 41.5), MapPin("b", 2.3, 48.8), MapPin("c", 179.5, -17.0), MapPin("d", -179.5, -17.5))
+        assertEquals(listOf("a"), MapJson.pinsInView(pins, -80.0, 30.0, -60.0, 50.0).map { it.id })
+        // A view across the date line: its east edge is west of its west edge, or counted on past 180.
+        assertEquals(listOf("c", "d"), MapJson.pinsInView(pins, 170.0, -30.0, -170.0, 0.0).map { it.id })
+        assertEquals(listOf("c", "d"), MapJson.pinsInView(pins, 170.0, -30.0, 190.0, 0.0).map { it.id })
+        // The whole world, and a view too far north.
+        assertEquals(4, MapJson.pinsInView(pins, -200.0, -85.0, 200.0, 85.0).size)
+        assertTrue(MapJson.pinsInView(pins, -180.0, 60.0, 180.0, 85.0).isEmpty())
+    }
+
+    @Test
+    fun `what cannot be shown from the photos button is said in words`() {
+        assertNull(MapJson.inViewNote(12, 0))
+        assertTrue(MapJson.inViewNote(0, 0)!!.startsWith("There are no photos in this part of the map."))
+        assertTrue(MapJson.inViewNote(0, 3)!!.contains("Zoom in"))
+        assertTrue(MapJson.inViewNote(75, 0)!!.startsWith("Showing the first 60 of the 75 photos"))
+        assertTrue(MapJson.inViewNote(5, 2)!!.contains("numbered circles"))
+        assertEquals(
+            "Map of Coast, showing 1 route · 2 photos. To see the photos, use the Photos on this map button above. To zoom, use the Zoom in and Zoom out buttons.",
+            MapJson.mapWords("Map of Coast", 1, 2),
+        )
     }
 }

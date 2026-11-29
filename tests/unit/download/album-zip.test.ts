@@ -11,7 +11,9 @@ vi.mock("@/lib/jobs/boss", () => ({ enqueue: async () => null }));
 
 import { GET as tripZip } from "@/app/api/trips/[slug]/download/route";
 import { GET as collectionZip } from "@/app/api/collections/[slug]/download/route";
-import { MISSING_NOTE, planEntries, safeFileName, type ZipItem } from "@/lib/download/album-zip";
+import { Readable } from "node:stream";
+import { MISSING_NOTE, planEntries, safeFileName, signInToDownload, streamZip, zipTime, type ZipItem } from "@/lib/download/album-zip";
+import type { StorageProvider } from "@/lib/storage";
 
 const run = Date.now().toString(36);
 const anonymous = (shareTokens = new Map<string, string>()): Viewer => ({ kind: "anonymous", user: null, shareTokens });
@@ -157,6 +159,35 @@ describe("downloading a whole trip or collection", () => {
     expect((await unzip(Buffer.from(await (await askTrip("coast")).arrayBuffer()))).size).toBe(5);
   });
 
+  it("puts an old scan dated before 1980 in the zip like any other file, named by the day it was taken", async () => {
+    await item({ name: "wedding.jpg", bytes: "the scan", takenAt: "1962-06-09T12:00:00Z", tzOffsetMin: 0 });
+    await item({ name: "baby.jpg", bytes: "older still", takenAt: "1931-01-01T00:00:00Z", tzOffsetMin: 0 });
+    await item({ name: "today.jpg", bytes: "new" });
+    const res = await askTrip("coast");
+    expect(res.status).toBe(200);
+    const files = await unzip(Buffer.from(await res.arrayBuffer()));
+    expect([...files.keys()]).toEqual(["1931-01-01 00.00.00 baby.jpg", "1962-06-09 12.00.00 wedding.jpg", "2025-08-11 13.00.00 today.jpg"]);
+    expect(files.get("1962-06-09 12.00.00 wedding.jpg")!.toString()).toBe("the scan");
+    expect(files.get("1931-01-01 00.00.00 baby.jpg")!.toString()).toBe("older still");
+  });
+
+  it("sends somebody who followed the link in a browser, signed out, to sign in and back to the trip or collection", async () => {
+    who.viewer = anonymous();
+    const browser = { headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" } };
+    const res = await tripZip(new Request("http://album.test/api/trips/coast/download", browser), { params: Promise.resolve({ slug: "coast" }) });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/auth/signin?next=%2Ftrips%2Fcoast");
+    expect(await res.text()).toBe("");
+    // The same for one that is not there: a visitor is not told which trips exist.
+    const none = await tripZip(new Request("http://album.test/api/trips/nowhere/download", browser), { params: Promise.resolve({ slug: "nowhere" }) });
+    expect(none.status).toBe(303);
+    const c = await collectionZip(new Request("http://album.test/api/collections/best/download", browser), { params: Promise.resolve({ slug: "best" }) });
+    expect(c.headers.get("location")).toBe("/auth/signin?next=%2Fcollections%2Fbest");
+    // Anything that is not a person's browser is told plainly, as before.
+    expect((await askTrip("coast")).status).toBe(401);
+    expect((await tripZip(new Request("http://album.test/api/trips/coast/download", { headers: { accept: "application/zip" } }), { params: Promise.resolve({ slug: "coast" }) })).status).toBe(401);
+  });
+
   it("makes an empty zip for a trip with nothing in it yet", async () => {
     const files = await unzip(Buffer.from(await (await askTrip("coast")).arrayBuffer()));
     expect(files.size).toBe(0);
@@ -186,5 +217,55 @@ describe("names in the zip", () => {
   it("gives the file as uploaded when the edited copy is not made yet", () => {
     const [plan] = planEntries([{ ...base, edits: { rotate: 90 }, renditions: { medium: { key: "k/medium.webp" } } }]);
     expect(plan).toMatchObject({ key: "k/original.jpg", name: "a.jpg" });
+  });
+
+  it("dates a file by when it was taken where a zip can say so, else by when it was added", () => {
+    const added = new Date("2025-01-01T00:00:00Z");
+    expect(zipTime(new Date("2025-08-11T12:00:00Z"), added)).toEqual(new Date("2025-08-11T12:00:00Z"));
+    expect(zipTime(null, added)).toEqual(added);
+    expect(zipTime(new Date("1962-06-09T12:00:00Z"), added)).toEqual(added);
+    expect(zipTime(new Date("1979-12-31T23:59:59Z"), added)).toEqual(added);
+    expect(zipTime(new Date("2200-01-01T00:00:00Z"), added)).toEqual(added);
+    expect(zipTime(new Date(NaN), added)).toEqual(added);
+    // Neither will do: the earliest day a zip can write.
+    expect(zipTime(new Date("1962-06-09T12:00:00Z"), new Date("1970-01-01T00:00:00Z")).getUTCFullYear()).toBe(1980);
+    const [plan] = planEntries([{ ...base, takenAt: new Date("1962-06-09T12:00:00Z"), tzOffsetMin: 0 }]);
+    expect(plan).toMatchObject({ name: "1962-06-09 12.00.00 a.jpg", mtime: base.createdAt });
+  });
+
+  it("answers only a browser's GET with the way to sign in", () => {
+    const ask = (method: string, accept?: string) => signInToDownload(new Request("http://album.test/x", { method, headers: accept ? { accept } : {} }), "/trips/a b&c");
+    expect(ask("GET", "text/html").headers.get("location")).toBe("/auth/signin?next=%2Ftrips%2Fa%20b%26c");
+    expect(ask("GET").status).toBe(401);
+    expect(ask("GET", "*/*").status).toBe(401);
+    expect(ask("POST", "text/html").status).toBe(401);
+  });
+});
+
+describe("a zip that cannot be finished", () => {
+  const plan = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, key: `k${i}`, name: `f${i}.jpg`, mtime: new Date("2025-08-11T12:00:00Z") }));
+  /** A store that says each file is `said` bytes long and then gives `bytes`. */
+  const store = (bytes: string, said: number) => ({ getStream: async () => ({ stream: Readable.from([Buffer.from(bytes)]), size: said }) }) as unknown as StorageProvider;
+  const drain = (r: Readable) => new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    r.on("data", (c: Buffer) => chunks.push(c));
+    r.on("error", reject);
+    r.on("end", () => resolve(Buffer.concat(chunks)));
+  });
+
+  it("ends the download with an error, not a crash, when a file is not the size the store said", async () => {
+    await expect(drain(streamZip(plan(2), store("five!", 9)))).rejects.toThrow(/unexpected number of bytes/);
+  });
+
+  it("writes a file whose size the store does not know, rather than failing on a size of nothing", async () => {
+    const files = await unzip(await drain(streamZip(plan(2), store("five!", 0))));
+    expect([...files.keys()]).toEqual(["f0.jpg", "f1.jpg"]);
+    expect(files.get("f1.jpg")!.toString()).toBe("five!");
+  });
+
+  it("writes a file given with a date no zip can hold", async () => {
+    const old = plan(1).map((e) => ({ ...e, mtime: new Date("1931-01-01T00:00:00Z") }));
+    const files = await unzip(await drain(streamZip(old, store("five!", 5))));
+    expect(files.get("f0.jpg")!.toString()).toBe("five!");
   });
 });

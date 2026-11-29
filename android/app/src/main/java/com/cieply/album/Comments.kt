@@ -6,8 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -19,15 +20,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,8 +40,6 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /*
  * Family comments on a photo, as the website has them: who is in it, or a memory of it. Only signed-in members read
@@ -86,14 +88,24 @@ object CommentJson {
 
     fun deleteRequest(): String = JSONObject().put("delete", true).toString()
 
-    /** "12 Aug 2025", the day it was written on this phone's calendar; empty when the album sent no date. */
+    /** "Tue, Aug 12, 2025", the day it was written on this phone's calendar; empty when the album sent no date. */
     fun dayLabel(iso: String, zone: ZoneId = ZoneId.systemDefault()): String = try {
-        Instant.parse(iso).atZone(zone).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
+        dayText(Instant.parse(iso).atZone(zone).toLocalDate())
     } catch (e: Exception) {
         ""
     }
 
-    /** "Pat · 12 Aug 2025 · edited": who, when, and whether it was changed since. */
+    /**
+     * Whether a comment this member just sent is in the thread after all: one of theirs with those words that was
+     * not there before. Asked when the album's answer to adding it never arrived, so it is not added twice.
+     */
+    fun landed(before: CommentThread?, after: CommentThread, text: String): Boolean {
+        val had = before?.comments?.map { it.id }?.toSet() ?: emptySet()
+        val words = text.trim()
+        return words.isNotEmpty() && after.comments.any { it.mine && it.id !in had && it.body.trim() == words }
+    }
+
+    /** "Pat · Tue, Aug 12, 2025 · edited": who, when, and whether it was changed since. */
     fun byline(c: Comment, zone: ZoneId = ZoneId.systemDefault()): String =
         listOf(c.author, dayLabel(c.createdAt, zone)).filter { it.isNotEmpty() }.joinToString(" · ") + if (c.editedAt != null) " · edited" else ""
 
@@ -127,7 +139,7 @@ private suspend fun <T> talking(say: (String?) -> Unit, what: () -> T): T? = try
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    say(if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}")
+    say(reachProblem(e))
     null
 }
 
@@ -143,29 +155,70 @@ internal fun CommentsButton(api: AlbumApi, item: AlbumItem) {
 @Composable
 internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val list = rememberLazyListState()
     var thread by remember { mutableStateOf<CommentThread?>(null) }
     var asked by remember { mutableStateOf(false) }
+    var again by remember { mutableIntStateOf(0) }
     var problem by remember { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf("") }
+    // What is being typed is kept when the screen is made again (the phone turned, the app left for a moment).
+    var draft by rememberSaveable(item.id) { mutableStateOf("") }
     var editing by remember { mutableStateOf<Comment?>(null) }
-    var editText by remember { mutableStateOf("") }
+    var editText by rememberSaveable(item.id) { mutableStateOf("") }
     var deleting by remember { mutableStateOf<Comment?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    LaunchedEffect(item.id) {
-        thread = talking({ problem = it }) { api.comments(item.id) }
+    LaunchedEffect(item.id, again) {
+        asked = false
+        thread = talking({ problem = it }) { api.comments(item.id) } ?: thread
         asked = true
     }
 
     fun act(what: () -> CommentThread, after: () -> Unit = {}) {
+        // Marked busy before the work starts, so a second tap cannot start it twice.
+        if (busy) return
+        busy = true
         scope.launch {
-            busy = true
-            val answer = talking({ problem = it }) { what() }
-            if (answer != null) {
-                thread = answer
-                after()
+            try {
+                val answer = talking({ problem = it }) { what() }
+                if (answer != null) {
+                    thread = answer
+                    after()
+                }
+            } finally {
+                busy = false
             }
-            busy = false
+        }
+    }
+
+    fun add() {
+        if (busy || draft.isBlank()) return
+        busy = true
+        val text = draft
+        val before = thread
+        scope.launch {
+            try {
+                var wrong: String? = null
+                problem = null
+                val answer = talking({ wrong = it }) { api.addComment(item.id, text) }
+                if (answer != null) {
+                    thread = answer
+                    draft = ""
+                    list.animateScrollToItem(answer.comments.size)
+                } else {
+                    // The album may have taken the comment although its answer never arrived. The comments are read
+                    // again, and if it is there the box is emptied, so that trying again does not add it twice.
+                    val now = talking({ }) { api.comments(item.id) }
+                    if (now != null) thread = now
+                    if (now != null && CommentJson.landed(before, now, text)) {
+                        draft = ""
+                        list.animateScrollToItem(now.comments.size)
+                    } else {
+                        problem = wrong
+                    }
+                }
+            } finally {
+                busy = false
+            }
         }
     }
 
@@ -180,35 +233,51 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
     }
     editing?.let { c ->
         return AlertDialog(
-            onDismissRequest = { editing = null },
+            // A tap beside the box, or Back while it is being saved, does not throw the words away.
+            onDismissRequest = { if (!busy) editing = null },
+            properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text(if (c.mine) "Change your comment" else "Change this comment") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = editText, onValueChange = { editText = it.take(CommentJson.MAX) }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                    problem?.let { Text(it, color = Rust) }
+                    OutlinedTextField(
+                        value = editText,
+                        onValueChange = { editText = it.take(CommentJson.MAX) },
+                        label = { Text(if (c.mine) "Your comment" else "The comment") },
+                        enabled = !busy,
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
                 }
             },
             confirmButton = {
-                Button(enabled = !busy && editText.isNotBlank(), onClick = { act({ api.editComment(item.id, c.id, editText) }) { editing = null } }) { Text("Save comment") }
+                Button(enabled = !busy && editText.isNotBlank(), onClick = { act({ api.editComment(item.id, c.id, editText) }) { editing = null } }) { Text(if (busy) "Saving…" else "Save comment") }
             },
-            dismissButton = { OutlinedButton(onClick = { editing = null; problem = null }) { Text("Cancel") } },
+            dismissButton = { OutlinedButton(enabled = !busy, onClick = { editing = null; problem = null }) { Text("Cancel") } },
         )
     }
 
     val now = thread
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { if (!busy) onClose() },
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("Comments") },
         text = {
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Say who is in it, or share a memory. Only signed-in family members see comments.", style = MaterialTheme.typography.bodySmall)
-                if (now == null && !asked) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator()
-                    Text("Asking the album…")
+            // A lazy list, so a photo with a great many comments opens as quickly as one with a few.
+            LazyColumn(Modifier.heightIn(max = 520.dp), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(key = "intro") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Say who is in it, or share a memory. Only signed-in family members see comments.", style = MaterialTheme.typography.bodySmall)
+                        if (now == null && !asked) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator()
+                            Text("Asking the album…")
+                        }
+                        if (now == null && asked) TryAgain(problem ?: "The comments could not be fetched.") { again++ }
+                        if (now != null && now.comments.isEmpty()) Text("No comments yet.")
+                    }
                 }
                 if (now != null) {
-                    if (now.comments.isEmpty()) Text("No comments yet.")
-                    for (c in now.comments) {
+                    items(now.comments, key = { "comment-${it.id}" }) { c ->
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(CommentJson.byline(c), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                             Text(c.body)
@@ -220,16 +289,27 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                             }
                         }
                     }
-                    if (now.canAdd) {
-                        OutlinedTextField(value = draft, onValueChange = { draft = it.take(CommentJson.MAX) }, label = { Text("Your comment") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                        Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && draft.isNotBlank(), onClick = { act({ api.addComment(item.id, draft) }) { draft = "" } }) { Text("Add comment") }
-                    } else {
-                        Text("This photo is in the trash, so it cannot take new comments until it is restored.", style = MaterialTheme.typography.bodySmall)
+                    item(key = "add") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (now.canAdd) {
+                                OutlinedTextField(
+                                    value = draft,
+                                    onValueChange = { draft = it.take(CommentJson.MAX) },
+                                    label = { Text("Your comment") },
+                                    enabled = !busy,
+                                    minLines = 2,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && draft.isNotBlank(), onClick = { add() }) { Text(if (busy) "Adding…" else "Add comment") }
+                            } else {
+                                Text("This photo is in the trash, so it cannot take new comments until it is restored.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                        }
                     }
                 }
-                problem?.let { Text(it, color = Rust) }
             }
         },
-        confirmButton = { OutlinedButton(onClick = onClose) { Text("Done") } },
+        confirmButton = { OutlinedButton(enabled = !busy, onClick = onClose) { Text("Done") } },
     )
 }

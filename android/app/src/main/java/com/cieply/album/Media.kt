@@ -174,7 +174,8 @@ object Media {
             context.contentResolver.openInputStream(original)?.close()
             original to null
         } catch (e: Exception) {
-            null to "${e.javaClass.simpleName}: ${e.message ?: "no reason given"}"
+            // Said in plain words: the phone's own error text means nothing to whoever is reading this.
+            null to if (e is SecurityException) "Android would not allow it. Check what Android allows this app, in Settings." else "Android could not open the file as it is kept on the phone."
         }
     }
 

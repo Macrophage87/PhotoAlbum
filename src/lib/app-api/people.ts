@@ -3,7 +3,7 @@ import type { Viewer } from "@/lib/auth/viewer";
 import { canEditMedia } from "@/lib/auth/ownership";
 import { visibleMediaWhere } from "@/lib/auth/access";
 import { photoUrl } from "@/lib/photos/urls";
-import { listPeople, personMedia, type PersonCard } from "@/lib/people/queries";
+import { listPeople, personMediaPage, type PersonCard } from "@/lib/people/queries";
 import { APP_PAGE, toAppItem } from "./album";
 
 /*
@@ -44,13 +44,12 @@ export async function appPeople(): Promise<{ people: AppPerson[]; pets: AppPerso
 export async function appPersonPage(viewer: Viewer & { kind: "user" }, personId: string, from: number) {
   const person = await db.person.findUnique({ where: { id: personId }, select: { id: true, name: true, kind: true, relationship: true, isFlock: true, species: true, optedOutAt: true } });
   if (!person || person.optedOutAt) return null;
-  const items = (await personMedia(viewer, personId)).filter((p) => p.status === "READY");
-  const page = items.slice(from, from + APP_PAGE);
+  const { items: page, total } = await personMediaPage(viewer, personId, from, APP_PAGE);
   return {
-    person: { id: person.id, name: person.name, kind: person.kind, detail: detailOf(person), photos: items.length, page: `/people/${person.id}` },
+    person: { id: person.id, name: person.name, kind: person.kind, detail: detailOf(person), photos: total, page: `/people/${person.id}` },
     items: page.map((p) => ({ ...toAppItem(p), mine: canEditMedia(viewer.user, p) })),
-    total: items.length,
-    next: from + page.length < items.length ? from + page.length : null,
+    total,
+    next: from + page.length < total ? from + page.length : null,
   };
 }
 

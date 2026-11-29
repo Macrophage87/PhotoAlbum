@@ -31,4 +31,19 @@ describe("the lightbox's keys (#74)", () => {
     expect(press("ArrowLeft", el(), true)).toBeNull();
     expect(press("Escape", el(), true)).toBeNull();
   });
+
+  it("keeps the viewer open on Escape from a box with a half-written comment in it, and closes from an empty one", () => {
+    const box = (value: unknown, tagName = "TEXTAREA") => ({ ...el("textarea"), tagName, value });
+    expect(press("Escape", box("So lovely to see"))).toBeNull();
+    expect(press("Escape", box("  a\n"))).toBeNull();
+    // Nothing written, or only spaces: there is nothing to lose, so it closes as usual.
+    expect(press("Escape", box(""))).toBe("close");
+    expect(press("Escape", box("  \n "))).toBe("close");
+    // Only a comment box holds a draft worth keeping: a one-line field, or a button with a value, closes.
+    expect(press("Escape", box("lighthouse", "INPUT"))).toBe("close");
+    expect(press("Escape", box("save", "BUTTON"))).toBe("close");
+    expect(press("Escape", box(undefined))).toBe("close");
+    // And a key already handled is still left alone.
+    expect(press("Escape", box("So lovely"), true)).toBeNull();
+  });
 });

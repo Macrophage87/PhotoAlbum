@@ -23,13 +23,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,7 +44,7 @@ import java.io.File
 /*
  * One photo's details in the app's viewer, as the website's photo page and lightbox panel show them to a member:
  * when and where it was taken, who added it, the camera, the trip, activity and collections it is in, and its size.
- * And what a member can do to it there: mark it as a favourite, change its caption (and title) when it is theirs or
+ * And what a member can do to it there: mark it as a favorite, change its caption (and title) when it is theirs or
  * they are an admin, keep the full-size file on this phone, and move it to the trash with a reason.
  */
 
@@ -82,6 +85,8 @@ data class PhotoDetails(
     val trashed: Boolean,
     val save: SaveFile?,
     val page: String,
+    /** The helper's title for members, when the photo has none of its own: shown as a hint, never saved as its title. */
+    val suggestedTitle: String? = null,
 )
 
 data class PhotoAnswer(val photo: PhotoDetails, val reasons: List<TrashReason>)
@@ -132,6 +137,7 @@ object PhotoJson {
                 trashed = p.optBoolean("trashed", false),
                 save = save,
                 page = p.optString("page"),
+                suggestedTitle = text(p, "suggestedTitle"),
             ),
             (0 until reasons.length()).map {
                 val r = reasons.getJSONObject(it)
@@ -154,6 +160,11 @@ object PhotoJson {
     /** The place in words: its name, else its pin. */
     fun placeLine(place: PhotoPlace): String? =
         place.name ?: if (place.lat != null && place.lng != null) String.format(java.util.Locale.US, "%.5f, %.5f", place.lat, place.lng) else null
+
+    /** What is said under the Title box: what a title is for, and the helper's suggestion when the photo has no title. */
+    fun titleHint(suggested: String?): String =
+        "Shown when the item is listed or shared." +
+            if (suggested.isNullOrBlank()) "" else " It has no title yet. The album's helper suggests “$suggested” for the family; type a title here only if you want one saved."
 
     /** "Marked by 3 of the family", counting this member among them. */
     fun heartLine(heart: Heart): String = when {
@@ -244,11 +255,13 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
     var problem by remember(item.id) { mutableStateOf<String?>(null) }
     var said by remember(item.id) { mutableStateOf<String?>(null) }
     var busy by remember(item.id) { mutableStateOf(false) }
-    var mode by remember(item.id) { mutableStateOf(DetailsMode.LOOK) }
-    var caption by remember(item.id) { mutableStateOf("") }
-    var title by remember(item.id) { mutableStateOf("") }
-    var reason by remember(item.id) { mutableStateOf<String?>(null) }
-    var note by remember(item.id) { mutableStateOf("") }
+    var again by remember(item.id) { mutableIntStateOf(0) }
+    // Kept when the screen is made again (the phone turned, the app left for a moment), so typed words are not lost.
+    var mode by rememberSaveable(item.id) { mutableStateOf(DetailsMode.LOOK) }
+    var caption by rememberSaveable(item.id) { mutableStateOf("") }
+    var title by rememberSaveable(item.id) { mutableStateOf("") }
+    var reason by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
+    var note by rememberSaveable(item.id) { mutableStateOf("") }
 
     /** Runs one call to the album off the main thread, then `done` with its answer back on it; says plainly what went wrong. */
     fun <T> act(work: () -> T, done: (T) -> Unit) {
@@ -263,35 +276,47 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                problem = if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
+                problem = reachProblem(e)
             } finally {
                 busy = false
             }
         }
     }
 
-    LaunchedEffect(api, item.id) {
+    LaunchedEffect(api, item.id, again) {
         try {
+            problem = null
             answer = withContext(Dispatchers.IO) { api.photoDetails(item.id) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
+            problem = reachProblem(e)
         }
     }
 
     val shown = answer
     AlertDialog(
-        onDismissRequest = onClose,
+        // While something is being saved, or words are being typed, a stray tap or Back does not throw them away.
+        onDismissRequest = {
+            when {
+                busy -> {}
+                mode != DetailsMode.LOOK && shown != null -> mode = DetailsMode.LOOK
+                else -> onClose()
+            }
+        },
+        properties = DialogProperties(dismissOnClickOutside = mode == DetailsMode.LOOK && !busy),
         title = { Text(if (mode == DetailsMode.WORDS) "Change the caption" else if (mode == DetailsMode.TRASH) "Move to trash" else "Details") },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (shown == null) {
-                    if (problem == null) {
+                    val wrong = problem
+                    if (wrong == null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             CircularProgressIndicator()
                             Text("Asking the album…")
                         }
+                    } else {
+                        TryAgain(wrong) { again++ }
                     }
                 } else {
                     val photo = shown.photo
@@ -303,10 +328,11 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                 OutlinedButton(enabled = !busy, onClick = {
                                     val on = !photo.heart.mine
                                     act({ api.setFavourite(photo.id, on) }) { heart -> answer = shown.copy(photo = photo.copy(heart = heart)) }
-                                }) { Text(if (photo.heart.mine) "♥ One of my favourites" else "♡ Mark as a favourite") }
+                                }) { Text(if (photo.heart.mine) "♥ One of my favorites" else "♡ Mark as a favorite") }
                                 Text(PhotoJson.heartLine(photo.heart), style = MaterialTheme.typography.bodySmall)
                             }
-                            photo.title?.let { Text(it, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium) }
+                            // With no title of its own, the helper's is shown to read; it is never saved as the photo's title.
+                            (photo.title ?: photo.suggestedTitle)?.let { Text(it, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium) }
                             photo.caption?.let { Text(it) }
                             Fact("Taken", photo.taken ?: "Unknown", photo.takenFrom)
                             photo.place?.let { place ->
@@ -326,11 +352,12 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                             if (photo.canEdit && !photo.trashed) {
                                 OutlinedButton(enabled = !busy, onClick = {
                                     caption = photo.caption ?: ""
+                                    // Only the photo's own title goes in the box: what is in the box is what is saved.
                                     title = photo.title ?: ""
                                     mode = DetailsMode.WORDS
                                 }) { Text(if (photo.canEditTitle) "Change the caption or title" else "Change the caption") }
                             } else if (!photo.canEdit) {
-                                Text("Only the family member who uploaded this, or an admin, can change its words.", style = MaterialTheme.typography.bodySmall)
+                                Text("Only the family member who added this, or an admin, can change its words.", style = MaterialTheme.typography.bodySmall)
                             }
                             photo.save?.let { file ->
                                 OutlinedButton(enabled = !busy, onClick = {
@@ -347,8 +374,16 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                         }
                         DetailsMode.WORDS -> {
                             if (photo.canEditTitle) {
-                                OutlinedTextField(value = title, onValueChange = { title = it.take(120) }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                Text("Shown when the item is listed or shared.", style = MaterialTheme.typography.bodySmall)
+                                val suggested = photo.suggestedTitle
+                                OutlinedTextField(
+                                    value = title,
+                                    onValueChange = { title = it.take(120) },
+                                    label = { Text("Title") },
+                                    placeholder = if (suggested != null) ({ Text(suggested) }) else null,
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(PhotoJson.titleHint(suggested), style = MaterialTheme.typography.bodySmall)
                             }
                             OutlinedTextField(value = caption, onValueChange = { caption = it.take(1000) }, label = { Text("Caption") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -387,10 +422,11 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                     }
                 }
                 if (busy) CircularProgressIndicator()
-                said?.let { Text(it, color = Good) }
-                problem?.let { Text(it, color = Rust) }
+                said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+                // A failed first fetch has its own line above, with Try again.
+                if (shown != null) problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
             }
         },
-        confirmButton = { OutlinedButton(onClick = onClose) { Text("Close") } },
+        confirmButton = { OutlinedButton(enabled = !busy, onClick = onClose) { Text("Close") } },
     )
 }

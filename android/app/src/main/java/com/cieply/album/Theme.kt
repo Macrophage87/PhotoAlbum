@@ -1,17 +1,31 @@
 package com.cieply.album
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 
 val Navy = Color(0xFF1F3A5F)
-val Rust = Color(0xFFD2552B)
+
+/**
+ * The colour of problems and warnings. Dark enough to read as text on white (6.5:1) and on a card's grey (5.0:1), and
+ * to carry white text when it is a button's background (6.5:1).
+ */
+val Rust = Color(0xFFA63A17)
 val Good = Color(0xFF1E6B3A)
 
 /**
@@ -52,4 +66,19 @@ fun AlbumTheme(content: @Composable () -> Unit) {
         typography = AlbumTypography,
         content = content,
     )
+}
+
+/**
+ * For a line that says how something went (a result, a problem): TalkBack reads it out when it appears or changes,
+ * without the member having to find it.
+ */
+fun Modifier.announced(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }
+
+/** What went wrong with fetching something, and a button to ask again. */
+@Composable
+fun TryAgain(problem: String, onRetry: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(problem, color = Rust, modifier = Modifier.announced())
+        OutlinedButton(onClick = onRetry) { Text("Try again") }
+    }
 }

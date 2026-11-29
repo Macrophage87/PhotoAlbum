@@ -63,11 +63,23 @@ class ShareTest {
     }
 
     @Test
-    fun `a big picture is read at a power of two that keeps it at least the size sent`() {
+    fun `a big picture is read at the smallest power of two that brings its long side within the size sent`() {
         assertEquals(1, Helpers.sampleSize(4000, 3000))
-        assertEquals(1, Helpers.sampleSize(8000, 6000))
+        assertEquals(1, Helpers.sampleSize(4096, 3000))
+        // One pixel over is already halved: read whole, a 50-megapixel photo would not fit in the phone's memory.
+        assertEquals(2, Helpers.sampleSize(4097, 3000))
+        assertEquals(2, Helpers.sampleSize(8000, 6000))
         assertEquals(2, Helpers.sampleSize(8192, 6000))
+        assertEquals(4, Helpers.sampleSize(6000, 8200))
         assertEquals(4, Helpers.sampleSize(3000, 16384))
+        assertEquals(8, Helpers.sampleSize(16400, 3000))
+        assertEquals(2, Helpers.sampleSize(1000, 800, edge = 500))
+    }
+
+    @Test
+    fun `a picture whose size could not be read is not shrunk`() {
+        assertEquals(1, Helpers.sampleSize(0, 0))
+        assertEquals(1, Helpers.sampleSize(-1, -1))
     }
 
     @Test
@@ -75,6 +87,20 @@ class ShareTest {
         assertEquals("Coast-of-Maine-01.jpg", Helpers.outgoingName("Coast of Maine!", 0, "jpg"))
         assertEquals("Family-album-12.mp4", Helpers.outgoingName("  ", 11, "mp4"))
         assertEquals("Family-album-01.jpg", Helpers.outgoingName(null, 0, "jpg"))
+    }
+
+    @Test
+    fun `a long title is cut to forty characters in the name`() {
+        assertEquals("A".repeat(40) + "-01.jpg", Helpers.outgoingName("A".repeat(55), 0, "jpg"))
+        assertEquals("A".repeat(40) + "-100.jpg", Helpers.outgoingName("A".repeat(40), 99, "jpg"))
+    }
+
+    @Test
+    fun `letters a file name may not carry are left out of the name`() {
+        assertEquals("t-Krakw-03.jpg", Helpers.outgoingName("Été à Kraków", 2, "jpg"))
+        // Nothing usable left: the album's own name stands in.
+        assertEquals("Family-album-01.jpg", Helpers.outgoingName("日本の夏", 0, "jpg"))
+        assertEquals("Family-album-01.mp4", Helpers.outgoingName("../../", 0, "mp4"))
     }
 
     @Test

@@ -95,11 +95,16 @@ async function loadPhoto(photoId: string): Promise<{ id: string; trashedAt: Date
   return photo;
 }
 
+/** How many of a photograph's comments are read at once: the newest ones. */
+export const MOST_COMMENTS = 200;
+
 /** A photograph's comments, oldest first, as this member may act on them. */
 export async function readComments(viewer: Viewer, photoId: string): Promise<PhotoComments> {
   const user = commenter(viewer);
   const photo = await loadPhoto(photoId);
-  const rows = await db.photoComment.findMany({ where: { photoId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select });
+  // The newest ones, should a photograph ever gather more than a page or a phone can show at once; still oldest first.
+  const newest = await db.photoComment.findMany({ where: { photoId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: MOST_COMMENTS, select });
+  const rows = newest.reverse();
   return { photoId, comments: rows.map((c) => view(user, c)), canAdd: !photo.trashedAt && !user.removingAt };
 }
 
@@ -114,7 +119,7 @@ export async function addComment(viewer: Viewer, photoId: string, raw: unknown):
 }
 
 async function loadComment(photoId: string, commentId: string) {
-  const comment = await db.photoComment.findUnique({ where: { id: commentId }, select: { id: true, photoId: true, authorId: true, photo: { select: { trashedAt: true } } } });
+  const comment = await db.photoComment.findUnique({ where: { id: commentId }, select: { id: true, photoId: true, authorId: true, body: true, photo: { select: { trashedAt: true } } } });
   // A comment asked for under another photograph's address is not there.
   if (!comment || comment.photoId !== photoId) throw new CommentError("That comment is not there any more.", 404);
   return comment;
@@ -126,7 +131,9 @@ export async function editComment(viewer: Viewer, photoId: string, commentId: st
   const comment = await loadComment(photoId, commentId);
   if (!canChangeComment(user, comment)) throw new CommentError(NOT_YOUR_COMMENT, 403);
   if (comment.photo.trashedAt) throw new CommentError("This photo is in the trash, so its comments cannot be changed until it is restored.", 409);
-  await db.photoComment.update({ where: { id: commentId }, data: { body: cleanComment(raw), editedAt: new Date() } });
+  const body = cleanComment(raw);
+  // Saved with the same words, nothing was edited, so it is not marked as edited.
+  if (body !== comment.body) await db.photoComment.update({ where: { id: commentId }, data: { body, editedAt: new Date() } });
   return readComments(viewer, photoId);
 }
 

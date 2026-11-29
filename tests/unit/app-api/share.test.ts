@@ -86,4 +86,87 @@ describe("sharing from the app", () => {
     const body = await (await tripItems(req("/api/v1/album/trips/coast", token), { params: Promise.resolve({ slug: "coast" }) })).json();
     expect(body.items[0].send).toMatch(new RegExp(`^/api/photos/${photoId}/edited\\?v=\\d+&view=share$`));
   });
+
+  const version = async (id: string) => (await db.photo.findUniqueOrThrow({ where: { id } })).imageVersion;
+
+  it("lets only the maker share a collection, and leaves it as it was for anybody else", async () => {
+    const best = await db.collection.create({ data: { slug: "best", title: "Best", createdById: userId, visibility: "LINK", shareToken: "kept" } });
+    await db.collectionItem.create({ data: { collectionId: best.id, photoId, addedById: userId } });
+    const before = await version(photoId);
+    expect((await POST(req("/api/v1/album/share", otherToken, { kind: "collection", slug: "best", visibility: "PUBLIC" }))).status).toBe(403);
+    expect((await POST(req("/api/v1/album/share", otherToken, { kind: "collection", slug: "best", newLink: true }))).status).toBe(403);
+    expect(await db.collection.findUniqueOrThrow({ where: { id: best.id } })).toMatchObject({ visibility: "LINK", shareToken: "kept" });
+    expect(await version(photoId)).toBe(before);
+    // They may still read who can see it, and are told they cannot change it.
+    expect(await (await GET(req("/api/v1/album/share?kind=collection&slug=best", otherToken))).json()).toMatchObject({ visibility: "LINK", canChange: false });
+  });
+
+  it("lets only the trip's maker share one of its activities", async () => {
+    await db.activity.update({ where: { id: activityId }, data: { shareToken: "kept" } });
+    const before = await version(photoId);
+    expect((await POST(req("/api/v1/album/share", otherToken, { kind: "activity", slug: "coast", activityId, visibility: "PRIVATE" }))).status).toBe(403);
+    expect((await POST(req("/api/v1/album/share", otherToken, { kind: "activity", slug: "coast", activityId, newLink: true }))).status).toBe(403);
+    expect((await db.activity.findUniqueOrThrow({ where: { id: activityId } })).shareToken).toBe("kept");
+    expect(await version(photoId)).toBe(before);
+    expect(await (await GET(req(`/api/v1/album/share?kind=activity&slug=coast&activity=${activityId}`, otherToken))).json()).toMatchObject({ visibility: "LINK", canChange: false });
+  });
+
+  it("does not find an activity under another trip's address", async () => {
+    // Pat made both trips, so only the address is wrong.
+    await db.trip.create({ data: { slug: "hills", title: "Hills", startDate: new Date("2025-09-01"), endDate: new Date("2025-09-02"), createdById: userId } });
+    expect((await GET(req(`/api/v1/album/share?kind=activity&slug=hills&activity=${activityId}`, token))).status).toBe(404);
+    expect((await POST(req("/api/v1/album/share", token, { kind: "activity", slug: "hills", activityId, visibility: "LINK" }))).status).toBe(404);
+    expect((await POST(req("/api/v1/album/share", token, { kind: "activity", slug: "coast", visibility: "LINK" }))).status).toBe(404);
+    expect((await db.activity.findUniqueOrThrow({ where: { id: activityId } })).shareToken).toBeNull();
+  });
+
+  it("has nothing to say about a trip that is being deleted, or its activities", async () => {
+    await db.trip.update({ where: { id: tripId }, data: { deletingAt: new Date() } });
+    expect((await GET(req("/api/v1/album/share?kind=trip&slug=coast", token))).status).toBe(404);
+    expect((await GET(req(`/api/v1/album/share?kind=activity&slug=coast&activity=${activityId}`, token))).status).toBe(404);
+    expect((await POST(req("/api/v1/album/share", token, { kind: "trip", slug: "coast", visibility: "PUBLIC" }))).status).toBe(404);
+    expect((await POST(req("/api/v1/album/share", token, { kind: "activity", slug: "coast", activityId, visibility: "LINK" }))).status).toBe(404);
+    expect(await db.trip.findUniqueOrThrow({ where: { id: tripId } })).toMatchObject({ visibility: "PRIVATE", shareToken: null });
+    expect((await db.activity.findUniqueOrThrow({ where: { id: activityId } })).shareToken).toBeNull();
+  });
+
+  it("swaps a collection's link for a new one, and gives its photos new addresses each time who can see them changes", async () => {
+    const best = await db.collection.create({ data: { slug: "best", title: "Best", createdById: userId } });
+    await db.collectionItem.create({ data: { collectionId: best.id, photoId, addedById: userId } });
+    const outside = (await db.photo.create({ data: { uploaderId: userId, originalName: "b", mimeType: "image/jpeg", storageKey: "b", originalPath: "b/o.jpg", sizeBytes: 1, status: "READY" } })).id;
+    const v0 = await version(photoId);
+    const outside0 = await version(outside);
+    const linked = await (await POST(req("/api/v1/album/share", token, { kind: "collection", slug: "best", visibility: "LINK" }))).json();
+    const v1 = await version(photoId);
+    expect(v1).toBeGreaterThan(v0);
+    const fresh = await (await POST(req("/api/v1/album/share", token, { kind: "collection", slug: "best", newLink: true }))).json();
+    expect(fresh.link).toMatch(/\/share\/c\/[\w-]+$/);
+    expect(fresh.link).not.toBe(linked.link);
+    expect(fresh.visibility).toBe("LINK");
+    expect(await version(photoId)).toBeGreaterThan(v1);
+    // A photo that is not in the collection is not touched.
+    expect(await version(outside)).toBe(outside0);
+    // Asking for a new link on one that has none makes none.
+    await POST(req("/api/v1/album/share", token, { kind: "collection", slug: "best", visibility: "PRIVATE" }));
+    expect((await (await POST(req("/api/v1/album/share", token, { kind: "collection", slug: "best", newLink: true }))).json()).link).toBeNull();
+  });
+
+  it("swaps an activity's link for a new one, and gives its photos new addresses", async () => {
+    const elsewhere = (await db.photo.create({ data: { tripId, uploaderId: userId, originalName: "b", mimeType: "image/jpeg", storageKey: "b", originalPath: "b/o.jpg", sizeBytes: 1, status: "READY" } })).id;
+    const v0 = await version(photoId);
+    const elsewhere0 = await version(elsewhere);
+    const linked = await (await POST(req("/api/v1/album/share", token, { kind: "activity", slug: "coast", activityId, visibility: "LINK" }))).json();
+    const v1 = await version(photoId);
+    expect(v1).toBeGreaterThan(v0);
+    const fresh = await (await POST(req("/api/v1/album/share", token, { kind: "activity", slug: "coast", activityId, newLink: true }))).json();
+    expect(fresh.link).toMatch(/\/share\/a\/[\w-]+$/);
+    expect(fresh.link).not.toBe(linked.link);
+    const v2 = await version(photoId);
+    expect(v2).toBeGreaterThan(v1);
+    // Asked for again as it already is, nothing changes.
+    expect((await (await POST(req("/api/v1/album/share", token, { kind: "activity", slug: "coast", activityId, visibility: "LINK" }))).json()).link).toBe(fresh.link);
+    expect(await version(photoId)).toBe(v2);
+    // The trip's other photos are not the activity's.
+    expect(await version(elsewhere)).toBe(elsewhere0);
+  });
 });

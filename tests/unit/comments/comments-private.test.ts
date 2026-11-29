@@ -80,8 +80,10 @@ describe("family comments stay in the family", () => {
     await db.face.create({ data: { photoId, personId: zeb.id, status: "CONFIRMED", box: [0.1, 0.1, 0.2, 0.2], confidence: 0 } });
     const other = (await db.photo.create({ data: { uploaderId: userId, originalName: "y.jpg", mimeType: "image/jpeg", storageKey: "y", originalPath: "y/o.jpg", sizeBytes: 1, status: "READY" } })).id;
     // Away from their photographs too, as a caption there would be; one that names nobody is not listed.
-    await db.photoComment.create({ data: { photoId: other, authorId: userId, body: "Zebulon would have loved this" } });
-    await db.photoComment.create({ data: { photoId: other, authorId: userId, body: "A lovely day at the lake" } });
+    // Written a minute apart, after everything above, so the order read back below does not hang on the clock's grain.
+    const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+    await db.photoComment.create({ data: { photoId: other, authorId: userId, body: "Zebulon would have loved this", createdAt: soon(1) } });
+    await db.photoComment.create({ data: { photoId: other, authorId: userId, body: "A lovely day at the lake", createdAt: soon(2) } });
     const found = await memberTextMentioning(await matcherFor(zeb), await taggedPhotoIds(zeb.id), zeb.id);
     expect(found.comments?.map((c) => c.photoId).sort()).toEqual([photoId, other].sort());
     expect(memberTextCount(found)).toBeGreaterThan(0);

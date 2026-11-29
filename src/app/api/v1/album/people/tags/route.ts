@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { revalidatePath } from "next/cache";
 import { getApiViewer } from "@/lib/auth/viewer";
 import { db } from "@/lib/db";
 import { appPhotoTags } from "@/lib/app-api/people";
@@ -52,5 +53,8 @@ export async function POST(request: Request) {
     if (err instanceof z.ZodError) return Response.json({ error: "Give a name of up to 80 letters, and tap inside the picture." }, { status: 400 });
     throw err;
   }
+  // As the website's own tagging does, so its photo page and People pages show the change at once.
+  revalidatePath(`/photos/${change.photoId}`);
+  revalidatePath("/people", "layout");
   return Response.json(await appPhotoTags(viewer, change.photoId));
 }

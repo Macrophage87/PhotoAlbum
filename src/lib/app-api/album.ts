@@ -80,6 +80,8 @@ export function toAppTrip(t: TripCardData, cover: Cover) {
     description: readableContainerDescription(t, true),
     startDate: dateColumnToDay(t.startDate),
     endDate: dateColumnToDay(t.endDate),
+    /** The trip's clock (an IANA zone such as "America/New_York"): the times of its activities are read on it. */
+    timezone: t.timezone,
     items: t._count.photos,
     cover: cover ? { thumb: photoUrl(cover, "thumb"), medium: photoUrl(cover, "medium") } : null,
     page: `/trips/${t.slug}`,

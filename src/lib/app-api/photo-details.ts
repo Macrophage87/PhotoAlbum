@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import type { ViewerUser } from "@/lib/auth/viewer";
 import { canEditMedia, NOT_YOURS } from "@/lib/auth/ownership";
-import { readableDescription, readablePlaceGuess, readableTitle } from "@/lib/photos/readable-text";
+import { readableDescription, readablePlaceGuess } from "@/lib/photos/readable-text";
 import { fullSizeUrl } from "@/lib/photos/urls";
 import { uploaderLabel } from "@/components/photos/toGrid";
 import { favouritesFor, setFavourite, type FavouriteState } from "@/lib/favourites/queries";
@@ -66,7 +66,13 @@ function saveable(photo: { id: string; kind: string; status: string; imageVersio
 export type AppPhotoDetails = {
   id: string;
   kind: string;
+  /** The item's own title, which everybody the item is shown to may read; null when it has none. */
   title: string | null;
+  /**
+   * The title the helper wrote from names or notes, which only members may read, when the item has none of its own.
+   * For showing (as the website does) and as the greyed hint in the title box; never to be sent back as the title.
+   */
+  suggestedTitle: string | null;
   caption: string | null;
   description: string | null;
   /** "Wed, Aug 12, 2025 · 3:04 PM" on the clock where it was taken, and where that date came from. */
@@ -112,10 +118,12 @@ export async function photoDetails(user: ViewerUser, id: string): Promise<AppPho
   const viewer = { kind: "user" as const, user, shareTokens: new Map<string, string>() };
   const [collections, hearts] = await Promise.all([collectionsForPhoto(photo.id), favouritesFor("photo", [photo.id], viewer)]);
   const editable = canEditMedia(user, photo);
+  const ownTitle = photo.title?.trim() || null;
   return {
     id: photo.id,
     kind: photo.kind,
-    title: readableTitle(photo, true),
+    title: ownTitle,
+    suggestedTitle: ownTitle ? null : photo.membersTitle?.trim() || null,
     caption: photo.caption?.trim() || null,
     description: readableDescription(photo, true),
     // On the trip's clock where the item has no offset of its own, as the item's page reads it.
@@ -152,15 +160,20 @@ export const wordsSchema = z.object({
 
 /**
  * A member's caption (and title) for an item, saved as the website's form saves them: only by its uploader or an
- * admin; a title typed here is the member's own (`titleByHelper` false), one left as it was keeps whoever wrote it;
+ * admin; a title typed here is the member's own (`titleByHelper` false), one left as it was keeps whoever wrote it
+ * (and the helper's members-only title sent back unchanged is not taken as the item's own);
  * and a change to either is re-embedded so search follows. A member's own words are theirs to show, as on the
  * website, so no name check holds them back.
  */
 export async function saveWords(user: ViewerUser, id: string, words: z.infer<typeof wordsSchema>): Promise<void> {
-  const photo = await db.photo.findUnique({ where: { id }, select: { uploaderId: true, kind: true, title: true, caption: true, tripId: true } });
+  const photo = await db.photo.findUnique({ where: { id }, select: { uploaderId: true, kind: true, title: true, membersTitle: true, caption: true, tripId: true } });
   if (!photo) throw new PhotoActionError("Not found", 404);
   if (!canEditMedia(user, photo)) throw new PhotoActionError(NOT_YOURS, 403);
-  const title = words.title !== undefined && photo.kind !== "EXTERNAL_VIDEO" ? words.title : photo.title;
+  // The helper's members-only title coming back word for word, on an item with no title of its own, is a form that
+  // was filled in with it and saved untouched (older copies of the app did that). Storing it would make a title
+  // written from names and notes the item's public one, so it is read as "no change".
+  const echoed = !photo.title?.trim() && !!words.title && !!photo.membersTitle?.trim() && words.title === photo.membersTitle.trim();
+  const title = words.title !== undefined && photo.kind !== "EXTERNAL_VIDEO" && !echoed ? words.title : photo.title;
   await db.photo.update({ where: { id }, data: { title, ...(title !== photo.title ? { titleByHelper: title ? false : null } : {}), caption: words.caption } });
   if (title !== photo.title || words.caption !== photo.caption) await refreshTextEmbedding(id);
   revalidatePath(`/photos/${id}`);

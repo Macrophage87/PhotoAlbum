@@ -2,7 +2,6 @@ package com.cieply.album
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +40,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -89,13 +92,13 @@ data class BrowseFilter(
 /** Somebody who can be asked for: a person or a pet. */
 data class Who(val id: String, val name: String, val pet: Boolean)
 
-/** What the filters offer: who is on the photos, who sent them, and the years they cover. */
+/** What the filters offer: who is on the photos, who added them, and the years they cover. */
 data class FilterChoices(val people: List<Who>, val uploaders: List<Choice>, val years: List<Int>)
 
 /** The pure parts, kept apart from the screens so they can be tested on a computer. */
 object Exploring {
     /** The kinds a filter can ask for, as the album names them, and what they are called here. */
-    val KINDS: List<Pair<String, String>> = listOf("PHOTO" to "Photos", "VIDEO" to "Clips", "EXTERNAL_VIDEO" to "YouTube videos")
+    val KINDS: List<Pair<String, String>> = listOf("PHOTO" to "Photos", "VIDEO" to "Videos", "EXTERNAL_VIDEO" to "YouTube videos")
 
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
@@ -166,7 +169,7 @@ object Exploring {
             parts.add("with ${names.joinToString(" and ")}")
         }
         filter.year?.let { parts.add("from $it") }
-        filter.uploader?.let { id -> parts.add("sent by ${choices?.uploaders?.firstOrNull { it.id == id }?.label ?: "one member"}") }
+        filter.uploader?.let { id -> parts.add("added by ${choices?.uploaders?.firstOrNull { it.id == id }?.label ?: "one member"}") }
         if (parts.isEmpty() && filter.kind == null) return ""
         val what = KINDS.firstOrNull { it.first == filter.kind }?.second?.lowercase(Locale.US) ?: "photos and videos"
         return "Showing $what${if (parts.isEmpty()) "" else " " + parts.joinToString(", ")}."
@@ -192,7 +195,7 @@ fun AlbumApi.explorePage(kind: ExploreKind, filter: BrowseFilter, newestFirst: B
     }
 }
 
-/** Who is in the photos, who sent them, and the years, for narrowing. */
+/** Who is in the photos, who added them, and the years, for narrowing. */
 fun AlbumApi.filterChoices(): FilterChoices = reading("filters") { Exploring.choices(getJson("/api/v1/album/filters")) }
 
 /** Asks the album something off the main thread; what goes wrong is said through `say`, and the answer is then null. */
@@ -202,17 +205,21 @@ private suspend fun <T> fetched(say: (String?) -> Unit, what: () -> T): T? = try
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    say(if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}")
+    say(reachProblem(e))
     null
 }
 
-/** A choice among a few, drawn filled when it is the one in force. */
+/** A choice among a few, drawn filled when it is the one in force, and said to a screen reader as chosen or not. */
 @Composable
 private fun Pick(label: String, chosen: Boolean, onClick: () -> Unit) {
-    if (chosen) Button(onClick = onClick) { Text(label, maxLines = 1) } else OutlinedButton(onClick = onClick) { Text(label, maxLines = 1) }
+    val spoken = Modifier.heightIn(min = 48.dp).semantics {
+        selected = chosen
+        role = Role.RadioButton
+    }
+    if (chosen) Button(modifier = spoken, onClick = onClick) { Text(label, maxLines = 1) } else OutlinedButton(modifier = spoken, onClick = onClick) { Text(label, maxLines = 1) }
 }
 
-/** Narrowing the photos down: who is in them, which year, what kind, and who sent them. */
+/** Narrowing the photos down: who is in them, which year, what kind, and who added them. */
 @Composable
 private fun FilterDialog(choices: FilterChoices?, problem: String?, filter: BrowseFilter, withSender: Boolean, onApply: (BrowseFilter) -> Unit, onClose: () -> Unit) {
     var draft by remember { mutableStateOf(filter) }
@@ -250,7 +257,7 @@ private fun FilterDialog(choices: FilterChoices?, problem: String?, filter: Brow
                     item(key = "k-any") { Line("Photos and videos", "", draft.kind == null) { draft = draft.copy(kind = null) } }
                     listItems(Exploring.KINDS, key = { "k-${it.first}" }) { k -> Line(k.second, "", draft.kind == k.first) { draft = draft.copy(kind = k.first) } }
                     if (withSender && choices.uploaders.isNotEmpty()) {
-                        item(key = "h-sender") { Text("Sent by", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+                        item(key = "h-sender") { Text("Added by", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
                         item(key = "u-any") { Line("Anyone", "", draft.uploader == null) { draft = draft.copy(uploader = null) } }
                         listItems(choices.uploaders, key = { "u-${it.id}" }) { u -> Line(u.label, "", draft.uploader == u.id) { draft = draft.copy(uploader = u.id) } }
                     }
@@ -284,6 +291,9 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
     var generation by remember { mutableIntStateOf(0) }
     var again by remember { mutableIntStateOf(0) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // What went wrong fetching the list, which "Try again" asks for once more; and fetching more of it.
+    var loadProblem by remember { mutableStateOf<String?>(null) }
+    var moreProblem by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     var viewing by remember { mutableStateOf<Int?>(null) }
     // Choosing photos without a trip to put on one: only your own can be moved, unless you are an admin.
@@ -298,11 +308,13 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
         items = null
         next = null
         loadingMore = false
+        moreProblem = null
         val asked = filter
         val order = newest
         val whose = family
-        val page = fetched({ problem = it }) { api.explorePage(kind, asked, order, whose, null) }
-        items = page?.items ?: emptyList()
+        val page = fetched({ loadProblem = it }) { api.explorePage(kind, asked, order, whose, null) }
+        // The grid tells its tiles apart by id, so one the album gave twice is shown once.
+        items = page?.items?.distinctBy { it.id } ?: emptyList()
         next = if (page == null || page.items.isEmpty()) null else page.next
     }
     LaunchedEffect(narrowing) {
@@ -318,11 +330,13 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
         val order = newest
         val whose = family
         scope.launch {
-            val page = fetched({ problem = it }) { api.explorePage(kind, asked, order, whose, from) }
+            var trouble: String? = null
+            val page = fetched({ trouble = it }) { api.explorePage(kind, asked, order, whose, from) }
             // A page asked for before the filter changed belongs to the old list, and is dropped.
+            if (gen == generation) moreProblem = trouble
             if (gen == generation && page != null) {
                 val have = (items ?: emptyList()).map { it.id }.toSet()
-                items = (items ?: emptyList()) + page.items.filter { it.id !in have }
+                items = (items ?: emptyList()) + page.items.distinctBy { it.id }.filter { it.id !in have }
                 next = if (page.items.isEmpty()) null else page.next
             }
             if (gen == generation) loadingMore = false
@@ -342,7 +356,16 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
     val shown = remember(parts) { parts.flatMap { it.second } }
     val open = viewing
     if (open != null && shown.isNotEmpty()) {
-        Viewer(api, baseUrl, shown, open, kind.title, onClose = { viewing = null })
+        Viewer(
+            api, baseUrl, shown, open, kind.title,
+            onClose = { viewing = null },
+            // What was changed while looking: a favorite list is asked for again; elsewhere the grid keeps its place,
+            // drops what went to the trash and shows the new words.
+            onChanged = { changes ->
+                if (kind == ExploreKind.FAVOURITES) again++
+                else items = items?.filter { changes[it.id]?.trashed != true }?.map { withDetails(it, changes[it.id]) }
+            },
+        )
         return
     }
     BackHandler {
@@ -374,7 +397,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             ExploreKind.TIMELINE -> "Every trip's photos, day by day."
                             ExploreKind.SEARCH -> "Look through captions, notes, titles, trips and collections. Try a place, a food, a year, or somebody's name."
                             ExploreKind.FAVOURITES -> if (family) "What anybody in the family has marked, the ones most of us marked first." else "The photos you marked, the most recently marked first."
-                            ExploreKind.UNASSIGNED -> "Uploads that did not match a trip by date. Choose some to put them on a trip or in a collection."
+                            ExploreKind.UNASSIGNED -> "Photos and videos added to the album that did not match a trip by date. Choose some to put them on a trip or in a collection."
                             ExploreKind.ON_THIS_DAY -> "Photos taken on this day in earlier years."
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -421,10 +444,11 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                         else OutlinedButton(onClick = { selecting = true; chosen = emptySet(); said = null }) { Text("Put photos on a trip") }
                         if (selecting) Text("Tap photos to choose them, then say where they go. Only photos you added can be moved, unless you are an admin.", style = MaterialTheme.typography.bodySmall)
                     }
-                    said?.let { Text(it, color = Good) }
-                    problem?.let { Text(it, color = Rust) }
+                    said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+                    problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
                     if (items == null) Progress("Fetching the photos…")
-                    if (items != null && all.isEmpty() && problem == null) {
+                    if (items != null) loadProblem?.let { failed -> TryAgain(failed) { again++ } }
+                    if (items != null && all.isEmpty() && loadProblem == null) {
                         Text(
                             when (kind) {
                                 ExploreKind.TIMELINE -> if (filter.active) "Nothing in the album matches that." else "Nothing to show yet."
@@ -447,12 +471,12 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                 items(ofPart, key = { it.id }, contentType = { "item" }) { entry ->
                     val picked = entry.id in chosen
                     Box(
-                        Modifier.aspectRatio(1f).background(Color(0xFFE6E9EE)).clickable(enabled = !selecting || entry.mine) {
+                        Modifier.aspectRatio(1f).background(Color(0xFFE6E9EE)).tileTap(selecting, picked, choosable = entry.mine) {
                             if (selecting) chosen = if (picked) chosen - entry.id else chosen + entry.id
                             else viewing = shown.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
                         },
                     ) {
-                        AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop)
+                        AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry))
                         if (picked) Box(Modifier.fillMaxSize().background(Color(0x661F3A5F)))
                         if (selecting && !entry.mine) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
                         val mark = when {
@@ -461,23 +485,26 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             entry.video -> "Video"
                             else -> null
                         }
-                        if (mark != null) {
-                            Text(mark, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
-                        }
+                        if (mark != null) TileMark(mark, Modifier.align(Alignment.BottomStart))
                     }
                 }
             }
             if (next != null) {
                 item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                        if (loadingMore) Progress("Fetching more…") else OutlinedButton(onClick = { loadMore() }) { Text("Show more") }
+                    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val failed = moreProblem
+                        when {
+                            loadingMore -> Progress("Fetching more…")
+                            failed != null -> TryAgain(failed) { loadMore() }
+                            else -> OutlinedButton(onClick = { loadMore() }) { Text("Show more") }
+                        }
                     }
                 }
             }
         }
         if (selecting) {
             OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
-                Text(Helpers.filingLine(filing, byDate = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Helpers.filingLine(filing, byDate = false), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             Button(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -485,8 +512,8 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                 onClick = {
                     val ids = all.filter { it.id in chosen }.map { it.id }
                     val where = filing
+                    busy = true
                     scope.launch {
-                        busy = true
                         val done = fetched({ problem = it }) { api.file(ids, where.trip?.id, where.outing?.id, where.collection?.id) }
                         busy = false
                         if (done != null) {
