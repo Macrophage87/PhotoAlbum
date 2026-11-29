@@ -94,7 +94,7 @@ class ArrangeTest {
     @Test
     fun `the page is shown again as just saved`() {
         val show = Show("trip", "coast", "Coast", "10 to 16 August 2025", 3, id = "t1", cover = "/old", startDate = "2025-08-10", endDate = "2025-08-16")
-        val a = Arrangement("trip", "seaside", "t1", "Seaside", true, description = "", startDate = "2025-08-09", endDate = "2025-08-16", coverThumb = "/new")
+        val a = PlaceSettings("trip", "seaside", "t1", "Seaside", true, description = "", startDate = "2025-08-09", endDate = "2025-08-16", coverThumb = "/new")
         val again = Arranging.showFor(show, a)
         assertEquals("seaside", again.slug)
         assertEquals("Seaside", again.title)
@@ -102,7 +102,7 @@ class ArrangeTest {
         assertEquals("9 to 16 August 2025", again.detail)
         assertEquals("/new", again.cover)
         assertEquals(3, again.items)
-        val same = Arrangement("trip", "coast", "t1", "Coast", true, startDate = "2025-08-10", endDate = "2025-08-16", coverThumb = "/old")
+        val same = PlaceSettings("trip", "coast", "t1", "Coast", true, startDate = "2025-08-10", endDate = "2025-08-16", coverThumb = "/old")
         assertEquals(show, Arranging.showFor(show, same))
     }
 }

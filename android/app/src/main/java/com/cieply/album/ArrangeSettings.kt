@@ -71,7 +71,7 @@ import java.time.format.DateTimeFormatter
 data class FamilyMember(val id: String, val label: String)
 
 /** A trip's or a collection's settings. `canChange` false means nothing else was sent. */
-data class Arrangement(
+data class PlaceSettings(
     val kind: String,
     val slug: String,
     val id: String,
@@ -113,10 +113,10 @@ object ArrangeJson {
 
     private fun strings(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
 
-    fun arrangement(body: String): Arrangement {
+    fun arrangement(body: String): PlaceSettings {
         val o = JSONObject(body)
         val members = o.optJSONArray("members")
-        return Arrangement(
+        return PlaceSettings(
             kind = o.getString("kind"),
             slug = o.getString("slug"),
             id = o.optString("id"),
@@ -215,7 +215,7 @@ object Arranging {
     }
 
     /** The page's card, made to match settings just saved, so the page shows them at once. */
-    fun showFor(show: Show, a: Arrangement): Show = show.copy(
+    fun showFor(show: Show, a: PlaceSettings): Show = show.copy(
         slug = a.slug,
         title = a.title,
         description = a.description.ifBlank { null },
@@ -235,18 +235,18 @@ private fun <T> arrangeRead(what: String, ask: () -> T): T = try {
     throw AlbumException("The album's $what could not be read.")
 }
 
-internal fun AlbumApi.arrangement(kind: String, slug: String): Arrangement =
+internal fun AlbumApi.arrangement(kind: String, slug: String): PlaceSettings =
     arrangeRead("settings") { ArrangeJson.arrangement(getJson("/api/v1/album/arrange?kind=$kind&slug=${arrangeEnc(slug)}")) }
 
-internal fun AlbumApi.saveDetails(json: String): Arrangement = arrangeRead("settings") { ArrangeJson.arrangement(postJson("/api/v1/album/arrange", json)) }
+internal fun AlbumApi.saveDetails(json: String): PlaceSettings = arrangeRead("settings") { ArrangeJson.arrangement(postJson("/api/v1/album/arrange", json)) }
 
 internal fun AlbumApi.covers(kind: String, slug: String, after: String?): CoverPage =
     arrangeRead("photos") { ArrangeJson.covers(getJson("/api/v1/album/arrange/cover?kind=$kind&slug=${arrangeEnc(slug)}" + (after?.let { "&after=${arrangeEnc(it)}" } ?: ""))) }
 
-internal fun AlbumApi.setCover(kind: String, slug: String, photoId: String?): Arrangement =
+internal fun AlbumApi.setCover(kind: String, slug: String, photoId: String?): PlaceSettings =
     arrangeRead("settings") { ArrangeJson.arrangement(postJson("/api/v1/album/arrange/cover", ArrangeJson.coverRequest(kind, slug, photoId))) }
 
-internal fun AlbumApi.changeAddress(kind: String, slug: String, address: String): Arrangement =
+internal fun AlbumApi.changeAddress(kind: String, slug: String, address: String): PlaceSettings =
     arrangeRead("settings") { ArrangeJson.arrangement(postJson("/api/v1/album/arrange/address", ArrangeJson.addressRequest(kind, slug, address))) }
 
 internal fun AlbumApi.deletePlace(kind: String, slug: String) {
@@ -306,7 +306,7 @@ private val longDay: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy
  */
 @Composable
 internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit, onGone: () -> Unit, onChanged: () -> Unit) {
-    var arrangement by remember { mutableStateOf<Arrangement?>(null) }
+    var arrangement by remember { mutableStateOf<PlaceSettings?>(null) }
     var open by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     LaunchedEffect(show.kind, show.slug) {
@@ -374,7 +374,7 @@ private fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
  * tap away. Each part is saved by its own button, and says so.
  */
 @Composable
-private fun ArrangeDialog(api: AlbumApi, start: Arrangement, onSaved: (Arrangement) -> Unit, onChanged: () -> Unit, onDeleted: () -> Unit, onClose: () -> Unit) {
+private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSettings) -> Unit, onChanged: () -> Unit, onDeleted: () -> Unit, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var a by remember { mutableStateOf(start) }
     var page by remember { mutableStateOf(Page.MAIN) }
@@ -393,7 +393,7 @@ private fun ArrangeDialog(api: AlbumApi, start: Arrangement, onSaved: (Arrangeme
     val isTrip = a.kind == "trip"
     val what = if (isTrip) "trip" else "collection"
 
-    fun took(next: Arrangement, line: String) {
+    fun took(next: PlaceSettings, line: String) {
         a = next
         said = line
         onSaved(next)
@@ -561,7 +561,7 @@ private fun ArrangeDialog(api: AlbumApi, start: Arrangement, onSaved: (Arrangeme
 
 /** Choosing the photograph a trip or a collection is known by, from its own finished ones. */
 @Composable
-private fun CoverScreen(api: AlbumApi, a: Arrangement, onChosen: (Arrangement) -> Unit, onBack: () -> Unit) {
+private fun CoverScreen(api: AlbumApi, a: PlaceSettings, onChosen: (PlaceSettings) -> Unit, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var photos by remember { mutableStateOf<List<CoverChoice>?>(null) }
     var next by remember { mutableStateOf<String?>(null) }
@@ -625,7 +625,7 @@ private fun CoverScreen(api: AlbumApi, a: Arrangement, onChosen: (Arrangement) -
 
 /** Putting a collection's photos in an order of its own, one step at a time, or by the dates they were taken. */
 @Composable
-private fun OrderScreen(api: AlbumApi, a: Arrangement, onSaved: () -> Unit, onBack: () -> Unit) {
+private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var order by remember { mutableStateOf<List<OrderItem>?>(null) }
     var arranged by remember { mutableStateOf(a.arranged) }
@@ -697,7 +697,7 @@ private fun OrderScreen(api: AlbumApi, a: Arrangement, onSaved: () -> Unit, onBa
 
 /** Taking photos off a trip or out of a collection. They stay in the album. */
 @Composable
-private fun TakeOutScreen(api: AlbumApi, a: Arrangement, onDone: (String) -> Unit, onBack: () -> Unit) {
+private fun TakeOutScreen(api: AlbumApi, a: PlaceSettings, onDone: (String) -> Unit, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<AlbumItem>?>(null) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
