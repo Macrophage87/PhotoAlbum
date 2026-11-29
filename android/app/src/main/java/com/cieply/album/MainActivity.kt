@@ -128,6 +128,12 @@ private sealed interface Screen {
     data class Explore(val kind: ExploreKind) : Screen
     /** Recording an outing's route, and adding it to a trip. */
     data object Record : Screen
+
+    /** Garmin outings waiting to be put on a trip (Garmin.kt). */
+    data object Outings : Screen
+
+    /** Track files (GPX, FIT, TCX) another app shared to this one, to send to a trip (Garmin.kt). */
+    data class SharedTracks(val uris: List<Uri>) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -151,6 +157,8 @@ class MainActivity : ComponentActivity() {
             handedBack.value = intent?.dataString
             shared.value = sharedIn(intent)
             if (intent?.getBooleanExtra(RecordingService.OPEN_RECORDING, false) == true) Recorder.opened.value = true
+            // A track file is not a photo to upload, nor a sign-in link: it opens its own screen.
+            if (IncomingTracks.take(intent)) { shared.value = emptyList(); handedBack.value = null }
         }
         setContent {
             AlbumTheme {
@@ -166,6 +174,7 @@ class MainActivity : ComponentActivity() {
         intent.dataString?.let { handedBack.value = it }
         sharedIn(intent).takeIf { it.isNotEmpty() }?.let { shared.value = it }
         if (intent.getBooleanExtra(RecordingService.OPEN_RECORDING, false)) Recorder.opened.value = true
+        if (IncomingTracks.take(intent)) { shared.value = emptyList(); handedBack.value = null }
     }
 }
 
@@ -208,6 +217,14 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             Recorder.opened.value = false
         }
     }
+    // A track file shared from another app opens onto choosing its trip, once signed in.
+    val tracksIn = IncomingTracks.pending.value
+    LaunchedEffect(tracksIn) {
+        if (tracksIn.isNotEmpty()) {
+            screen = Screen.SharedTracks(tracksIn)
+            IncomingTracks.pending.value = emptyList()
+        }
+    }
     // Asked for the first time something is sent, by whichever screen sends it. The answer changes nothing but
     // whether the progress is shown, so nothing waits on it.
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -220,6 +237,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         UploadWorker.cancel(context)
         AutoUpload.turnOff(context)
         UploadQueue.get(context).clear()
+        Tracks.forgetAll(context)
         store.clear()
         signIn = null
         member = null
@@ -276,6 +294,14 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             BackHandler { screen = Screen.Home }
             IncomingScreen(api, at.uris, onBack = { screen = Screen.Home }, onQueued = { screen = Screen.Queue; askToNotify() })
         }
+        Screen.Outings -> {
+            BackHandler { screen = Screen.Home }
+            OutingsScreen(api, onBack = { screen = Screen.Home })
+        }
+        is Screen.SharedTracks -> {
+            BackHandler { screen = Screen.Home }
+            SharedTracksScreen(api, at.uris, onBack = { screen = Screen.Home })
+        }
         is Screen.YouTube -> {
             BackHandler { screen = Screen.Queue }
             YouTubeScreen(api, at.itemId, onBack = { screen = Screen.Queue })
@@ -302,6 +328,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             onExplore = { screen = Screen.Explore(it) },
             onRecord = { screen = Screen.Record },
             onMap = { screen = Screen.OnMap(MapOf("album")) },
+            onOutings = { screen = Screen.Outings },
         )
     }
 }
@@ -440,6 +467,7 @@ private fun HomeScreen(
     onExplore: (ExploreKind) -> Unit = {},
     onRecord: () -> Unit = {},
     onMap: () -> Unit = {},
+    onOutings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val queue by UploadQueue.get(context).state.collectAsState()
@@ -505,6 +533,7 @@ private fun HomeScreen(
         }
         HomeCard("Record an outing", "Record the route of a walk, a ride or a drive on this phone, then add it to a trip.", onClick = onRecord)
         HomeCard("Album map", "Where the family's photos were taken, and the tracks of walks and rides.", onClick = onMap)
+        OutingsButton(onOutings)
         HomeCard("Show a slideshow on a TV", "Pictures on the television, with this phone as the remote control.", onClick = onSlideshow)
         HomeCard("Settings", "Wi-Fi only, what Android allows the app, and signing out.", onClick = onMore)
     }
@@ -544,6 +573,7 @@ private fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin) 
                 AutoUploadSwitch()
                 BatteryNote()
                 WeeklyEmailSwitch(api)
+                GarminSettings()
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("What Android allows this app", fontWeight = FontWeight.Bold)

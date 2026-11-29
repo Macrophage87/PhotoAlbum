@@ -1,0 +1,675 @@
+package com.cieply.album
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.security.KeyStore
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/*
+ * Garmin, and track files shared from other apps. A member who wears a Garmin pastes their own Personal API key into
+ * the app; once a day the app asks Garmin for their recent outings, and lists them under "Outings to file". The member
+ * says which trip each one goes to, or sets it aside, and the app fetches the outing's file from Garmin and sends it to
+ * the album's track import, where it becomes an activity on that trip as an import on the website does.
+ *
+ * The key never leaves this phone. Garmin's terms are understood to forbid handing it to anybody else, and it opens
+ * every bit of the wearer's health data, so the album never sees it: the phone fetches, the album only gets the file.
+ * Unless the member chooses otherwise, heart rate, cadence and power are taken out of the file before it goes (see
+ * TrackFiles.prepare).
+ */
+
+/** Garmin said no, or could not be understood. The message is written to be shown as it is. */
+class GarminException(message: String, val status: Int = 0) : IOException(message)
+
+/** The member's Garmin key, encrypted as TokenStore keeps the album's token: with a key that cannot leave the phone. */
+class GarminKey(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("garmin_key", Context.MODE_PRIVATE)
+
+    fun read(): String? {
+        val sealed = prefs.getString(KEY, null) ?: return null
+        return try {
+            val parts = sealed.split(":")
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
+            String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
+        } catch (e: Exception) {
+            // The keystore's key is gone (a restored phone): the member pastes the Garmin key again.
+            clear()
+            null
+        }
+    }
+
+    fun save(value: String) {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val sealed = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        prefs.edit().putString(KEY, Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+    }
+
+    fun clear() {
+        prefs.edit().remove(KEY).apply()
+    }
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
+    private companion object {
+        const val KEYSTORE = "AndroidKeyStore"
+        const val ALIAS = "garmin-key"
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val KEY = "key"
+    }
+}
+
+/**
+ * What the app keeps about Garmin and shared track files: the outings Garmin last listed, what has been sent or set
+ * aside (so it is not offered again), when Garmin was last asked and what went wrong, and whether heart rate and the
+ * like are sent. None of it is secret beyond the phone; the app is left out of backups.
+ */
+object Tracks {
+    private const val FILE = "garmin"
+    private const val LIST = "list"
+    private const val HANDLED = "handled"
+    private const val CHECKED = "checkedAt"
+    private const val PROBLEM = "problem"
+    private const val KEEP_HEALTH = "keepHealth"
+
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    fun outings(context: Context): List<GarminActivity> = try {
+        TrackFiles.garminActivities(prefs(context).getString(LIST, null) ?: "[]")
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    /** The outings still to file: listed by Garmin, and neither sent nor set aside. */
+    fun toFile(context: Context): List<GarminActivity> = TrackFiles.toFile(outings(context), handled(context))
+
+    fun handled(context: Context): Set<String> = prefs(context).getStringSet(HANDLED, emptySet())?.toSet() ?: emptySet()
+
+    /** Marks an outing or a file as dealt with, so it is not offered (or warned about) again. */
+    fun handle(context: Context, key: String) {
+        // A copy: Android's own set must not be changed in place.
+        prefs(context).edit().putStringSet(HANDLED, handled(context) + key).apply()
+    }
+
+    fun checkedAt(context: Context): Long = prefs(context).getLong(CHECKED, 0L)
+
+    fun problem(context: Context): String? = prefs(context).getString(PROBLEM, null)
+
+    fun keepHealth(context: Context): Boolean = prefs(context).getBoolean(KEEP_HEALTH, false)
+
+    fun setKeepHealth(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEEP_HEALTH, on).apply()
+    }
+
+    internal fun saveFetched(context: Context, list: List<GarminActivity>) {
+        prefs(context).edit().putString(LIST, TrackFiles.saveActivities(list)).putLong(CHECKED, System.currentTimeMillis()).remove(PROBLEM).apply()
+    }
+
+    internal fun saveProblem(context: Context, problem: String) {
+        prefs(context).edit().putString(PROBLEM, problem).putLong(CHECKED, System.currentTimeMillis()).apply()
+    }
+
+    /** Everything about Garmin on this phone gone: the key, the list and the daily check. What was sent is remembered. */
+    fun forgetGarmin(context: Context) {
+        GarminKey(context).clear()
+        GarminWorker.cancel(context)
+        prefs(context).edit().remove(LIST).remove(CHECKED).remove(PROBLEM).apply()
+    }
+
+    /** Signing out: the next member on this phone starts with nothing of this one's, sent marks included. */
+    fun forgetAll(context: Context) {
+        forgetGarmin(context)
+        prefs(context).edit().clear().apply()
+    }
+}
+
+/**
+ * Garmin's Personal API, as far as it could be checked. Verified from Garmin's own pages: the host, the token
+ * endpoint, and that the key goes as "Authorization: ApiKey …" for a token good for 24 hours. Verified from other
+ * people's working clients: the token comes back as plain text and is sent as "Authorization: Bearer …"; the list of
+ * activities is /activitylist-service/activities/search/activities; an activity's file is
+ * /download-service/files/activity/{id} and comes as a ZIP, with a 406 if only octet-stream is accepted. NOT verified:
+ * the list's query parameters (start, limit) and its field names, which TrackFiles.garminActivities reads defensively.
+ */
+object GarminApi {
+    private const val BASE = "https://personal.connectapi.garmin.com"
+    private const val TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
+
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .build()
+
+    private fun call(request: Request): ByteArray {
+        client.newCall(request).execute().use { response ->
+            val length = response.body?.contentLength() ?: -1L
+            if (length > TrackFiles.MOST_BYTES) throw GarminException("Garmin offered a file far larger than any outing's, so it was not fetched.")
+            val body = response.body?.byteStream()?.use { TrackFiles.readAll(it) }
+            if (response.isSuccessful && body != null) return body
+            throw GarminException(
+                when (response.code) {
+                    401, 403 -> "Garmin did not accept the key. It may be mistyped, expired or deleted: make a new one in Garmin Connect and paste it here."
+                    429 -> "Garmin asked the app to slow down. It will try again later."
+                    else -> "Garmin answered with an error (${response.code})."
+                },
+                response.code,
+            )
+        }
+    }
+
+    /** A token for the next day of calls, for this key. There is no refreshing it: a new one is asked for each time. */
+    fun token(key: String): String {
+        val request = Request.Builder().url(BASE + TOKEN_PATH)
+            .post(ByteArray(0).toRequestBody(null))
+            .header("Authorization", "ApiKey ${key.trim()}")
+            .header("Accept", "text/plain, application/json")
+            .build()
+        return TrackFiles.garminToken(String(call(request), Charsets.UTF_8))
+    }
+
+    private fun get(token: String, path: String, accept: String): ByteArray =
+        call(Request.Builder().url(BASE + path).get().header("Authorization", "Bearer $token").header("Accept", accept).build())
+
+    /** The member's most recent outings, newest first as Garmin gives them. */
+    fun recent(token: String): List<GarminActivity> = try {
+        TrackFiles.garminActivities(String(get(token, "/activitylist-service/activities/search/activities?start=0&limit=50", "application/json"), Charsets.UTF_8))
+    } catch (e: org.json.JSONException) {
+        throw GarminException("Garmin's list of outings could not be read.")
+    }
+
+    /** One outing's own file (a FIT for anything a watch recorded), taken out of the ZIP Garmin sends it in. */
+    fun file(token: String, id: String): Pair<String, ByteArray> {
+        val bytes = get(token, "/download-service/files/activity/${java.net.URLEncoder.encode(id, "UTF-8")}", "application/zip, application/x-zip-compressed, application/octet-stream, */*")
+        val head = bytes.copyOf(minOf(bytes.size, 4096))
+        if (TrackFiles.isZip(head)) return TrackFiles.unzipTrack(bytes) ?: throw GarminException("Garmin's download for this outing had no track file in it.")
+        // Not zipped after all: taken as it is if it is a track file.
+        if (TrackFiles.detect(null, null, head) != null) return "$id.fit" to bytes
+        throw GarminException("Garmin's download for this outing could not be read.")
+    }
+
+    /** Asks Garmin for the latest outings and keeps them. Blocks: call off the main thread. */
+    fun check(context: Context) {
+        val key = GarminKey(context).read() ?: return
+        try {
+            Tracks.saveFetched(context, recent(token(key)))
+        } catch (e: GarminException) {
+            Tracks.saveProblem(context, e.message ?: "Garmin could not be asked.")
+            throw e
+        } catch (e: TrackFileException) {
+            Tracks.saveProblem(context, e.message ?: "Garmin could not be asked.")
+            throw GarminException(e.message ?: "Garmin could not be asked.")
+        }
+    }
+}
+
+/** Asks Garmin once a day for the latest outings, whenever there is a connection. */
+class GarminWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            GarminApi.check(applicationContext)
+            Result.success()
+        } catch (e: GarminException) {
+            // A refused key waits for the member, who is told on the list and in Settings; anything else is tried later.
+            if (e.status in 400..499 && e.status != 429) Result.success() else Result.retry()
+        } catch (e: IOException) {
+            Result.retry()
+        }
+    }
+
+    companion object {
+        private const val DAILY = "garmin-daily"
+
+        private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+        /** The daily check, started once and kept by Android from then on, across restarts. */
+        fun schedule(context: Context) {
+            val request = PeriodicWorkRequestBuilder<GarminWorker>(1, TimeUnit.DAYS).setConstraints(online).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.KEEP, request)
+        }
+
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(DAILY)
+        }
+    }
+}
+
+/** Sends a file made ready on the phone to the album's track import (see Activities.kt), and answers with the job. */
+fun AlbumApi.importPrepared(track: PreparedTrack, tripId: String): String {
+    val headers = mapOf("x-file-name" to Helpers.encodeFileName(track.fileName), "x-trip-id" to tripId, "x-source-hint" to track.hint)
+    return try {
+        ActivityJson.importStarted(postBody("/api/v1/tracks/import", track.bytes.toRequestBody("application/octet-stream".toMediaTypeOrNull()), headers))
+    } catch (e: org.json.JSONException) {
+        throw AlbumException("The album took the file, but its answer could not be read.")
+    }
+}
+
+/**
+ * Sends one file and waits while the album reads it, telling `progress` how it is going. Answers with how it ended.
+ * The album keeps the website's rule: only whoever made the trip, or an admin, may add a track to it.
+ */
+private suspend fun sendTrack(api: AlbumApi, track: PreparedTrack, tripId: String, progress: (String) -> Unit): ImportOutcome {
+    progress("Sending ${track.fileName} to the album…")
+    val jobId = withContext(Dispatchers.IO) { api.importPrepared(track, tripId) }
+    progress("The album is reading ${track.fileName}. A long outing can take a minute…")
+    // Asked every two seconds for up to five minutes; the album gives up on an import well before an hour.
+    repeat(150) {
+        delay(2000)
+        val state = withContext(Dispatchers.IO) { api.importState(jobId) }
+        TrackFiles.outcome(state)?.let { return it }
+    }
+    return ImportOutcome(false, "The album is still reading the file. Look at the trip on the website in a while to see it.", read = false)
+}
+
+/** Something tried, with what went wrong said plainly. The answer is null when it did not work. */
+private suspend fun <T> trying(say: (String?) -> Unit, what: suspend () -> T): T? = try {
+    say(null)
+    what()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    say(
+        when (e) {
+            is AlbumException, is GarminException, is TrackFileException -> e.message
+            else -> "Could not reach the album or Garmin: ${e.message ?: e.javaClass.simpleName}"
+        },
+    )
+    null
+}
+
+/** "Send heart rate, cadence and power", off unless chosen. */
+@Composable
+private fun KeepHealthSwitch() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(Tracks.keepHealth(context)) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Send heart rate, cadence and power", fontWeight = FontWeight.Bold)
+            Text(
+                if (on) "Outings go to the album with everything the watch recorded."
+                else "Taken out before an outing is sent: the album gets the route, the times and the heights.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Switch(checked = on, onCheckedChange = { on = it; Tracks.setKeepHealth(context, it) })
+    }
+}
+
+/** The Garmin part of Settings: pasting the key, checking now, and taking the key off this phone. */
+@Composable
+internal fun GarminSettings() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var again by remember { mutableIntStateOf(0) }
+    val connected = remember(again) { GarminKey(context).read() != null }
+    val checkedAt = remember(again) { Tracks.checkedAt(context) }
+    val stored = remember(again) { Tracks.problem(context) }
+    var typed by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var said by remember { mutableStateOf<String?>(null) }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Garmin", fontWeight = FontWeight.Bold)
+            if (!connected) {
+                Text("If you wear a Garmin, the app can fetch your outings each day for you to put on a trip. Make a Personal API key in Garmin Connect on the web (Settings, Personal API Key) and paste it here.")
+                Text("The key stays on this phone, locked. It is never sent to the album: only the outings you choose are.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    label = { Text("Garmin Personal API key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(enabled = typed.isNotBlank() && !busy, onClick = {
+                    val key = typed.trim()
+                    busy = true
+                    scope.launch {
+                        // Tried before it is kept, so a mistyped key is said at once and not stored.
+                        val ok = trying({ problem = it }) { withContext(Dispatchers.IO) { GarminApi.token(key) } }
+                        if (ok != null) {
+                            GarminKey(context).save(key)
+                            typed = ""
+                            GarminWorker.schedule(context)
+                            trying({ problem = it }) { withContext(Dispatchers.IO) { GarminApi.check(context) } }
+                            said = "Garmin is connected. Your outings are under \"Outings to file\" on the front page."
+                        }
+                        busy = false
+                        again++
+                    }
+                }) { Text(if (busy) "Checking the key…" else "Save the key") }
+            } else {
+                Text("Connected. The app asks Garmin for your outings once a day.", color = Good)
+                if (checkedAt > 0) {
+                    val at = Instant.ofEpochMilli(checkedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMMM, HH:mm"))
+                    Text("Last asked $at.", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            if (trying({ problem = it }) { withContext(Dispatchers.IO) { GarminApi.check(context) } } != null) {
+                                val n = Tracks.toFile(context).size
+                                said = if (n == 0) "Nothing new to file." else if (n == 1) "One outing to file." else "$n outings to file."
+                            }
+                            busy = false
+                            again++
+                        }
+                    }) { Text(if (busy) "Asking Garmin…" else "Ask Garmin now") }
+                    OutlinedButton(onClick = { Tracks.forgetGarmin(context); said = "The key is gone from this phone."; problem = null; again++ }) { Text("Remove the key") }
+                }
+            }
+            (problem ?: stored.takeIf { connected })?.let { Text(it, color = Rust) }
+            said?.let { Text(it, color = Good) }
+            KeepHealthSwitch()
+        }
+    }
+}
+
+/** The front page's button for the outings list, shown when Garmin is connected or something is waiting. */
+@Composable
+internal fun OutingsButton(onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val waiting = remember { Tracks.toFile(context).size }
+    val connected = remember { GarminKey(context).read() != null }
+    if (!connected && waiting == 0) return
+    // A key pasted before an update that brought the daily check is given one.
+    LaunchedEffect(connected) { if (connected) GarminWorker.schedule(context) }
+    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onOpen) {
+        Text(if (waiting == 0) "Outings to file: none waiting" else if (waiting == 1) "Outings to file: 1 from Garmin" else "Outings to file: $waiting from Garmin")
+    }
+}
+
+/** Choosing the trip a track goes to, starting from the one its day falls on. */
+@Composable
+private fun TripChooser(api: AlbumApi, title: String, day: String?, sending: Boolean, onSend: (Trip) -> Unit, onClose: () -> Unit) {
+    var filing by remember { mutableStateOf(Filing()) }
+    var choosing by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(day) {
+        if (day != null) {
+            val trips = trying({ problem = it }) { withContext(Dispatchers.IO) { api.trips() } }
+            if (trips != null && filing.trip == null) TrackFiles.tripFor(trips, day)?.let { filing = Filing(trip = it) }
+        }
+    }
+    if (choosing) {
+        FilingDialog(api, filing, byDate = false, span = null, onChange = { filing = Filing(trip = it.trip) }, onClose = { choosing = false }, tripOnly = true)
+        return
+    }
+    val trip = filing.trip
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Send $title") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("It becomes an activity on the trip, with its route on the map. Only whoever made the trip, or an admin, can add one.")
+                Line("Trip", trip?.title ?: "Choose a trip") { choosing = true }
+                problem?.let { Text(it, color = Rust) }
+            }
+        },
+        confirmButton = { Button(enabled = trip != null && !sending, onClick = { if (trip != null) onSend(trip) }) { Text("Send it to this trip") } },
+        dismissButton = { OutlinedButton(onClick = onClose) { Text("Cancel") } },
+    )
+}
+
+/** "Outings to file": each recent Garmin outing, to send to a trip or set aside. */
+@Composable
+internal fun OutingsScreen(api: AlbumApi, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var again by remember { mutableIntStateOf(0) }
+    val list = remember(again) { Tracks.toFile(context) }
+    val connected = remember(again) { GarminKey(context).read() != null }
+    val stored = remember(again) { Tracks.problem(context) }
+    var choosing by remember { mutableStateOf<GarminActivity?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var said by remember { mutableStateOf<String?>(null) }
+
+    choosing?.let { outing ->
+        TripChooser(api, outing.name, outing.day, sending = busy != null, onClose = { choosing = null }, onSend = { trip ->
+            choosing = null
+            scope.launch {
+                said = null
+                val ended = trying({ problem = it }) {
+                    val key = GarminKey(context).read() ?: throw GarminException("The Garmin key is no longer on this phone. Paste it again in Settings.")
+                    busy = "Fetching ${outing.name} from Garmin…"
+                    val (name, bytes) = withContext(Dispatchers.IO) { GarminApi.file(GarminApi.token(key), outing.id) }
+                    val kind = TrackFiles.detect(name, null, bytes.copyOf(minOf(bytes.size, 4096))) ?: throw TrackFileException("Garmin's file for this outing is not one the album can read.")
+                    val ready = withContext(Dispatchers.Default) { TrackFiles.prepare(kind, outing.name.ifBlank { name }, bytes, Tracks.keepHealth(context)) }
+                    sendTrack(api, ready, trip.id) { busy = it }
+                }
+                busy = null
+                if (ended != null) {
+                    // A file the album has read is not offered again, whether it made a new activity or was a copy.
+                    if (ended.read) Tracks.handle(context, TrackFiles.garminKey(outing.id))
+                    if (ended.added) said = ended.message else problem = ended.message
+                    again++
+                }
+            }
+        })
+    }
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onBack) { Text("‹ Back") }
+                Heading("Outings to file")
+                Text("Your recent Garmin outings. Send each to the trip it was on, or set it aside. Either way it is not offered again.")
+                if (!connected) Text("Garmin is not connected on this phone. Paste your key in Settings.", color = Rust)
+                else if (stored != null) Text(stored, color = Rust)
+                busy?.let { Progress(it) }
+                problem?.let { Text(it, color = Rust) }
+                said?.let { Text(it, color = Good) }
+                if (connected) {
+                    OutlinedButton(enabled = busy == null, onClick = {
+                        scope.launch {
+                            busy = "Asking Garmin…"
+                            trying({ problem = it }) { withContext(Dispatchers.IO) { GarminApi.check(context) } }
+                            busy = null
+                            again++
+                        }
+                    }) { Text("Ask Garmin now") }
+                }
+                if (list.isEmpty()) Text(if (Tracks.checkedAt(context) == 0L && connected) "Garmin has not been asked yet." else "Nothing waiting to be filed.")
+            }
+        }
+        items(list, key = { it.id }) { outing ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(outing.name, fontWeight = FontWeight.Bold)
+                    Text(TrackFiles.line(outing), style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = busy == null, onClick = { problem = null; choosing = outing }) { Text("Send to a trip") }
+                        OutlinedButton(enabled = busy == null, onClick = { Tracks.handle(context, TrackFiles.garminKey(outing.id)); said = "Set aside: ${outing.name}."; again++ }) { Text("Not this one") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** What another app shared: one file, read, with what kind of track it is (null when it is none the app can send). */
+private class SharedTrack(val uri: Uri, val name: String, val bytes: ByteArray?, val kind: TrackKind?, val problem: String?) {
+    val key: String? = bytes?.let { TrackFiles.fileKey(it) }
+}
+
+private fun readShared(context: Context, uri: Uri): SharedTrack {
+    val name = try {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (e: Exception) {
+        null
+    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "track"
+    return try {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { TrackFiles.readAll(it) } ?: return SharedTrack(uri, name, null, null, "The phone would not open this file.")
+        val kind = TrackFiles.detect(name, context.contentResolver.getType(uri), bytes.copyOf(minOf(bytes.size, 4096)))
+        SharedTrack(uri, name, bytes, kind, if (kind == null) "Not a GPX, FIT or TCX file, so it cannot go on a trip's map." else null)
+    } catch (e: TrackFileException) {
+        SharedTrack(uri, name, null, null, e.message)
+    } catch (e: Exception) {
+        SharedTrack(uri, name, null, null, "The phone would not open this file.")
+    }
+}
+
+/** Track files another app shared to this one (a GPX, FIT or TCX file): choose the trip, and send them to it. */
+@Composable
+internal fun SharedTracksScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var files by remember { mutableStateOf<List<SharedTrack>?>(null) }
+    var choosing by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val results = remember { mutableStateOf<List<String>>(emptyList()) }
+    var handled by remember { mutableStateOf(Tracks.handled(context)) }
+    LaunchedEffect(uris) {
+        files = withContext(Dispatchers.IO) { uris.map { readShared(context, it) } }
+    }
+    val sendable = files?.filter { it.kind != null && it.bytes != null } ?: emptyList()
+
+    if (choosing) {
+        val title = if (sendable.size == 1) sendable[0].name else "${sendable.size} track files"
+        TripChooser(api, title, day = null, sending = busy != null, onClose = { choosing = false }, onSend = { trip ->
+            choosing = false
+            scope.launch {
+                val lines = ArrayList<String>()
+                for (file in sendable) {
+                    val kind = file.kind ?: continue
+                    val bytes = file.bytes ?: continue
+                    val ended = trying({ if (it != null) lines.add("${file.name}: $it") }) {
+                        val ready = withContext(Dispatchers.Default) { TrackFiles.prepare(kind, file.name, bytes, Tracks.keepHealth(context)) }
+                        sendTrack(api, ready, trip.id) { busy = it }
+                    }
+                    if (ended != null) {
+                        if (ended.read) file.key?.let { Tracks.handle(context, it) }
+                        lines.add("${file.name}: ${ended.message}")
+                    }
+                }
+                busy = null
+                results.value = lines
+                handled = Tracks.handled(context)
+            }
+        })
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = onBack) { Text("‹ Back") }
+        Heading("Send a track to a trip")
+        val list = files
+        if (list == null) Progress("Reading the file…")
+        for (file in list ?: emptyList()) {
+            Column {
+                Text(file.name, fontWeight = FontWeight.Bold)
+                when {
+                    file.problem != null -> Text(file.problem, color = Rust, style = MaterialTheme.typography.bodySmall)
+                    file.key != null && file.key in handled -> Text("${file.kind} file, already sent from this phone. Sending it again to the same trip adds nothing.", style = MaterialTheme.typography.bodySmall)
+                    else -> Text("${file.kind} file" + if (file.kind == TrackKind.TCX) ", sent as GPX, which the album reads." else ".", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (!Tracks.keepHealth(context)) Text("Heart rate, cadence and power are taken out before sending (see Settings).", style = MaterialTheme.typography.bodySmall)
+        busy?.let { Progress(it) }
+        problem?.let { Text(it, color = Rust) }
+        for (line in results.value) Text(line)
+        if (list != null) Button(modifier = Modifier.fillMaxWidth(), enabled = sendable.isNotEmpty() && busy == null, onClick = { problem = null; results.value = emptyList(); choosing = true }) {
+            Text(if (sendable.isEmpty()) "Nothing here to send" else if (sendable.size == 1) "Choose the trip and send it" else "Choose the trip and send ${sendable.size}")
+        }
+    }
+}
+
+/**
+ * Track files handed to the app by another one ("Share" or "Open with" on a GPX, FIT or TCX file), kept apart from the
+ * photos and videos shared to it, which go to the upload as before. Held here until the app, signed in, opens them.
+ */
+object IncomingTracks {
+    val pending = mutableStateOf<List<Uri>>(emptyList())
+
+    /** Whether this is a track file handed over; if so it is kept to be opened, and true is answered. */
+    fun take(intent: android.content.Intent?): Boolean {
+        intent ?: return false
+        val type = intent.type ?: ""
+        // Photos and videos have their own way in (MainActivity.sharedIn).
+        if (type.startsWith("image/") || type.startsWith("video/")) return false
+        val uris: List<Uri> = when (intent.action) {
+            android.content.Intent.ACTION_SEND -> listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, android.content.Intent.EXTRA_STREAM, Uri::class.java))
+            android.content.Intent.ACTION_SEND_MULTIPLE -> androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, android.content.Intent.EXTRA_STREAM, Uri::class.java) ?: emptyList()
+            // A file opened from a file manager. The sign-in link is a VIEW too, but of the app's own scheme, never a file.
+            android.content.Intent.ACTION_VIEW -> listOfNotNull(intent.data?.takeIf { it.scheme == "content" || it.scheme == "file" })
+            else -> emptyList()
+        }
+        if (uris.isEmpty()) return false
+        pending.value = uris
+        return true
+    }
+}
