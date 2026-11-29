@@ -409,7 +409,7 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
         )
     }
     if (adding) AddFromAlbumDialog(api, show, onAdded = onChanged, onClose = { adding = false })
-    Line(settingsName, "Title, dates, cover photo, order, delete.") { if (now?.canChange == true) open = true else explaining = true }
+    Line(settingsName, if (show.kind == "trip") "Title, dates, cover photo, delete." else "Title, cover photo, order, delete.") { if (now?.canChange == true) open = true else explaining = true }
     Line("Add from the album", "Put photos that are already in the album here as well.") { adding = true }
 }
 

@@ -112,7 +112,7 @@ export async function importTrackFile(args: ImportArgs, signal?: AbortSignal): P
   }
   let parsedTracks: ParsedTrack[];
   if (kind === "gpx") {
-    parsedTracks = parseGpx(await readFile(filePath, "utf8"));
+    parsedTracks = parseGpx(decodeXml(await readFile(filePath)));
   } else {
     parsedTracks = await parseFit(await readFile(filePath));
   }
@@ -141,4 +141,22 @@ export async function importTrackFile(args: ImportArgs, signal?: AbortSignal): P
     else summary.skipped.push(`${parsed.name}: fewer than two usable points`);
   }
   return summary;
+}
+
+/**
+ * A GPX file's text. Most are UTF-8, but older programs write ISO-8859-1 or Windows-1252 and some Windows ones UTF-16,
+ * and the place names in them should come through as they were written. The file's own word for it is believed.
+ */
+export function decodeXml(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  const declared = /^\s*<\?xml[^>]*encoding\s*=\s*["']([\w.-]+)["']/i.exec(bytes.subarray(0, 200).toString("latin1"))?.[1]?.toLowerCase();
+  if (declared && declared !== "utf-8" && declared !== "utf8") {
+    try {
+      return new TextDecoder(declared).decode(bytes);
+    } catch {
+      // A name this server does not know: read as UTF-8, as before.
+    }
+  }
+  return new TextDecoder("utf-8").decode(bytes);
 }

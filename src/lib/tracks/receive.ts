@@ -36,7 +36,7 @@ export async function receiveTrackImport(request: Request, user: ViewerUser): Pr
   if (!trip) return Response.json({ error: "Trip not found" }, { status: 404 });
   // Each file becomes an activity and re-places the trip's photographs, so this is arranging the trip: its maker's
   // (and admins') to do, as the import page already says.
-  if (!canEditContainer(user, trip)) return Response.json({ error: "Only the family member who made this trip, or an admin, can import tracks into it." }, { status: 403 });
+  if (!canEditContainer(user, trip)) return Response.json({ error: "Only the family member who made this trip, or an admin, can add a route to it." }, { status: 403 });
 
   const ext = (parsed.data.fileName.toLowerCase().split(".").pop() ?? "bin").replace(/[^a-z0-9]/g, "") || "bin";
   const importKey = `imports/${randomUUID()}.${ext}`;

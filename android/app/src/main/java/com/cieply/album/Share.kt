@@ -393,7 +393,7 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(choice.help)
                     for (line in choice.warnings) Text(line, color = Rust)
-                    if (choice.value == "PRIVATE" && now?.link != null) {
+                    if (choice.value == "PRIVATE" && now?.visibility == "LINK" && now?.link != null) {
                         Text("The link people have been sent stops working at once and cannot be brought back. Choosing \"Anyone with the link\" later makes a new link.", color = Rust)
                     }
                 }

@@ -84,7 +84,13 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     }
                     // The album looked at this file and said no; its reason is the member's to read.
                     e.status in 400..499 -> queue.finish(item.id, ItemState.FAILED, e.message)
-                    else -> return@withContext later()
+                    // The album is in trouble (or its answer could not be read). Mostly that passes, and the file
+                    // waits. But if the album answers everything else and still not this file, time after time, the
+                    // file is set aside so that the ones behind it can go.
+                    else -> {
+                        if (isStopped || !reachable(api) || queue.stumbled(item.id) < TRIES) return@withContext later()
+                        queue.finish(item.id, ItemState.FAILED, "Not added: the album could not take this file after $TRIES tries. You can try it again.")
+                    }
                 }
             } catch (e: TooBig) {
                 queue.finish(item.id, ItemState.TOO_BIG, e.message)
@@ -93,10 +99,11 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             } catch (e: IOException) {
                 // No signal, or it dropped part way. Nothing is wrong with the file: it waits.
                 if (isStopped || !reachable(api)) return@withContext later()
-                // But one that breaks off time after time while the album can be reached is in some trouble of its
-                // own (changed while it was being read, say). It is set aside, so the files behind it can go.
+                // But one that breaks off time after time while the album can be reached is set aside in the
+                // end, so the files behind it can go. A long video on a weak signal can break off several times and be
+                // nothing but unlucky, so it gets a good many tries and is not called damaged.
                 if (queue.stumbled(item.id) < TRIES) return@withContext later()
-                queue.finish(item.id, ItemState.FAILED, "Not added: sending this file broke off $TRIES times, though the album could be reached. It may be damaged, or have been changed while it was being added. You can try it again.")
+                queue.finish(item.id, ItemState.FAILED, "Not added: sending this file broke off $TRIES times, though the album could be reached. You can try it again, best on Wi-Fi.")
             } catch (e: SecurityException) {
                 queue.finish(item.id, ItemState.FAILED, "Android no longer lets the app read this file. Allow access to photos and add it again.")
             } catch (e: Exception) {
@@ -225,7 +232,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     companion object {
         /** How many times sending one file may break off, with the album in reach, before it is set aside. */
-        private const val TRIES = 3
+        private const val TRIES = 6
         private const val NAME = "uploads"
         private const val WIFI = "uploads-wifi"
 

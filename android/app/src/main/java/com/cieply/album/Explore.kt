@@ -352,7 +352,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
             info.totalItemsCount > 0 && last >= info.totalItemsCount - 12
         }
     }
-    LaunchedEffect(nearEnd, next) { if (nearEnd && next != null) loadMore() }
+    LaunchedEffect(nearEnd, next, viewing) { if (viewing == null && nearEnd && next != null) loadMore() }
 
     val all = items ?: emptyList()
     val parts = remember(all, grouping) { Exploring.groups(all, grouping, byDate = ranked) }
@@ -366,7 +366,18 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
             // drops what went to the trash and shows the new words.
             onChanged = { changes ->
                 if (kind == ExploreKind.FAVOURITES) again++
-                else items = items?.filter { changes[it.id]?.trashed != true }?.map { withDetails(it, changes[it.id]) }
+                else {
+                    val before = items ?: emptyList()
+                    val kept = before.filter { changes[it.id]?.trashed != true }
+                    items = kept.map { withDetails(it, changes[it.id]) }
+                    // The album counts the next page from the start of the list, now shorter by what was trashed.
+                    val removed = before.size - kept.size
+                    val from = next
+                    if (removed > 0 && from != null) {
+                        val moved = PeopleJson.nextAfterRemoving(from, removed)
+                        if (moved != null) next = moved else again++
+                    }
+                }
             },
         )
         return

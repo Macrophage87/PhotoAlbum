@@ -331,7 +331,8 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
     }
     // A page that failed is not asked for again by itself: the "Show more" button below asks.
     // Asked again when a fetch ends too: a page dropped as belonging to the old list is then fetched from the right place.
-    LaunchedEffect(nearEnd, next, loadingMore) { if (nearEnd && next != null && problem == null) loadMore() }
+    // Not while a photo is open: a page fetched then would be counted from before anything was trashed there.
+    LaunchedEffect(nearEnd, next, loadingMore, viewing) { if (viewing == null && nearEnd && next != null && problem == null) loadMore() }
 
     val all = items ?: emptyList()
     val at = viewing

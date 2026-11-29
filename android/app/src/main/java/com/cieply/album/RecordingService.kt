@@ -539,6 +539,9 @@ class RecordingService : Service(), LocationListener {
         /** Notes that a link into the app was the notification's Stop. */
         fun asksStop(intent: Intent?) {
             if (intent?.getBooleanExtra(ASK_STOP, false) != true) return
+            // Android hands the same link back when the app is reopened from the recent apps list: that is not a
+            // fresh tap on Stop, and must not ask again.
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
             // Asked once: not again when the screen is turned.
             intent.removeExtra(ASK_STOP)
             Recorder.askStop.value = true

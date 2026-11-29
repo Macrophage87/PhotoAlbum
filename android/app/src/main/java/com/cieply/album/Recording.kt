@@ -165,11 +165,10 @@ internal fun RecordScreen(api: AlbumApi, onBack: () -> Unit) {
     var confirmStop by remember { mutableStateOf(false) }
 
     // The notification's Stop opens the app here, to be asked about first: a tap by mistake in the shade must not end
-    // the route. The link is looked at here as well as where the app opens, so it is seen whichever comes first.
+    // the route. The link that opened the app is looked at where the app opens; one that arrives while this screen is up is seen here.
     val askStop by Recorder.askStop.collectAsState()
     DisposableEffect(context) {
         val activity = context as? ComponentActivity
-        RecordingService.asksStop(activity?.intent)
         val listener = Consumer<Intent> { RecordingService.asksStop(it) }
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }

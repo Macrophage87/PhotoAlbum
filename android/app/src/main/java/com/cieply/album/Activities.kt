@@ -74,6 +74,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody
@@ -330,7 +331,7 @@ fun AlbumApi.deleteActivity(id: String, deleteTrack: Boolean) {
  * the phone does not make ready itself (a Google Timeline export, which can be very large): a GPX, FIT or TCX file
  * goes through TrackFiles.prepare and importPrepared instead, so that the health switch applies to it.
  */
-fun AlbumApi.importTrack(context: Context, uri: Uri, fileName: String, bytes: Long?, tripId: String): String {
+fun AlbumApi.importTrack(context: Context, uri: Uri, fileName: String, bytes: Long?, tripId: String, hint: String = "auto"): String {
     val body = object : RequestBody() {
         override fun contentType() = "application/octet-stream".toMediaTypeOrNull()
         override fun contentLength() = bytes ?: -1L
@@ -340,7 +341,7 @@ fun AlbumApi.importTrack(context: Context, uri: Uri, fileName: String, bytes: Lo
             input.use { sink.writeAll(it.source()) }
         }
     }
-    val headers = mapOf("x-file-name" to Helpers.encodeFileName(fileName), "x-trip-id" to tripId, "x-source-hint" to "auto")
+    val headers = mapOf("x-file-name" to Helpers.encodeFileName(fileName), "x-trip-id" to tripId, "x-source-hint" to hint)
     return try {
         ActivityJson.importStarted(postBody("/api/v1/tracks/import", body, headers))
     } catch (e: org.json.JSONException) {
@@ -353,11 +354,10 @@ fun AlbumApi.importState(jobId: String): ImportState = try {
 } catch (e: org.json.JSONException) {
     throw AlbumException("The album's answer about the import could not be read.")
 }
-
-/** Asks the album something off the main thread. What goes wrong is said through `say`, and the answer is then null. */
+/** Asks the album something off the main thread, in a way that stops when the asking is called off. What goes wrong is said through `say`, and the answer is then null. */
 private suspend fun <T> askAlbum(say: (String?) -> Unit, what: () -> T): T? = try {
     say(null)
-    withContext(Dispatchers.IO) { what() }
+    runInterruptible(Dispatchers.IO) { what() }
 } catch (e: CancellationException) {
     throw e
 } catch (e: OutOfMemoryError) {
@@ -623,7 +623,7 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
             TrackShape(shown.line, Modifier.fillMaxWidth().aspectRatio(1.3f))
             Text("The route, with north at the top. The green dot marked S is where it set off, and the orange dot marked E is where it ended.", style = MaterialTheme.typography.bodySmall)
         } else if (!shown.hasTrack) {
-            Text("This activity has no route. Importing a route file (GPX, FIT or TCX) from a watch or phone app into the trip adds the route and its figures. On the trip's page, tap More…, then Import a route file.", style = MaterialTheme.typography.bodySmall)
+            Text("This activity has no route. Importing a route file (GPX, FIT or TCX) from a watch or phone app into the trip adds the route and its figures. " + if (shown.canEdit) "On the trip's page, tap More…, then Import a route file." else "Whoever made this trip, or an admin, can import one.", style = MaterialTheme.typography.bodySmall)
         }
         Text(shown.description ?: if (shown.canEdit) "No description yet. Tap Change to write one." else "No description yet.")
         Text(if (shown.items.size == 1) "1 photo" else "${shown.items.size} photos", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
@@ -753,7 +753,8 @@ private fun AlbumApi.importPicked(context: Context, file: PickedFile, tripId: St
     val kind = TrackFiles.detect(file.name, resolver.getType(file.uri), head) ?: return importTrack(context, file.uri, file.name, file.bytes, tripId)
     val keepHealth = Tracks.keepHealth(context)
     // Nothing is to be taken out of it or changed: it goes as it is, however large, without being held in memory.
-    if (TrackFiles.sentAsItIs(kind, keepHealth)) return importTrack(context, file.uri, file.name, file.bytes, tripId)
+    // The phone's own verdict on what it is goes with it, since the name may say nothing or something else.
+    if (TrackFiles.sentAsItIs(kind, keepHealth)) return importTrack(context, file.uri, file.name, file.bytes, tripId, if (kind == TrackKind.FIT) "fit" else "gpx")
     if ((file.bytes ?: 0L) > TrackFiles.MOST_PICKED_BYTES) throw TrackFileException(TrackFiles.TOO_LARGE_TO_PREPARE)
     val ready = try {
         val bytes = resolver.openInputStream(file.uri)?.use { TrackFiles.readAll(it, TrackFiles.MOST_PICKED_BYTES, TrackFiles.TOO_LARGE_TO_PREPARE) }
@@ -907,8 +908,8 @@ internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Un
             }
         },
         dismissButton = {
-            // Closing while the file is still on its way stops it, so the button says so.
-            OutlinedButton(onClick = onClose) { Text(if (at is Importing.Sending) "Stop sending" else if (at is Importing.Reading) "Close (the import carries on)" else "Close") }
+            // Closing while the file is still on its way stops it if it has not all gone yet, so the button says so.
+            OutlinedButton(onClick = onClose) { Text(if (at is Importing.Sending) "Stop sending (if it has already gone, the import carries on)" else if (at is Importing.Reading) "Close (the import carries on)" else "Close") }
         },
     )
 }
