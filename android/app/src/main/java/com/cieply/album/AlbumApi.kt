@@ -470,6 +470,12 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
 
     private fun post(path: String, json: String): String = send(request(path).post(json.toRequestBody("application/json".toMediaTypeOrNull())).build())
 
+    /** For a feature's own file: one of the album's JSON routes, read as this member. */
+    internal fun getJson(path: String): String = send(request(path).get().build())
+
+    /** For a feature's own file: JSON sent to one of the album's routes as this member, and its answer. */
+    internal fun postJson(path: String, json: String): String = post(path, json)
+
     /** Calls the album and reads its answer; an answer that will not read is said plainly. */
     private fun <T> read(what: String, ask: () -> T): T = try {
         ask()

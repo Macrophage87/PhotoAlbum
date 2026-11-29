@@ -105,6 +105,9 @@ private sealed interface Screen {
     /** What Android allows the app, sending on Wi-Fi, trying one file, and signing out. */
     data object More : Screen
 
+    /** The phones signed in to the app as this member, to sign one out. */
+    data object Phones : Screen
+
     /** Choosing a trip or a collection to show on a television. */
     data object Shows : Screen
 
@@ -194,6 +197,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
     val signOut = {
         // What was waiting was for this member's album; the next sign-in may be someone else's.
         UploadWorker.cancel(context)
+        AutoUpload.turnOff(context)
         UploadQueue.get(context).clear()
         store.clear()
         signIn = null
@@ -233,7 +237,11 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         }
         Screen.More -> {
             BackHandler { screen = Screen.Home }
-            MoreScreen(onBack = { screen = Screen.Home }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = signOut)
+            MoreScreen(onBack = { screen = Screen.Home }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = signOut, onPhones = { screen = Screen.Phones })
+        }
+        Screen.Phones -> {
+            BackHandler { screen = Screen.More }
+            PhonesScreen(api, onBack = { screen = Screen.More }, onSignedOut = signOut)
         }
         is Screen.Incoming -> {
             BackHandler { screen = Screen.Home }
@@ -457,7 +465,7 @@ private fun HomeScreen(
 
 /** The settings and the testing tools: what Android allows, sending on Wi-Fi, trying one file, and signing out. */
 @Composable
-private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit) {
+private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit, onPhones: () -> Unit = {}) {
     val context = LocalContext.current
     // Bumped whenever a permission answer comes back, so everything below is read again.
     var asked by remember { mutableIntStateOf(0) }
@@ -486,6 +494,8 @@ private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSign
                 OutlinedButton(onClick = onBack) { Text("‹ Back") }
                 Heading("Settings")
                 WifiOnlySwitch()
+                AutoUploadSwitch()
+                BatteryNote()
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("What Android allows this app", fontWeight = FontWeight.Bold)
@@ -506,6 +516,7 @@ private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSign
                         }
                     }
                 }
+                OutlinedButton(onClick = onPhones) { Text("Phones signed in") }
                 OutlinedButton(onClick = onSignOut) { Text("Sign out of this phone") }
                 Text("Testing one file", fontWeight = FontWeight.Bold)
                 Text("Pick one thing to see what Android hands over and what the album makes of it. Each way of picking is tested separately, because Android treats them differently.")
