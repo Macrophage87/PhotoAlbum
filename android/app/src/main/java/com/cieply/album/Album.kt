@@ -490,6 +490,7 @@ internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, firs
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { sending = item }) { Text("Send to…", color = Color.White) }
                     OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { details = item }) { Text("Details", color = Color.White) }
+                    WhoIsInItButton(api, item)
                     if (item.page.isNotEmpty()) {
                         OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = {
                             try {
