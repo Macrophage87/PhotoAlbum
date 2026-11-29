@@ -99,6 +99,9 @@ private sealed interface Screen {
     /** The album's trips and collections, to look through. */
     data object Browse : Screen
 
+    /** The album's people and pets, and the photos each is in. */
+    data object People : Screen
+
     /** One trip or one collection, and its photos. `fromHome` is where Back goes. */
     data class Place(val show: Show, val fromHome: Boolean = false) : Screen
 
@@ -222,6 +225,10 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             BackHandler { screen = at.from }
             RemoteScreen(api, current.baseUrl, at.show, onBack = { screen = at.from })
         }
+        Screen.People -> {
+            BackHandler { screen = Screen.Home }
+            PeopleScreen(api, current.baseUrl, onBack = { screen = Screen.Home })
+        }
         Screen.Browse -> {
             BackHandler { screen = Screen.Home }
             BrowseScreen(api, onBack = { screen = Screen.Home }, onOpen = { screen = Screen.Place(it) })
@@ -252,6 +259,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             onQueue = { screen = Screen.Queue },
             onSlideshow = { screen = Screen.Shows },
             onBrowse = { screen = Screen.Browse },
+            onPeople = { screen = Screen.People },
             onOpen = { screen = Screen.Place(it, fromHome = true) },
             onMore = { screen = Screen.More },
             onSignOut = signOut,
@@ -386,6 +394,7 @@ private fun HomeScreen(
     onQueue: () -> Unit,
     onSlideshow: () -> Unit,
     onBrowse: () -> Unit,
+    onPeople: () -> Unit,
     onOpen: (Show) -> Unit,
     onMore: () -> Unit,
     onSignOut: () -> Unit,
@@ -446,6 +455,7 @@ private fun HomeScreen(
         }
 
         HomeCard("Browse the album", "Trips, collections and their photos. Make a new trip, activity or collection, and put photos on them.", strong = true, onClick = onBrowse)
+        HomeCard("People and pets", "Everybody named on the album's photos, and the photos each is in.", onClick = onPeople)
         HomeCard("Upload photos and videos", "Choose from this phone, and say which trip, activity or collection they go to.", onClick = onUpload)
         summaryOf(queue)?.let { summary ->
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onQueue) { Text(summary) }

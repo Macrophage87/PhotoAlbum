@@ -458,7 +458,7 @@ internal fun BrowseScreen(api: AlbumApi, onBack: () -> Unit, onOpen: (Show) -> U
 
 /** One photo at a time, swiped through, with what is written on it. */
 @Composable
-private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
+internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     var sending by remember { mutableStateOf<AlbumItem?>(null) }
     sending?.let { one -> SendDialog(api, listOf(one), title, onClose = { sending = null }) }
@@ -484,6 +484,7 @@ private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first
                 if (where.isNotEmpty()) Text(where, color = Color(0xFFCFD6E0), style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { sending = item }) { Text("Send to…", color = Color.White) }
+                    WhoIsInItButton(api, item)
                     if (item.page.isNotEmpty()) {
                         OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = {
                             try {

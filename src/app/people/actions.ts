@@ -5,15 +5,16 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
-import { claimAnimalsForPet, confirmAnimalAs, rejectAnimal, releaseAnimalsForPet } from "@/lib/pets/proposals";
+import { claimAnimalsForPet, confirmAnimalAs, rejectAnimal } from "@/lib/pets/proposals";
 import { enqueueAnimalMatchAllOpen } from "@/lib/jobs/handlers/detect-animals";
 import { requireUserOrThrow } from "@/lib/auth/viewer";
 import { canChangePerson, canEditMedia, NOT_YOUR_PERSON, NOT_YOURS } from "@/lib/auth/ownership";
 import { knownAdult, nameMayLeaveServer, namingOutcome } from "@/lib/people/consent";
-import { forgetNameEverywhere, forgetOnPhoto } from "@/lib/people/forget";
+import { forgetNameEverywhere } from "@/lib/people/forget";
 import { forgetKeyState, forgottenHashesOf } from "@/lib/people/tombstone";
 import { forgetPerson } from "@/lib/people/forget-person";
-import { ForgetBusyError, stampScrubbed } from "@/lib/people/names-changed";
+import { forgetIfNoLongerOn, tagPersonOnPhoto, tagPetOnPhoto, untagPersonOnPhoto } from "@/lib/people/tagging";
+import { ForgetBusyError } from "@/lib/people/names-changed";
 import { enqueueFaceDetection, rebuildUnnamedCentroids } from "@/lib/jobs/handlers/detect-faces";
 import { confirmFaceAs, rejectProposal } from "@/lib/people/matching";
 import { rejudgeFromAction } from "@/lib/annotation/rejudge-notice";
@@ -484,8 +485,6 @@ export async function nameFace(faceId: string, personId: string): Promise<void> 
   revalidatePath("/people", "layout");
 }
 
-const boxSchema = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0.01).max(1), z.number().min(0.01).max(1)]);
-
 /**
  * Tag somebody on a photograph by hand, where they are in it.
  *
@@ -498,32 +497,7 @@ const boxSchema = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z
  */
 export async function tagPersonAt(photoId: string, fd: FormData): Promise<void> {
   const user = await requireUserOrThrow();
-  // Tagging is done on an item's own page, so it follows the item: its uploader, and admins.
-  const owner = await db.photo.findUnique({ where: { id: photoId }, select: { uploaderId: true } });
-  if (!owner) throw new Error("No such item");
-  if (!canEditMedia(user, owner)) throw new Error(NOT_YOURS);
-  const v = z
-    .object({ personId: z.string().optional().transform((x) => x || null), name: z.string().trim().max(80).optional().transform((x) => x || null), box: z.string() })
-    .refine((x) => Boolean(x.personId || x.name), { message: "Somebody to tag", path: ["name"] })
-    .parse({ personId: fd.get("personId") ?? undefined, name: fd.get("name") ?? undefined, box: fd.get("box") ?? "" });
-  const box = boxSchema.parse(JSON.parse(v.box));
-
-  const person = v.personId
-    ? await db.person.findUniqueOrThrow({ where: { id: v.personId } })
-    : await db.person.create({ data: { name: v.name!, kind: "HUMAN", createdById: user.id } });
-  if (!v.personId) await rejudgeFromAction({ people: [person.id] });
-  // Whether they asked to be forgotten is read under a lock until the tag is written, as confirming a face reads it:
-  // a forget that has begun is not tagged onto a photograph it never looked at.
-  await db.$transaction(async (tx) => {
-    const [locked] = await tx.$queryRaw<{ forgetting: boolean }[]>`SELECT ("optedOutAt" IS NOT NULL OR "forgetPendingAt" IS NOT NULL) AS forgetting FROM "Person" WHERE id = ${person.id} FOR SHARE`;
-    if (!locked) throw new Error("That person is no longer in the album");
-    if (locked.forgetting) throw new Error("This person asked to be forgotten");
-    // One tag per person per photograph: tagging somebody twice moves their box rather than stacking another.
-    const already = await tx.face.findFirst({ where: { photoId, personId: person.id, confidence: 0 }, select: { id: true } });
-    if (already) await tx.face.update({ where: { id: already.id }, data: { box } });
-    else await tx.face.create({ data: { photoId, personId: person.id, status: "CONFIRMED", box, confidence: 0 } });
-  });
-  if (person.kind === "PET" && (await claimAnimalsForPet(photoId, person.id)) > 0) await enqueueAnimalMatchAllOpen();
+  await tagPersonOnPhoto(user, photoId, { personId: fd.get("personId"), name: fd.get("name"), box: fd.get("box") });
   revalidatePath(`/photos/${photoId}`);
   revalidatePath("/people", "layout");
 }
@@ -597,21 +571,6 @@ export async function scrubWithdrawnNow(personId: string): Promise<void> {
   revalidatePath("/admin");
 }
 
-/**
- * Somebody taken off a photograph was named in what the helper wrote about it because they were on it; the name
- * goes from that one item's machine-written text, unless they are still on it some other way.
- */
-async function forgetIfNoLongerOn(photoId: string, personId: string): Promise<void> {
-  const [face, animal] = await Promise.all([
-    db.face.findFirst({ where: { photoId, personId, status: "CONFIRMED" }, select: { id: true } }),
-    db.animalDetection.findFirst({ where: { photoId, personId, status: "CONFIRMED" }, select: { id: true } }),
-  ]);
-  if (face || animal) return;
-  const person = await db.person.findUnique({ where: { id: personId }, select: { id: true, name: true, formerNames: true } });
-  if (person) await forgetOnPhoto(photoId, person);
-  else await stampScrubbed([photoId]);
-}
-
 const petSchema = z.object({
   name: z.string().trim().min(1).max(80),
   species: z.enum(["DOG", "CAT", "CHICKEN", "BIRD", "HORSE", "OTHER"]),
@@ -647,30 +606,14 @@ export async function updatePet(personId: string, fd: FormData): Promise<void> {
  */
 export async function tagPet(photoId: string, personId: string): Promise<void> {
   const user = await requireUserOrThrow();
-  // Tagging is done on an item's own page, so it follows the item: its uploader, and admins.
-  const owner = await db.photo.findUnique({ where: { id: photoId }, select: { uploaderId: true } });
-  if (!owner) return;
-  if (!canEditMedia(user, owner)) throw new Error(NOT_YOURS);
-  const pet = await db.person.findUniqueOrThrow({ where: { id: personId }, select: { kind: true } });
-  if (pet.kind !== "PET") throw new Error("Not a pet");
-  const existing = await db.face.findFirst({ where: { photoId, personId, status: "CONFIRMED" }, select: { id: true } });
-  if (!existing) await db.face.create({ data: { photoId, personId, status: "CONFIRMED", box: [0, 0, 1, 1], confidence: 0 } });
-  // The tag also claims this photo's detected animals of the pet's kind, which is what teaches the matcher its look.
-  if ((await claimAnimalsForPet(photoId, personId)) > 0) await enqueueAnimalMatchAllOpen();
+  if (!(await tagPetOnPhoto(user, photoId, personId))) return;
   revalidatePath(`/photos/${photoId}`);
   revalidatePath("/people", "layout");
 }
 
 export async function untagPerson(photoId: string, personId: string): Promise<void> {
   const user = await requireUserOrThrow();
-  // Tagging is done on an item's own page, so it follows the item: its uploader, and admins.
-  const owner = await db.photo.findUnique({ where: { id: photoId }, select: { uploaderId: true } });
-  if (!owner) return;
-  if (!canEditMedia(user, owner)) throw new Error(NOT_YOURS);
-  await db.face.deleteMany({ where: { photoId, personId, confidence: 0 } });
-  await db.face.updateMany({ where: { photoId, personId, confidence: { gt: 0 } }, data: { personId: null, status: "REJECTED", proposedPersonId: personId, clusterId: null } });
-  await releaseAnimalsForPet(photoId, personId);
-  await forgetIfNoLongerOn(photoId, personId);
+  if (!(await untagPersonOnPhoto(user, photoId, personId))) return;
   revalidatePath(`/photos/${photoId}`);
   revalidatePath("/people", "layout");
 }
