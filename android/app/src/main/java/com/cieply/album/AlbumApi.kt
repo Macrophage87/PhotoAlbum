@@ -476,6 +476,13 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
     /** For a feature's own file: JSON sent to one of the album's routes as this member, and its answer. */
     internal fun postJson(path: String, json: String): String = post(path, json)
 
+    /** Sends a body as it is (a file's own bytes), with what describes it in headers, and answers with what the album said. */
+    internal fun postBody(path: String, body: RequestBody, headers: Map<String, String>): String {
+        val builder = request(path).post(body)
+        for ((name, value) in headers) builder.header(name, value)
+        return send(builder.build())
+    }
+
     /** Calls the album and reads its answer; an answer that will not read is said plainly. */
     private fun <T> read(what: String, ask: () -> T): T = try {
         ask()
