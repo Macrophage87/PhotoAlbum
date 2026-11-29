@@ -589,6 +589,12 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
         }
     }
 
+    /** The whole address of one of the album's own paths, for a player that fetches it itself (a clip played in the app). */
+    internal fun address(path: String): String = "$baseUrl$path"
+
+    /** The sign-in such a player sends with every request, so the album knows the member as it does on every other call. */
+    internal fun authorization(): Map<String, String> = mapOf("Authorization" to "Bearer $token")
+
     fun status(id: String): PhotoStatus? = AlbumJson.status(send(request("/api/photos/status?ids=$id").get().build()), id)
 
     companion object {

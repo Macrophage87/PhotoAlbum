@@ -473,7 +473,7 @@ private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first
             val item = items[page]
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 AlbumPicture(api, item.medium, Modifier.fillMaxSize(), ContentScale.Fit)
-                if (item.video) Text("Video: open it on the website to play", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).background(Color(0x99000000)).padding(8.dp))
+                if (item.video) ClipPlayer(api, item, active = page == pager.currentPage, modifier = Modifier.fillMaxSize())
             }
         }
         val item = items.getOrNull(pager.currentPage)
