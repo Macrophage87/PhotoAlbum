@@ -458,7 +458,7 @@ internal fun BrowseScreen(api: AlbumApi, onBack: () -> Unit, onOpen: (Show) -> U
 
 /** One photo at a time, swiped through, with what is written on it. */
 @Composable
-private fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
+internal fun Viewer(api: AlbumApi, baseUrl: String, items: List<AlbumItem>, first: Int, title: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     var sending by remember { mutableStateOf<AlbumItem?>(null) }
     sending?.let { one -> SendDialog(api, listOf(one), title, onClose = { sending = null }) }
@@ -520,6 +520,9 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     // One of the trip's activities, tapped: to add to it from the phone, or to share it on its own.
     var outingOpen by remember { mutableStateOf<Outing?>(null) }
     var sharingOuting by remember { mutableStateOf<Outing?>(null) }
+    // An activity's own page, opened from it (see Activities.kt), and the import of a track file into the trip.
+    var outingPage by remember { mutableStateOf<String?>(null) }
+    var importingTrack by remember { mutableStateOf(false) }
     var sendingNow by remember { mutableStateOf<List<AlbumItem>?>(null) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     var filing by remember { mutableStateOf(Filing()) }
@@ -540,6 +543,11 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
         Viewer(api, baseUrl, all, open, show.title, onClose = { viewing = null })
         return
     }
+    val pageOf = outingPage
+    if (pageOf != null) {
+        ActivityScreen(api, baseUrl, pageOf, onBack = { done -> outingPage = null; if (done != null) said = done; again++ }, onAdd = { o -> onAdd(Filing(trip = asTrip, outing = o)) })
+        return
+    }
     BackHandler {
         if (selecting) {
             selecting = false
@@ -558,11 +566,13 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(onClick = { outingOpen = null; onAdd(Filing(trip = asTrip, outing = o)) }) { Text("Add photos from this phone") }
                     OutlinedButton(onClick = { outingOpen = null; sharingOuting = o }) { Text("Share this activity") }
+                    OutlinedButton(onClick = { outingOpen = null; outingPage = o.id }) { Text("Open") }
                     OutlinedButton(onClick = { outingOpen = null }) { Text("Close") }
                 }
             },
         )
     }
+    if (importingTrack) TrackImportDialog(api, asTrip, onOpen = { importingTrack = false; outingPage = it }, onClose = { importingTrack = false; again++ })
     if (sharingOpen) ShareDialog(api, show.kind, show.slug, outings = outings?.outings ?: emptyList(), onClose = { sharingOpen = false })
     sendingNow?.let { list -> SendDialog(api, list, show.title, onClose = { sendingNow = null; selecting = false; forSending = false; chosen = emptySet() }) }
     if (makingOuting) {
@@ -600,6 +610,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                             OutlinedButton(onClick = { selecting = true; forSending = false; chosen = emptySet(); said = null }) { Text("Move photos") }
                         }
                         if (isTrip && outings?.canAdd == true) OutlinedButton(onClick = { makingOuting = true }) { Text("＋ New activity") }
+                        if (isTrip && outings?.canAdd == true) OutlinedButton(onClick = { importingTrack = true }) { Text("Import a track") }
                         OutlinedButton(onClick = { onTv(show) }) { Text("Show on a TV") }
                     }
                     if (selecting && forSending) Text("Tap photos to choose them, then send them to another app: Messages, WhatsApp, email. Up to $MOST_TO_SEND at a time.", style = MaterialTheme.typography.bodySmall)

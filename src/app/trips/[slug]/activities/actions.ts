@@ -11,20 +11,19 @@ import { annotationGates } from "@/lib/annotation/eligibility";
 import { buildActivityRequest, loadActivityForDescription, parseActivityDescription } from "@/lib/annotation/activity";
 import { permittedNames } from "@/lib/people/gates";
 import { canEditContainer, NOT_YOUR_CONTAINER } from "@/lib/auth/ownership";
-import { activityInputFromForm, formTimeToInstant, localInputToInstant } from "@/lib/activities/validation";
-import { deleteActivityAndRefile, reassignPhotosForActivity } from "@/lib/activities/reassign";
-import { deleteTrackAndItsPositions, placeAgain } from "@/lib/tracks/remove";
+import { activityInputFromForm, localInputToInstant } from "@/lib/activities/validation";
+import { activityHandWritten, deleteActivityOnTrip, updateActivityOnTrip } from "@/lib/activities/manage";
+import { reassignPhotosForActivity } from "@/lib/activities/reassign";
 import { fieldErrors, participantsFromForm } from "@/lib/trips/validation";
 import type { ActivityType } from "@/generated/prisma/enums";
 import type { ActivityFormState } from "@/components/activities/ActivityForm";
-import { handWrittenDescription, handWrittenMembersOnly, judgeDescription } from "@/lib/annotation/members-only";
+import { handWrittenMembersOnly, judgeDescription } from "@/lib/annotation/members-only";
 import { descriptionStaysHelpers } from "@/lib/annotation/helper-text";
 import { dbNow, namesChangedSince } from "@/lib/people/names-changed";
 import { NAMES_CHANGED, withoutUnpermittedNames } from "@/lib/annotation/container";
 import { forgetState } from "@/lib/people/names-changed";
 import { forgottenScope, loadTombstone } from "@/lib/people/tombstone";
 import { unpermittedNameScrub } from "@/lib/people/unpermitted";
-import { forgetTrackFiles } from "@/lib/tracks/files";
 import { isCoverable } from "@/lib/photos/cover";
 import { NAME_NOT_TO_BE_SHOWN, namesSomebodyRestricted } from "@/lib/people/forget";
 import { nameCheckForContainer, nameCheckForTrip } from "@/lib/people/name-check";
@@ -68,48 +67,16 @@ export async function updateActivity(slug: string, id: string, _prev: ActivityFo
   const parsed = activityInputFromForm(fd);
   if (!parsed.success) return { status: "error", fieldErrors: fieldErrors(parsed.error) };
   const v = parsed.data;
-  const existing = await db.activity.findFirst({ where: { id, tripId: trip.id }, select: { id: true, trackId: true, participants: { select: { id: true } }, startTime: true, endTime: true, description: true, descriptionMembersOnly: true, descriptionTitleOnly: true, descriptionSharedAt: true, descriptionByHelper: true } });
-  if (!existing) return { status: "error", message: "Activity not found" };
-  // `set` reconciles to exactly what was ticked, so unticking somebody removes them; a form that never carried the
-  // control at all leaves the list as it was.
-  const there = participantsFromForm(fd);
-  await db.activity.update({
-    where: { id },
-    data: {
-      title: v.title,
-      type: v.type as ActivityType,
-      // The form shows whole minutes of a wall clock: a time it sends back as it was shown stays exactly as stored, its
-      // seconds (an imported track's) and its side of a DST change (the autumn night's second 01:30) included.
-      startTime: formTimeToInstant(v.start, existing.startTime, trip.timezone),
-      endTime: formTimeToInstant(v.end, existing.endTime, trip.timezone),
-      description: v.description,
-      ...(await activityHandWritten(existing, v.description)),
-      descriptionByHelper: descriptionStaysHelpers(existing, v.description),
-      ...(there ? { participants: { set: there.map((pid) => ({ id: pid })) } } : {}),
-    },
-  });
-  await reassignPhotosForActivity(id);
-  // Who was on it decides whose photographs its track may place (see geotag-photos): naming people takes back the
-  // places it gave everybody else's, and un-naming them lets it place theirs.
-  const before = new Set(existing.participants.map((p) => p.id));
-  if (existing.trackId && there && (there.length !== before.size || there.some((pid) => !before.has(pid)))) await placeAgain(trip.id);
+  // A form that never carried the "who was there" control leaves that list as it was.
+  if (!(await updateActivityOnTrip(trip, id, v, participantsFromForm(fd)))) return { status: "error", message: "Activity not found" };
   revalidatePath(`/trips/${slug}`, "layout");
   redirect(`/trips/${slug}/activities/${id}`);
 }
 
 export async function deleteActivity(slug: string, id: string, fd: FormData): Promise<void> {
   const trip = await loadTrip(slug);
-  const activity = await db.activity.findFirst({ where: { id, tripId: trip.id }, select: { id: true, trackId: true, track: { select: { originalFile: true } } } });
-  if (!activity) return;
-  const deleteTrack = fd.get("deleteTrack") === "on";
-  // What was on it goes to whatever else covers its time, rather than being left loose.
-  await deleteActivityAndRefile(id);
-  if (deleteTrack && activity.trackId) {
-    // Takes back the positions the track gave and places those photos again from the trip's other tracks.
-    await deleteTrackAndItsPositions(activity.trackId);
-    // The uploaded file goes only once no track refers to it: a multisport file's other legs still do.
-    await forgetTrackFiles([activity.track?.originalFile]);
-  }
+  // What was on it goes to whatever else covers its time, and its track too when that box was ticked.
+  if (!(await deleteActivityOnTrip(trip, id, fd.get("deleteTrack") === "on"))) return;
   revalidatePath(`/trips/${slug}`, "layout");
   redirect(`/trips/${slug}/activities`);
 }
@@ -159,11 +126,6 @@ export async function setActivityCover(slug: string, id: string, photoId: string
 }
 
 
-/** A description saved by hand, as stored; one held only for its trip's title keeps that reason while unchanged. */
-async function activityHandWritten(before: { description: string | null; descriptionMembersOnly: boolean; descriptionTitleOnly: boolean; descriptionSharedAt: Date | null } | null, text: string | null | undefined) {
-  const { descriptionMembersOnly, descriptionSharedAt, unchanged } = await handWrittenDescription(before, text);
-  return { descriptionMembersOnly, descriptionSharedAt, descriptionTitleOnly: Boolean(unchanged && before?.descriptionTitleOnly && descriptionMembersOnly) };
-}
 /** What somebody may type into the box: a note for the helper, or the description itself. Long enough for either. */
 const DESCRIPTION_TEXT = z.string().max(4000);
 
