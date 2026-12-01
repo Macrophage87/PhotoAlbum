@@ -38,7 +38,10 @@ export function wallInputValue(takenAt: string, tzOffsetMin: number | null): str
   return new Date(new Date(takenAt).getTime() + (tzOffsetMin ?? 0) * 60_000).toISOString().slice(0, 16);
 }
 
-/** The panel beside a lightbox image: date, place, caption and description, with date editing and an Edit link for members. */
+/**
+ * The panel beside a lightbox image: date, place, who is in it, caption and description, with date editing for whoever
+ * may change it, downloads, and a link to its own page for every member.
+ */
 export function LightboxInfo({ photoId, share }: { photoId: string; share?: { token: string; kind: string } | null }) {
   const [info, setInfo] = useState<PhotoInfo | null>(null);
   const [failed, setFailed] = useState(false);
@@ -62,7 +65,7 @@ export function LightboxInfo({ photoId, share }: { photoId: string; share?: { to
   }, [photoId, share, onSharePage]);
 
   if (failed) return null;
-  if (!info) return <div className="text-white/50 text-sm p-4" aria-busy="true">Loading…</div>;
+  if (!info) return <div className="text-white/75 text-base p-4" aria-busy="true">Loading…</div>;
 
   const apply = (fn: () => Promise<{ ok: true; takenAt: string; tzOffsetMin: number; source: string; setBy: string | null } | { ok: false; message: string }>) =>
     start(async () => {
@@ -74,7 +77,7 @@ export function LightboxInfo({ photoId, share }: { photoId: string; share?: { to
     });
 
   return (
-    <div className="text-sm text-white/90 space-y-3 p-4" data-testid="lightbox-info">
+    <div className="text-base text-white/90 space-y-4 p-4" data-testid="lightbox-info">
       {/* First in the panel, so on a phone — where the panel is the lower half of the screen — it is in view without
           scrolling, beside the picture it is about. Members only: a favourite belongs to a person. */}
       {info.favourite && (
@@ -82,13 +85,26 @@ export function LightboxInfo({ photoId, share }: { photoId: string; share?: { to
           <FavouriteButton kind="photo" id={info.id} initial={info.favourite} dark withLabel />
         </div>
       )}
-      {info.title && <h2 className="text-lg font-semibold leading-snug">{info.title}</h2>}
+      {info.title && <h2 className="text-xl font-semibold leading-snug">{info.title}</h2>}
+      {/* Who is in it, for every member and not only whoever uploaded it: the names its own page shows. */}
+      {info.people && info.people.length > 0 && (
+        <div data-testid="lightbox-people">
+          <div className="text-white/75 text-sm">Who is in it</div>
+          <ul className="mt-1 flex flex-wrap gap-2">
+            {info.people.map((p) => (
+              <li key={p.id}>
+                <Link href={`/people/${p.id}`} className="inline-flex min-h-11 items-center rounded-full bg-white/15 px-3 text-base text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">{p.name}</Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div>
-        <div className="text-white/60 text-xs uppercase tracking-wide">Date</div>
+        <div className="text-white/75 text-sm">Date</div>
         {info.takenAt ? (
           <p>
             <time dateTime={info.takenAt}>{formatTaken(info.takenAt, clockOffset(info.takenAt, info.tzOffsetMin, info.timezone))}</time>
-            {info.takenAtSource && <span className="block text-white/50 text-xs">{dateSourceLabel(info.takenAtSource, info.dateSetBy)}</span>}
+            {info.takenAtSource && <span className="block text-white/70 text-sm">{dateSourceLabel(info.takenAtSource, info.dateSetBy)}</span>}
           </p>
         ) : (
           <p className="text-white/60">Unknown</p>
@@ -116,7 +132,7 @@ export function LightboxInfo({ photoId, share }: { photoId: string; share?: { to
       </div>
       {(info.lat !== null && info.lng !== null) || info.editable ? (
         <div>
-          <div className="text-white/60 text-xs uppercase tracking-wide mb-1">Place</div>
+          <div className="text-white/75 text-sm mb-1">Place</div>
           {info.lat !== null && info.lng !== null && <StaticMapTile lat={info.lat} lng={info.lng} height={150} />}
           {info.placeName && <p className="text-white/85 mt-1" data-testid="lightbox-place-name">{info.placeName}</p>}
           {info.trip && info.lat !== null && <p className="text-white/60 text-xs mt-1">On <Link href={`/trips/${info.trip.slug}/map`} className="underline underline-offset-2 hover:text-white" onClick={(e) => e.stopPropagation()}>{info.trip.title}</Link></p>}
@@ -137,7 +153,7 @@ export function LightboxInfo({ photoId, share }: { photoId: string; share?: { to
       ) : null}
       {info.description && (
         <div>
-          <div className="text-white/60 text-xs uppercase tracking-wide">Description</div>
+          <div className="text-white/75 text-sm">Description</div>
           <p className="text-white/85 whitespace-pre-line">{info.description}</p>
         </div>
       )}
@@ -147,11 +163,24 @@ export function LightboxInfo({ photoId, share }: { photoId: string; share?: { to
           <a href={info.uneditedUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-white" onClick={(e) => e.stopPropagation()}>See the original</a>
         </p>
       )}
-      {info.uploadedBy && <p className="text-white/50 text-xs">Uploaded by {info.uploadedBy}</p>}
+      {info.uploadedBy && <p className="text-white/70 text-sm">Uploaded by {info.uploadedBy}</p>}
       {/* Members only: the info route says no to a visitor, a share link's holder and a member previewing a share page. */}
       {info.comments && <PhotoComments photoId={info.id} dark />}
-      {info.editable && (
-        <Link href={`/photos/${info.id}`} className="inline-block px-3 py-1.5 rounded bg-white/15 hover:bg-white/25 text-white text-sm font-medium" data-testid="lightbox-edit">Edit details</Link>
+      {/* One photo to keep, email or print: a JPEG any computer opens, and the file exactly as it was sent. */}
+      {(info.downloadUrl || info.originalFileUrl) && (
+        <div className="flex flex-wrap gap-2" data-print="hide">
+          {info.downloadUrl && <a href={info.downloadUrl} download className="inline-flex min-h-12 items-center rounded-theme bg-white/15 px-4 text-base font-medium text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white" data-testid="lightbox-download">Download</a>}
+          {info.originalFileUrl && <a href={info.originalFileUrl} download className="inline-flex min-h-12 items-center rounded-theme px-4 text-base text-white/90 underline underline-offset-2 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white" data-testid="lightbox-download-original">Download original</a>}
+        </div>
+      )}
+      {/* Its own page, for every member: who is in it, its comments, and Move to trash are all there. Whoever may
+          change it reads it as the place to do that. */}
+      {info.comments && (
+        <div data-print="hide">
+          <Link href={`/photos/${info.id}`} className="inline-flex min-h-12 items-center rounded-theme bg-white/15 px-4 text-base font-medium text-white hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white" data-testid={info.editable ? "lightbox-edit" : "lightbox-more"}>
+            {info.editable ? "Edit details" : "More about this photo"}
+          </Link>
+        </div>
       )}
     </div>
   );
