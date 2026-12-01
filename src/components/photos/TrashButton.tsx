@@ -51,10 +51,10 @@ export function TrashButton({ action }: { action: (fd: FormData) => Promise<void
 }
 
 /**
- * The same picker for a selection in a gallery, answering through a callback rather than a form action. Given the
- * selection's `ids`, the gallery's `TrashUndoNotice` then says what went and offers Undo.
+ * The same picker for a selection in a gallery, answering through a callback rather than a form action. `onTrash`
+ * answers the ids that actually went, and the gallery's `TrashUndoNotice` then says how many and offers Undo.
  */
-export function BulkTrashControl({ count, disabled, onTrash, ids }: { count: number; disabled: boolean; onTrash: (reason: string, note: string) => Promise<void>; ids?: string[] }) {
+export function BulkTrashControl({ count, disabled, onTrash }: { count: number; disabled: boolean; onTrash: (reason: string, note: string) => Promise<string[]> }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState(TRASH_REASONS[0].value as string);
   const [note, setNote] = useState("");
@@ -71,7 +71,7 @@ export function BulkTrashControl({ count, disabled, onTrash, ids }: { count: num
           size="sm"
           variant="danger"
           disabled={pending || (reason === "OTHER" && !note.trim())}
-          onClick={() => start(async () => { const going = ids ? [...ids] : []; await onTrash(reason, note); rememberTrashed(going); setOpen(false); setNote(""); })}
+          onClick={() => start(async () => { rememberTrashed(await onTrash(reason, note)); setOpen(false); setNote(""); })}
         >
           {pending ? "Moving…" : "Move to trash"}
         </Button>

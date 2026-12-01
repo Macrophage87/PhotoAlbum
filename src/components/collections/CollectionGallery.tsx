@@ -126,7 +126,7 @@ export function CollectionGallery({ collectionId, slug, photos, editable, emptyM
                   <Button size="sm" variant="secondary" disabled={!ids.length || !other || pending} onClick={() => finish(async () => { if (!other) return; if (await confirmExposure(await previewAddToCollection(ids, other.id))) await addToCollection(other.id, ids); })}>Add</Button>
                 </>
               )}
-              <BulkTrashControl ids={ids} count={ids.length} disabled={!ids.length || pending} onTrash={async (reason, note) => { await bulkTrash(ids, reason, note); setSelected(new Set()); }} />
+              <BulkTrashControl count={ids.length} disabled={!ids.length || pending} onTrash={async (reason, note) => { const went = await bulkTrash(ids, reason, note); setSelected(new Set()); return went; }} />
               <Button variant="ghost" size="sm" onClick={() => { setMode("view"); setSelected(new Set()); }}>Done</Button>
             </>
           )}

@@ -79,13 +79,16 @@ export async function bulkMoveToTrip(photoIds: string[], tripId: string | null):
 }
 
 /** Move a selection to the trash, all for the same reason. Nothing is deleted; an admin decides what happens next. */
-export async function bulkTrash(photoIds: string[], reason: string, note: string): Promise<number> {
+export async function bulkTrash(photoIds: string[], reason: string, note: string): Promise<string[]> {
   const user = await requireUserOrThrow();
   const list = ids.parse(photoIds);
   const v = trashSchema.parse({ reason, note });
-  const r = await db.photo.updateMany({ where: { id: { in: list }, trashedAt: null }, data: { trashedAt: new Date(), trashedById: user.id, trashReason: v.reason, trashNote: v.note || null } });
+  // Answers which went, so "Moved 3 photos to the trash" counts those and not one somebody else had already moved.
+  const at = new Date();
+  await db.photo.updateMany({ where: { id: { in: list }, trashedAt: null }, data: { trashedAt: at, trashedById: user.id, trashReason: v.reason, trashNote: v.note || null } });
+  const went = await db.photo.findMany({ where: { id: { in: list }, trashedAt: at, trashedById: user.id }, select: { id: true } });
   revalidatePath("/", "layout");
-  return r.count;
+  return went.map((p) => p.id);
 }
 
 /** Pin every selected item to one spot (a group of prints from the same place). */
