@@ -30,17 +30,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Draw the screens
         run: ./gradlew --no-daemon testDebugUnitTest -Pscreenshots --tests 'com.cieply.album.screens.*'
-      # TEMPORARY, while the redesign is being reviewed: the pictures in the log, for a reviewer that can read logs
-      # but cannot download artifacts. Removed before the pull request is ready.
-      - name: Pictures in the log (temporary)
-        if: always()
-        run: |
-          for f in app/build/screenshots/*.jpg app/build/screenshots/*.txt; do
-            [ -f "$f" ] || continue
-            echo "=====FILE $(basename "$f")"
-            base64 "$f"
-          done
-          echo "=====END"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
