@@ -159,9 +159,14 @@ export async function recordVisit(note: VisitNote): Promise<{ recorded: false; w
 
   const at = new Date();
   const salt = await saltFor(dayKey(at));
-  const hash = visitorHash(salt, callerAddress(note.headers), userAgent);
+  // Somebody not signed in is told apart by their address alone: what a browser says it is costs nothing to change,
+  // so with it in the number one caller could be any number of visitors. A member is known by their account anyway.
+  const hash = visitorHash(salt, callerAddress(note.headers), note.userId ? userAgent : "");
   const held = target.tripId ? note.shareKeys.has(shareKey("trip", target.tripId)) : target.collectionId ? note.shareKeys.has(shareKey("collection", target.collectionId)) : false;
   const kind: VisitorKind = note.userId ? "MEMBER" : target.viaShare || held ? "SHARE" : "PUBLIC";
+  // Only what this visitor could really have opened: a report of a members-only page from somebody not signed in is
+  // not a visit, and would make the Admin page say the public saw what it cannot.
+  if (!note.userId && !(await passerByMayOpen(target, held))) return { recorded: false, why: "not theirs to open" };
 
   // One person reading one page is one visit however many times the page re-renders or they press back: the same
   // browser on the same thing within the quiet minute is already counted.
@@ -171,12 +176,22 @@ export async function recordVisit(note: VisitNote): Promise<{ recorded: false; w
   });
   if (recently) return { recorded: false, why: "already counted" };
 
+  // A member's visit is written down as a visit like anybody's, without their name on it: which photograph or trip a
+  // named relative looked at is not a thing this album keeps. All the Admin page shows of them (how many pages, and
+  // when last) is counted on its own, a day at a time.
+  if (note.userId) {
+    const day = new Date(`${at.toISOString().slice(0, 10)}T00:00:00Z`);
+    await db.memberVisitDay.upsert({
+      where: { userId_day: { userId: note.userId, day } },
+      create: { userId: note.userId, day, visits: 1, last: at },
+      update: { visits: { increment: 1 }, last: at },
+    });
+  }
   await db.visit.create({
     data: {
       at,
       kind,
       visitorHash: hash,
-      userId: note.userId,
       section: target.section,
       tripId: target.tripId ?? null,
       collectionId: target.collectionId ?? null,
@@ -187,11 +202,26 @@ export async function recordVisit(note: VisitNote): Promise<{ recorded: false; w
   return { recorded: true, kind, section: target.section };
 }
 
+/**
+ * Whether somebody who is not signed in can open what a visit names: a secret link they came by, a trip or a
+ * collection that is public (or shared by link, when they hold its cookie), or a plain page. A single photograph's
+ * page is members-only (src/proxy.ts), so it never is.
+ */
+async function passerByMayOpen(target: VisitTarget, held: boolean): Promise<boolean> {
+  if (target.viaShare) return true;
+  if (target.photoId) return false;
+  const opens = (c: { visibility: string } | null) => Boolean(c) && (c!.visibility === "PUBLIC" || (held && c!.visibility === "LINK"));
+  if (target.tripId) return opens(await db.trip.findUnique({ where: { id: target.tripId, deletingAt: null }, select: { visibility: true } }));
+  if (target.collectionId) return opens(await db.collection.findUnique({ where: { id: target.collectionId }, select: { visibility: true } }));
+  return true;
+}
+
 /** Visits older than the retention window, and the salts that made their hashes, go together. */
 export async function purgeVisits(now = new Date()): Promise<{ visits: number; salts: number }> {
   const days = env().VISITOR_STATS_RETENTION_DAYS;
   const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
   const visits = await db.visit.deleteMany({ where: { at: { lt: cutoff } } });
+  await db.memberVisitDay.deleteMany({ where: { last: { lt: cutoff } } });
   const salts = await db.visitSalt.deleteMany({ where: { createdAt: { lt: cutoff } } });
   for (const day of saltCache.keys()) if (day < dayKey(cutoff)) saltCache.delete(day);
   return { visits: visits.count, salts: salts.count };

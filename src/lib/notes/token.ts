@@ -11,7 +11,9 @@ let cachedKey: Buffer | undefined;
 /**
  * The key the note form's timing token is signed with: random, made once per install and kept in the database, so
  * every web process and every restart agree on it. The token only proves the form was fetched from here a while
- * ago, so whoever holds a copy of the database gains nothing from it.
+ * ago, so whoever holds a copy of the database gains nothing from it. Links that open something (a cast link, an
+ * unsubscribe link) are signed from LINK_SIGNING_KEY instead, and fall back to this only while that is unset (see
+ * src/lib/security/link-key.ts).
  */
 export async function formKey(): Promise<Buffer> {
   if (cachedKey) return cachedKey;

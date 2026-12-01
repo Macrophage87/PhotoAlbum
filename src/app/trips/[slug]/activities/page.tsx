@@ -6,17 +6,22 @@ import { NOT_TRASHED } from "@/lib/photos/trash";
 import { DATE_SORTS, SORT_COOKIES, sortChoice } from "@/lib/sort-choice";
 import { SortToggle } from "@/components/ui/SortToggle";
 import { withReadableDescription } from "@/lib/photos/readable-text";
+import { activitiesForViewer } from "@/lib/privacy/places";
+
+export const metadata = { title: "Activities" };
 
 export default async function ActivitiesPage({ params, searchParams }: PageProps<"/trips/[slug]/activities">) {
   const { slug } = await params;
   const { trip, editable } = await loadViewableTrip(slug, `/trips/${slug}/activities`);
   // The order they happened in, unless this person has asked for the latest first.
   const sort = await sortChoice(await searchParams, SORT_COOKIES.activities, DATE_SORTS, "oldest");
-  const activities = await db.activity.findMany({
+  const listed = await db.activity.findMany({
     where: { tripId: trip.id },
     orderBy: { startTime: sort === "newest" ? "desc" : "asc" },
     include: { track: { select: { simplified: true, stats: true } }, _count: { select: { photos: { where: NOT_TRASHED } } } },
   });
+  // A visitor to a public trip reads each card with its line trimmed and no health figures (lib/privacy).
+  const activities = await activitiesForViewer(listed, editable);
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">

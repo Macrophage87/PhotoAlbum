@@ -6,6 +6,7 @@ import { ClipTile } from "./ClipTile";
 import { FavouriteButton } from "@/components/favourites/FavouriteButton";
 import type { FavouriteState } from "@/lib/favourites/queries";
 import { PHOTO_DRAG_TYPE, photoPickedUp } from "@/components/timeline/TimelineDrop";
+import Link from "next/link";
 import { formatDay } from "@/lib/time/format";
 
 export type GridPhoto = LightboxPhoto & {
@@ -27,6 +28,8 @@ export type GridPhoto = LightboxPhoto & {
   panorama?: { projection: string | null; panoUrl: string } | null;
   /** A 3D scan, which has no picture of its own until a member has opened it once. */
   scan?: { format: string | null; modelUrl: string; hasPoster: boolean; withheld?: boolean } | null;
+  /** Its uploader or an admin: a tile that could not be processed is theirs to open, retry or remove, and only theirs to see. */
+  canManage?: boolean;
 };
 
 /** A panorama gets the wide tile only once it is ready and there is a long copy to fill it. */
@@ -47,13 +50,17 @@ export function PhotoGrid({ photos, emptyMessage = "No photos yet.", selectable:
   const selected = selectedProp ?? ctx?.selected;
   const onToggle = onToggleProp ?? ctx?.toggle;
   const ready = photos.filter((p) => p.status === "READY");
-  if (photos.length === 0) return <p className="text-muted text-sm">{emptyMessage}</p>;
+  // A file the album could not read is shown to whoever can do something about it, and to nobody else.
+  const shown = photos.filter((p) => p.status !== "FAILED" || p.canManage);
+  if (shown.length === 0) return <p className="text-muted text-sm">{emptyMessage}</p>;
 
   return (
     <>
       <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
-        {photos.map((p) => {
+        {shown.map((p) => {
           const readyIndex = ready.findIndex((r) => r.id === p.id);
+          const on = Boolean(selectable && selected?.has(p.id));
+          const toggles = selectable && (p.status === "READY" || p.status === "FAILED");
           return (
             // A panorama in a square tile is a crop of its middle, which is the one part that says least about it:
             // it takes two columns and its own shape, and the whole sweep is shown rather than cut to fit.
@@ -72,63 +79,81 @@ export function PhotoGrid({ photos, emptyMessage = "No photos yet.", selectable:
               }}
               onDragEnd={() => photoPickedUp(null)}
             >
-              {p.status === "READY" ? (
-                <button onClick={() => (selectable ? onToggle?.(p.id) : lb.open(readyIndex))} className={`block w-full h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selectable && selected?.has(p.id) ? "ring-4 ring-primary ring-inset" : ""}`} aria-pressed={selectable ? selected?.has(p.id) : undefined}>
-                  {p.scan && !p.scan.hasPoster ? (
+              {p.status === "READY" || toggles ? (
+                // `peer`: the frame drawn last, over the picture, shows where the keyboard is and what is chosen. A ring
+                // on the button itself was clipped by the tile and painted under the picture, so it never showed.
+                <button type="button" onClick={() => (selectable ? onToggle?.(p.id) : lb.open(readyIndex))} className="peer block w-full h-full focus:outline-none" aria-pressed={selectable ? on : undefined}>
+                  {p.status !== "READY" ? (
+                    <span className="flex h-full w-full items-center justify-center p-2 text-center text-sm text-muted">Could not be processed</span>
+                  ) : p.scan && !p.scan.hasPoster ? (
                     // Nobody has opened it yet, so there is nothing to show but what it is.
-                    <span className="flex h-full w-full flex-col items-center justify-center gap-1 text-muted text-xs p-2 text-center">
+                    <span className="flex h-full w-full flex-col items-center justify-center gap-1 text-muted text-sm p-2 text-center">
                       <span aria-hidden className="text-2xl">◈</span>
                       <span>3D scan</span>
-                      {p.scan.format && <span className="text-[10px] uppercase tracking-wide">{p.scan.format}</span>}
+                      {p.scan.format && <span className="text-xs uppercase tracking-wide">{p.scan.format}</span>}
                     </span>
                   ) : p.videoUrl ? (
                     <ClipTile src={p.videoUrl} poster={p.thumbUrl} alt={p.alt} durationS={p.durationS ?? null} />
                   ) : (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={wideTile(p) ? p.panorama!.panoUrl : p.thumbUrl} alt={p.alt} loading="lazy" className={`w-full h-full transition-transform ${wideTile(p) ? "object-contain bg-black/5" : "object-cover group-hover:scale-[1.03]"}`} />
+                    <img src={wideTile(p) ? p.panorama!.panoUrl : p.thumbUrl} alt={p.alt} loading="lazy" className={`w-full h-full transition-transform ${on ? "scale-[0.85] rounded-theme opacity-80" : ""} ${wideTile(p) ? "object-contain bg-black/5" : `object-cover ${on ? "" : "group-hover:scale-[1.03]"}`}`} />
                   )}
                 </button>
+              ) : p.status === "FAILED" ? (
+                // Not a dead square: its uploader (or an admin) opens its page, which says what went wrong in plain
+                // words and has "Try again" and "Move to trash" on it.
+                <Link href={`/photos/${p.id}`} className="peer flex w-full h-full flex-col items-center justify-center gap-1 p-2 text-center text-sm text-text underline-offset-2 hover:underline focus:outline-none" data-testid="tile-failed">
+                  <span>Could not be processed</span>
+                  <span className="text-xs text-muted">Open to try again or remove it</span>
+                </Link>
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-xs text-muted p-2 text-center">
-                  {p.status === "FAILED" ? "Processing failed" : "Processing…"}
-                </div>
+                <div className="w-full h-full flex items-center justify-center text-sm text-muted p-2 text-center">Processing…</div>
               )}
-              {/* What it is, when and where: legible on hover without covering the picture the rest of the time. */}
-              {(p.caption || p.title || tileDate(p.takenDay) || p.placeName) && (
-                <span className="pointer-events-none absolute inset-x-0 bottom-0 p-1.5 pt-6 bg-gradient-to-t from-black/80 via-black/45 to-transparent opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity" data-testid="tile-hover">
-                  {(p.caption || p.title) && <span className="block text-[11px] leading-snug text-white line-clamp-2">{p.caption ?? p.title}</span>}
-                  {(tileDate(p.takenDay) || p.placeName) && (
-                    <span className="block text-[10px] text-white/75 truncate">{[tileDate(p.takenDay), p.placeName].filter(Boolean).join(" · ")}</span>
-                  )}
-                </span>
-              )}
-              {p.favourite && (
+              {/* What it is, when and where: always on a touch screen and in larger text, where there is no hover to
+                  ask for it; otherwise on hover, or when the keyboard is on the tile. The collections it is in are
+                  always shown, just above. */}
+              <span className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-col ${p.youtubeId ? (p.unavailable ? "pr-28" : "pr-14") : ""}`}>
+                {p.collections && p.collections.length > 0 && (
+                  <span className="flex flex-wrap gap-1 px-1 pb-1" aria-label={`In ${p.collections.map((c) => c.title).join(", ")}`}>
+                    {p.collections.slice(0, 2).map((c) => (
+                      <span key={c.slug} className="text-xs bg-white/90 text-text rounded px-1.5 py-0.5 truncate max-w-[70%]">{c.title}</span>
+                    ))}
+                    {p.collections.length > 2 && <span className="text-xs bg-white/90 text-text rounded px-1.5 py-0.5">+{p.collections.length - 2}</span>}
+                  </span>
+                )}
+                {p.status === "READY" && (p.caption || p.title || tileDate(p.takenDay) || p.placeName) && (
+                  <span className="block p-1.5 pt-5 bg-gradient-to-t from-black/85 via-black/55 to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 [.large-text_&]:opacity-100 transition-opacity" data-testid="tile-hover">
+                    {(p.caption || p.title) && <span className="block text-sm leading-snug text-white line-clamp-2">{p.caption ?? p.title}</span>}
+                    {(tileDate(p.takenDay) || p.placeName) && (
+                      <span className="block text-xs text-white/90 truncate">{[tileDate(p.takenDay), p.placeName].filter(Boolean).join(" · ")}</span>
+                    )}
+                  </span>
+                )}
+              </span>
+              {/* Hidden while choosing: the tick takes that corner, and a press there should choose, not favourite. */}
+              {p.favourite && !selectable && (
                 <span className="absolute top-1 right-1 rounded-full bg-black/45 backdrop-blur-sm">
                   {/* Keyed on what the server says, so a refreshed page re-seeds a heart that holds its own state. */}
                   <FavouriteButton key={`${p.favourite.mine}:${p.favourite.count}`} kind="photo" id={p.id} initial={p.favourite} dark size="sm" />
                 </span>
               )}
-              {p.badge && <span className="absolute top-1 left-1 text-[10px] bg-black/60 text-white rounded px-1.5 py-0.5">{p.badge}</span>}
-              {p.scan && p.scan.hasPoster && <span className="absolute top-1 left-1 text-[10px] bg-black/60 text-white rounded px-1.5 py-0.5">3D</span>}
-              {wideTile(p) && <span className="absolute top-1 left-1 text-[10px] bg-black/60 text-white rounded px-1.5 py-0.5" style={p.badge ? { top: "1.6rem" } : undefined}>{p.panorama!.projection === "EQUIRECTANGULAR_360" ? "360°" : "Panorama"}</span>}
-              {p.collections && p.collections.length > 0 && (
-                <span className={`absolute bottom-1 left-1 flex flex-wrap gap-1 pointer-events-none ${p.youtubeId ? (p.unavailable ? "right-28" : "right-14") : "right-1"}`} aria-label={`In ${p.collections.map((c) => c.title).join(", ")}`}>
-                  {p.collections.slice(0, 2).map((c) => (
-                    <span key={c.slug} className="text-[10px] bg-white/85 text-text rounded px-1.5 py-0.5 truncate max-w-[70%]">{c.title}</span>
-                  ))}
-                  {p.collections.length > 2 && <span className="text-[10px] bg-white/85 text-text rounded px-1.5 py-0.5">+{p.collections.length - 2}</span>}
-                </span>
-              )}
+              {p.badge && <span className="absolute top-1 left-1 text-xs bg-black/70 text-white rounded px-1.5 py-0.5">{p.badge}</span>}
+              {p.scan && p.scan.hasPoster && <span className="absolute top-1 left-1 text-xs bg-black/70 text-white rounded px-1.5 py-0.5">3D</span>}
+              {wideTile(p) && <span className="absolute top-1 left-1 text-xs bg-black/70 text-white rounded px-1.5 py-0.5" style={p.badge ? { top: "1.9rem" } : undefined}>{p.panorama!.projection === "EQUIRECTANGULAR_360" ? "360°" : "Panorama"}</span>}
               {p.youtubeId && (
-                <span className="absolute bottom-1 right-1 text-[10px] bg-black/60 text-white rounded px-1.5 py-0.5 pointer-events-none" aria-hidden="true">
+                <span className="absolute bottom-1 right-1 text-xs bg-black/70 text-white rounded px-1.5 py-0.5 pointer-events-none" aria-hidden="true">
                   ▶ {p.unavailable ? "no longer available" : "video"}
                 </span>
               )}
-              {selectable && (
-                <span className={`absolute top-1 right-1 w-5 h-5 rounded-full border-2 border-white flex items-center justify-center text-[10px] ${selected?.has(p.id) ? "bg-primary text-primary-fg" : "bg-black/40"}`} aria-hidden="true">
-                  {selected?.has(p.id) ? "✓" : ""}
+              {toggles && (
+                <span className={`pointer-events-none absolute top-1.5 right-1.5 w-8 h-8 rounded-full border-2 border-white shadow flex items-center justify-center text-lg font-bold ${on ? "bg-primary text-primary-fg" : "bg-black/45"}`} aria-hidden="true">
+                  {on ? "✓" : ""}
                 </span>
               )}
+              {/* Drawn over everything else in the tile, so neither the picture nor the tile's edge can hide it: a thick
+                  frame in the theme's colour round a chosen tile, and the focus ring (dark and light, to show on any
+                  picture) round the one the keyboard is on. */}
+              <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-theme ${on ? "ring-[6px] ring-inset ring-primary" : ""} peer-focus-visible:ring-4 peer-focus-visible:ring-inset peer-focus-visible:ring-ring peer-focus-visible:border-2 peer-focus-visible:border-text`} />
             </li>
           );
         })}

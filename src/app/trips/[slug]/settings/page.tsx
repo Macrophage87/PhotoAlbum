@@ -19,6 +19,9 @@ import { guessDatesForTrip } from "@/lib/photos/date-guess-query";
 import { DateUndated } from "@/components/trips/DateUndated";
 import { formatDateTime } from "@/lib/time/format";
 import { db } from "@/lib/db";
+import { REPLACE_LINK_CONFIRM } from "@/lib/share/confirm-words";
+
+export const metadata = { title: "Settings" };
 
 const VISIBILITY = [
   { value: "PRIVATE", label: "Private", help: "Only signed-in family members can see this trip." },
@@ -89,9 +92,9 @@ export default async function TripSettingsPage({ params, searchParams }: PagePro
             <CopyLink url={shareUrl} note="Anyone with this link can open the trip without signing in." />
             <div className="flex flex-wrap gap-2">
               <form action={rotate}>
-                <Button type="submit" variant="secondary" size="sm">
-                  Generate a new link (old link stops working)
-                </Button>
+                <ConfirmSubmitButton variant="secondary" size="sm" confirmMessage={REPLACE_LINK_CONFIRM}>
+                  Replace the link (the old one stops working)
+                </ConfirmSubmitButton>
               </form>
               <ShareButtons url={shareUrl} />
             </div>

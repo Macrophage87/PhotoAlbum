@@ -19,7 +19,7 @@ import { generateToken, hashToken } from "./tokens";
 export const DEVICE_TOKEN_IDLE_MS = 180 * 24 * 60 * 60 * 1000;
 /** How stale `lastUsedAt` may get before a request writes it again; an upload of 200 photos is not 200 writes. */
 export const DEVICE_TOKEN_TOUCH_MS = 60 * 60 * 1000;
-const MAX_NAME = 80;
+const MAX_NAME = 60;
 
 /** The token in an `Authorization: Bearer …` header, when it has the shape of one of ours. */
 export function bearerToken(headers: Headers): string | null {
@@ -27,16 +27,34 @@ export function bearerToken(headers: Headers): string | null {
   return match ? match[1] : null;
 }
 
-/** A name fit to show in a list of phones: one line, not too long, never empty. */
+/**
+ * A name fit to show in a list of phones: one line of letters, digits, spaces and a little punctuation, not too
+ * long, never empty. The name arrives in the address of the "Connect your phone" page, which anybody can write, so
+ * nothing in it may read as a message from the album.
+ */
 export function deviceName(value: string | null | undefined): string {
-  const name = (value ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, MAX_NAME);
+  const name = (value ?? "")
+    .replace(/[^\p{L}\p{N} '’.,()+-]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_NAME)
+    .trim();
   return name || "Phone";
 }
 
-/** Sign a phone in as this member. The token is returned once and never stored: only its hash is. */
-export async function createDeviceToken(db: Db, userId: string, name?: string | null): Promise<{ id: string; token: string }> {
+/**
+ * Sign a phone in as this member. The token is returned once and never stored: only its hash is. `sessionId` is
+ * the browser session that said yes. The same browser connecting a phone of the same name again is the same phone
+ * connected again (after the app was reinstalled, or signed itself out), so the earlier line for it is replaced
+ * rather than left to pile up beside the new one.
+ */
+export async function createDeviceToken(db: Db, userId: string, name?: string | null, sessionId: string | null = null): Promise<{ id: string; token: string }> {
   const token = generateToken();
-  const row = await db.deviceToken.create({ data: { id: hashToken(token), userId, name: deviceName(name) }, select: { id: true } });
+  const shown = deviceName(name);
+  const row = await db.$transaction(async (tx) => {
+    if (sessionId) await tx.deviceToken.deleteMany({ where: { userId, sessionId, name: shown } });
+    return tx.deviceToken.create({ data: { id: hashToken(token), userId, name: shown, sessionId }, select: { id: true } });
+  });
   return { id: row.id, token };
 }
 

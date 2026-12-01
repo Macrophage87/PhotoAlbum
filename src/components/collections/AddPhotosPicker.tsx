@@ -72,8 +72,8 @@ export function AddPhotosPicker({ destination, initialTrip, filter, members, peo
         const n = await attachToActivity(destination.id, ids);
         router.push(`/trips/${destination.slug}/activities/${destination.id}?added=${n}`);
       } else {
-        await bulkMoveToTrip(ids, destination.id);
-        router.push(`/trips/${destination.slug}/photos?added=${ids.length}`);
+        const r = await bulkMoveToTrip(ids, destination.id);
+        router.push(`/trips/${destination.slug}/photos?added=${r.changed + r.already}`);
       }
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Something went wrong");

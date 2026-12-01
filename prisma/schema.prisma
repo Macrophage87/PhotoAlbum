@@ -275,9 +275,15 @@ model MagicLinkToken {
   expiresAt DateTime
   usedAt    DateTime?
   createdAt DateTime  @default(now())
+  /// The short code in the same email, for typing on the device that asked (src/lib/auth/sign-in-code.ts). Only a
+  /// hash is kept, salted with the asking browser's request id, which is itself kept only as a hash.
+  requestHash  String?
+  codeHash     String?
+  codeAttempts Int      @default(0)
 
   @@index([email])
   @@index([expiresAt])
+  @@index([requestHash])
 }
 
 model Session {
@@ -286,6 +292,10 @@ model Session {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   createdAt DateTime @default(now())
+  /// Written at most hourly, so the account page can say "last used"; see src/lib/auth/sessions.ts.
+  lastUsedAt DateTime @default(now())
+  /// A plain name for the browser, from its own description at sign-in ("Chrome on a Windows computer").
+  name      String?
 
   @@index([userId])
 }
@@ -301,6 +311,9 @@ model DeviceToken {
   name       String
   createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
+  /// The browser session that said yes to this phone, which is the phone's own browser: signing a lost phone out can
+  /// end it too. Not a relation: the session may be gone first, and then this names nothing.
+  sessionId  String?
 
   @@index([userId])
 }
@@ -316,6 +329,8 @@ model PhoneLink {
   challenge String
   name      String
   createdAt DateTime @default(now())
+  /// The browser session that said yes, carried on to the DeviceToken.
+  sessionId String?
 
   @@index([userId])
 }
@@ -1214,4 +1229,40 @@ model OriginalCopy {
   /// S3's lifecycle rule moves STANDARD ones later without telling the album, so this is not kept up to date.
   storageClass String
   storedAt     DateTime @default(now())
+}
+
+/// A place the album keeps off what visitors are sent, set by an admin on the Admin page ("Hide the area around home
+/// from visitors"): track points and photographs' places inside it reach signed-in members only (src/lib/privacy).
+model PrivatePlace {
+  id          String   @id @default(cuid())
+  /// What the admin calls it ("Home"), shown on the Admin page only.
+  label       String
+  lat         Float
+  lng         Float
+  radiusM     Int      @default(500)
+  createdAt   DateTime @default(now())
+  /// The admin who added it; kept as a plain id so removing that member leaves the place standing.
+  createdById String?
+}
+
+/// How many pages one member opened on one day, and when they last did: all the Admin page's "Members" list shows,
+/// kept apart from `Visit` so that no row says which photograph, trip or collection a named relative looked at
+/// (src/lib/visits/record.ts). Gone with the visits after the retention window, and with the member.
+model MemberVisitDay {
+  userId String
+  day    DateTime @db.Date
+  visits Int      @default(0)
+  last   DateTime
+
+  @@id([userId, day])
+  @@index([day])
+}
+
+/// A member's request to be removed from the album, made on Your account, with what they want done with what they
+/// added: kept in the album for the family, or removed. Carried out by an admin from the Admin page; gone with the
+/// member (src/lib/account/leave.ts).
+model LeaveRequest {
+  userId      String   @id
+  keepUploads Boolean
+  createdAt   DateTime @default(now())
 }

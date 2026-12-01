@@ -1,4 +1,4 @@
-import { CAST_LINK_MS, castKey, readCastLink, signCastLink } from "@/lib/cast/link";
+import { CAST_LINK_MS, castKey, castKeys, readCastLink, signCastLink } from "@/lib/cast/link";
 
 /**
  * Music for a slideshow on a television.
@@ -54,5 +54,5 @@ export async function songCastUrl(songId: string, now = Date.now(), life = CAST_
 }
 
 export async function songLinkGood(songId: string, token: unknown, now = Date.now()): Promise<boolean> {
-  return readCastLink(await castKey(), signedName(songId), token, now);
+  return (await castKeys()).some((key) => readCastLink(key, signedName(songId), token, now));
 }

@@ -14,6 +14,7 @@ import { ShareCookie } from "@/app/share/[token]/ShareCookie";
 import { previewCard } from "@/lib/share/preview";
 import { activityCover } from "@/lib/activities/cover";
 import { formatDateTime } from "@/lib/time/format";
+import { activitiesForViewer, placesForViewer } from "@/lib/privacy/places";
 
 export async function generateMetadata({ params }: PageProps<"/share/a/[token]">): Promise<Metadata> {
   const { token } = await params;
@@ -55,7 +56,9 @@ export default async function SharedActivityLinkPage({ params }: PageProps<"/sha
       </TripTheme>
     );
   }
-  const photos = await db.photo.findMany({ where: { activityId: activity.id, ...NOT_TRASHED }, orderBy: [{ takenAt: "asc" }], select: photoCardSelect });
+  // Read as its visitors read it: no health figures, no route ends, nothing placed inside a private place.
+  const photos = await placesForViewer(await db.photo.findMany({ where: { activityId: activity.id, ...NOT_TRASHED }, orderBy: [{ takenAt: "asc" }], select: photoCardSelect }), false);
+  const [shown] = await activitiesForViewer([activity], false);
   return (
     <TripTheme themeKey={activity.trip.themeKey}>
       <div className="border-b border-border bg-surface/80 backdrop-blur">
@@ -65,7 +68,7 @@ export default async function SharedActivityLinkPage({ params }: PageProps<"/sha
         </div>
       </div>
       <main id="main" tabIndex={-1} className="mx-auto max-w-6xl px-4 sm:px-6 py-8">
-        <ActivityDetail trip={activity.trip} activity={activity} photos={photos} editable={false} />
+        <ActivityDetail trip={activity.trip} activity={shown} photos={photos} editable={false} />
       </main>
     </TripTheme>
   );

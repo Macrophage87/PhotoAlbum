@@ -50,6 +50,27 @@ describe("the family's guide", () => {
   });
 });
 
+describe("the guide matches the album as it is", () => {
+  const all = JSON.stringify(G);
+  it("covers what members ask about: the code, comments, the app, slideshows on a TV, the weekly email, bigger text", () => {
+    for (const words of ["Type the code from the email", "Family comments", "Family Album app", "Show a slideshow on a TV", "Send me the weekly email", "Make the text bigger and clearer", "New photos", "Photos without a trip", "Download"]) expect(all).toContain(words);
+  });
+
+  it("names the buttons by what they say", () => {
+    expect(all).toContain("**Move to trash**");
+    expect(all).not.toContain("Press **Trash**");
+    expect(all).toContain("**Replace the link**");
+    expect(all).not.toContain("**New link**");
+    // The search page has no 3D scans among its types.
+    const rows = G.sections.flatMap((s) => s.blocks).flatMap((b) => (b.kind === "table" ? b.rows : []));
+    expect(rows.find((r) => r[0] === "Type")?.[1]).not.toMatch(/3D/);
+  });
+
+  it("points somebody who is stuck at the note that reaches whoever runs the album", () => {
+    expect(JSON.stringify(G.sections.find((s) => s.id === "stuck"))).toContain("Send the family a note");
+  });
+});
+
 describe("the guide's two marks of inline markup", () => {
   it("splits bold and italic out of plain words", () => {
     expect(inlineRuns("Press **Upload** in the menu")).toEqual([

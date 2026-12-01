@@ -38,7 +38,7 @@ export function FavouriteButton({ kind, id, initial, dark = false, size = "md", 
       title={state.count > 1 ? `${state.count} of us have this as a favorite` : label}
       disabled={pending}
       data-testid={`favorite-${kind}`}
-      className={`inline-flex items-center justify-center gap-1 rounded-full min-h-9 min-w-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11 px-1.5 py-0.5 ${size === "sm" ? "text-xs" : "text-sm"} ${state.mine ? (dark ? "text-rose-400" : "text-rose-700") : tone} disabled:opacity-60`}
+      className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-full px-2 ${size === "sm" ? "text-sm" : "text-base"} ${state.mine ? (dark ? "text-rose-400" : "text-rose-700") : tone} disabled:opacity-60`}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -54,7 +54,7 @@ export function FavouriteButton({ kind, id, initial, dark = false, size = "md", 
         });
       }}
     >
-      <span aria-hidden>{state.mine ? "♥" : "♡"}</span>
+      <span aria-hidden className="text-xl leading-none">{state.mine ? "♥" : "♡"}</span>
       {withLabel && <span>{state.mine ? "Favorite" : "Add to favorites"}</span>}
       {state.count > 0 && <span className={state.mine ? "" : tone}>{withLabel ? `· ${state.count}` : state.count}</span>}
     </button>

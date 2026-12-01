@@ -7,6 +7,7 @@ import { toGridPhoto } from "@/components/photos/toGrid";
 import { parseGalleryFilter } from "@/lib/photos/filters";
 import { photoFavourites } from "@/lib/favourites/queries";
 import { searchParamsObject } from "@/lib/search-params";
+import { placesForViewer } from "@/lib/privacy/places";
 
 /** How many photos one re-read may name: short enough for an address. The gallery asks in pieces this size. */
 const REREAD_MAX = 200;
@@ -35,5 +36,7 @@ export async function GET(request: NextRequest, { params }: RouteContext<"/api/t
   const page = await tripPhotoPage(trip.id, ids ? { ...common, ids, take: Math.max(ids.length, 1) } : { ...common, cursor: sp.get("cursor") });
   // Hearts as the page draws them, so a tile from a later page has one too.
   const favourites = member ? await photoFavourites(page.photos.map((p) => p.id), viewer) : new Map();
-  return NextResponse.json({ photos: page.photos.map((p) => toGridPhoto(p, null, member ? viewer.user : null, favourites.get(p.id))), nextCursor: ids ? null : page.nextCursor, total: page.total }, { headers: { "Cache-Control": "private, no-store" } });
+  // Anybody outside the family is not told where a photograph inside a private place was taken (lib/privacy).
+  const photos = await placesForViewer(page.photos, member);
+  return NextResponse.json({ photos: photos.map((p) => toGridPhoto(p, null, member ? viewer.user : null, favourites.get(p.id))), nextCursor: ids ? null : page.nextCursor, total: page.total }, { headers: { "Cache-Control": "private, no-store" } });
 }

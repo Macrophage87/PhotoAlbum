@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState, useTransition, type Rea
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui";
 import { bulkMoveToTrip } from "@/app/photos/bulk-actions";
+import { describeBulk } from "@/lib/photos/bulk-words";
 import { addToCollection } from "@/app/collections/actions";
 import { bulkSetPlace } from "@/app/photos/bulk-actions";
 import { PlacePicker, type PlaceValue } from "./PlacePicker";
@@ -109,8 +110,7 @@ export function SelectionProvider({ children }: { children: ReactNode }) {
       const target = trip?.id ?? null;
       const warnings = await previewMoveToTrip(ids, target);
       if (warnings.length && !window.confirm(`${warnings.join("\n")}\n\nContinue?`)) return;
-      await bulkMoveToTrip(ids, target);
-      finish(`${ids.length} photo${ids.length === 1 ? "" : "s"} moved.`);
+      finish(describeBulk(await bulkMoveToTrip(ids, target), { done: "moved", doing: "move" }));
     });
   const applyPlace = () =>
     start(async () => {
@@ -125,7 +125,8 @@ export function SelectionProvider({ children }: { children: ReactNode }) {
       const warnings = await previewAddToCollection(ids, collection.id);
       if (warnings.length && !window.confirm(`${warnings.join("\n")}\n\nContinue?`)) return;
       const n = await addToCollection(collection.id, ids);
-      finish(`${n} photo${n === 1 ? "" : "s"} added to the collection.`);
+      const already = ids.length - n;
+      finish(`${n} photo${n === 1 ? "" : "s"} added to ${collection.title}.${already > 0 ? ` ${already === 1 ? "1 was" : `${already} were`} already in it.` : ""}`);
     });
 
   return (

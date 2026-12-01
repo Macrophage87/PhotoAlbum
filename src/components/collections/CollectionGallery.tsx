@@ -9,6 +9,7 @@ import { addToCollection, removeFromCollection, reorderCollection, setCollection
 import { bulkMoveToTrip, bulkTrash } from "@/app/photos/bulk-actions";
 import { BulkTrashControl } from "@/components/photos/TrashButton";
 import { previewAddToCollection, previewMoveToTrip } from "@/app/photos/exposure-actions";
+import { TrashUndoNotice } from "@/components/photos/TrashUndo";
 
 /** `arranged`: the item's place in the saved order, whatever order the grid is showing. */
 export type CollectionGridPhoto = GridPhoto & { itemId: string; arranged: number };
@@ -85,6 +86,7 @@ export function CollectionGallery({ collectionId, slug, photos, editable, emptyM
 
   return (
     <div className="space-y-3">
+      <TrashUndoNotice />
       {editable && photos.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {mode === "view" && (
@@ -124,7 +126,7 @@ export function CollectionGallery({ collectionId, slug, photos, editable, emptyM
                   <Button size="sm" variant="secondary" disabled={!ids.length || !other || pending} onClick={() => finish(async () => { if (!other) return; if (await confirmExposure(await previewAddToCollection(ids, other.id))) await addToCollection(other.id, ids); })}>Add</Button>
                 </>
               )}
-              <BulkTrashControl count={ids.length} disabled={!ids.length || pending} onTrash={async (reason, note) => { await bulkTrash(ids, reason, note); setSelected(new Set()); }} />
+              <BulkTrashControl ids={ids} count={ids.length} disabled={!ids.length || pending} onTrash={async (reason, note) => { await bulkTrash(ids, reason, note); setSelected(new Set()); }} />
               <Button variant="ghost" size="sm" onClick={() => { setMode("view"); setSelected(new Set()); }}>Done</Button>
             </>
           )}

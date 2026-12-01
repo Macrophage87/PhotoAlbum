@@ -78,7 +78,7 @@ docker compose exec app node_modules/.bin/tsx prisma/seed.ts
 
 The seed needs no network access and no API key: the descriptions are copied from a recorded fixture and the face templates are fixture vectors, so they show what the features look like without any live service. Each live feature has two switches, an environment flag and an admin's opt-in on the Admin page: descriptions need `ANNOTATION_ENABLED=true` plus `ANTHROPIC_API_KEY` and the opt-in; faces need the ML sidecar (`ML_URL`, `ML_TOKEN`), `FACE_INDEXING_ENABLED=true` and the opt-in. Until both switches are on, nothing is sent anywhere and no face is scanned.
 
-Photos live in the `photos` volume, the database in `pgdata`. Back those two up.
+Photos live in the `photos` volume, the database in `pgdata` (each prefixed with the folder's name, e.g. `photoalbum_photos`). Back those two up, and not only onto the same disk: [docs/DEPLOY.md](docs/DEPLOY.md) §9 and [docs/SAFETY-COPY.md](docs/SAFETY-COPY.md).
 
 ### Installing on a phone
 
@@ -102,7 +102,7 @@ Every page is served with a nonce-based Content-Security-Policy: scripts only fr
 
 ### Behind a reverse proxy
 
-For a full walkthrough of a fresh server (Docker, deploy key, HTTPS with Caddy, backups, updates) see [docs/DEPLOY.md](docs/DEPLOY.md). When the photographs outgrow the disk, [docs/MOVE-MEDIA.md](docs/MOVE-MEDIA.md) moves them to another drive without downtime worth speaking of, and covers having the staging site and the live site work from one set of data. [docs/SAFETY-COPY.md](docs/SAFETY-COPY.md) keeps a nightly, locked copy of everything in S3 Glacier Deep Archive.
+For a full walkthrough of a fresh server (Docker, deploy key, HTTPS with nginx or Caddy, backups, updates and safe deploys with automatic rollback) see [docs/DEPLOY.md](docs/DEPLOY.md); the family's own server is described in [docs/SERVER.md](docs/SERVER.md), and what only its owner can do, in order, in [docs/OWNER-CHECKLIST.md](docs/OWNER-CHECKLIST.md). [docs/MONITORING.md](docs/MONITORING.md) sets up the emails that say when the album, its backups, its mail or its disk stop working; [docs/RESTORE-DRILL.md](docs/RESTORE-DRILL.md) rehearses a restore; [docs/SECOND-COPY.md](docs/SECOND-COPY.md) keeps a copy outside the AWS account; [docs/IF-STEPHEN-IS-UNAVAILABLE.md](docs/IF-STEPHEN-IS-UNAVAILABLE.md) is for whoever looks after it next. When the photographs outgrow the disk, [docs/MOVE-MEDIA.md](docs/MOVE-MEDIA.md) moves them to another drive without downtime worth speaking of, and covers having the staging site and the live site work from one set of data. [docs/SAFETY-COPY.md](docs/SAFETY-COPY.md) keeps a nightly, locked copy of everything in S3 Glacier Deep Archive (in the same AWS account, so not a copy that survives losing it).
 
 Set `APP_URL` to the public URL (used in emails and redirects) and raise the proxy's body size limit (e.g. `client_max_body_size 2g;` in nginx, `max_size 2GB` in Caddy) so large photos, 1 GB clips (`MAX_VIDEO_UPLOAD_BYTES`) and Google exports get through. `MAX_UPLOAD_BYTES`, `MAX_VIDEO_UPLOAD_BYTES` and `MAX_IMPORT_BYTES` cap sizes on the app side. The proxy must also pass the client's address in `X-Forwarded-For` (Caddy does by itself; nginx needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`): the app trusts only the last entry, the one the proxy adds, for its sign-in rate limits.
 

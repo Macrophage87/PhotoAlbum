@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { env } from "@/lib/env";
@@ -34,6 +35,11 @@ export default async function NotePage({ searchParams }: PageProps<"/note">) {
         <div>
           <h1 className="font-display text-3xl font-semibold">Send the family a note</h1>
           <p className="text-muted mt-2">Enjoyed a photo, spotted someone you know, or just want to say hello? Write to us here.</p>
+          {/* Somebody giving their name and email should be able to read what becomes of them before they do. */}
+          <p className="text-muted mt-2" data-testid="note-privacy">
+            Only the family&apos;s admins read notes. Your note is kept for a year, then deleted.{" "}
+            <Link href="/privacy" className="underline underline-offset-2">How the album handles what you send</Link>
+          </p>
         </div>
         {photo && (
           <div className="flex items-center gap-3 text-sm text-muted" data-testid="note-photo">

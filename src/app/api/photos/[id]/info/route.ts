@@ -4,11 +4,14 @@ import { viewerFor } from "@/lib/auth/access";
 import { canEditMedia } from "@/lib/auth/ownership";
 import { mediaAccessInclude, mediaBytesAllowed, mediaTripNameable, toMediaAccess } from "@/lib/photos/access";
 import { readableDescription, readablePlaceGuess, readableTitle } from "@/lib/photos/readable-text";
-import { fullSizeUrl, photoUrl } from "@/lib/photos/urls";
+import { downloadUrl, fullSizeUrl, originalFileUrl, photoUrl } from "@/lib/photos/urls";
 import { uploaderLabel } from "@/components/photos/toGrid";
 import type { PlaceEstimate } from "@/components/photos/PlaceEditor";
 import { favouritesFor, type FavouriteState } from "@/lib/favourites/queries";
 import { photoOffsetMin } from "@/lib/time/local-day";
+import { namedOnPhoto } from "@/lib/people/named";
+import { loadPrivatePlaces } from "@/lib/privacy/places";
+import { insidePrivatePlace } from "@/lib/privacy/visitors";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +42,9 @@ export type PhotoInfo = {
   /** The full-size view: the picture as it is now, for a member its own file where nobody has edited it, for anybody
    * else a copy of it at the same size with none of the file's metadata. */
   originalUrl: string | null;
+  /** Members only, for a photograph: "Download" (a JPEG of it as it is now) and "Download original" (the file as sent). */
+  downloadUrl: string | null;
+  originalFileUrl: string | null;
   editable: boolean;
   uploadedBy: string | null;
   /** Named only where this viewer may open the trip: a private trip's name is the family's, like its photographs. */
@@ -47,6 +53,11 @@ export type PhotoInfo = {
   favourite: FavouriteState | null;
   /** Whether this viewer reads the family's comments (src/lib/comments): members only, never on a share page. */
   comments: boolean;
+  /**
+   * Who is on it, as the photo page's chips name them (see `namedOnPhoto`): members only, null for anybody else,
+   * whose page never names anybody.
+   */
+  people: { id: string; name: string }[] | null;
 };
 
 /**
@@ -72,6 +83,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const shown = viewerFor(viewer, url.searchParams.get("view"));
   const member = shown.kind === "user";
   const tripOpen = mediaTripNameable(shown, photo.trip, share);
+  // Taken inside a private place (a home, usually): a visitor is told nothing of where, neither the spot nor its name
+  // nor the helper's guess at it. A member is told everything, as always.
+  const placeHidden = !member && photo.lat !== null && photo.lng !== null && insidePrivatePlace(photo.lat, photo.lng, await loadPrivatePlaces());
   const info: PhotoInfo = {
     id: photo.id,
     title: readableTitle(photo, member),
@@ -85,26 +99,29 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     takenAtSource: photo.takenAtSource,
     // The trip's zone and look are the trip's, like its name.
     timezone: tripOpen ? photo.trip!.timezone : null,
-    lat: photo.lat,
-    lng: photo.lng,
-    gpsSource: photo.gpsSource,
+    lat: placeHidden ? null : photo.lat,
+    lng: placeHidden ? null : photo.lng,
+    gpsSource: placeHidden ? null : photo.gpsSource,
     placeSetBy: member && photo.placeSetBy ? uploaderLabel(photo.placeSetBy.name, photo.placeSetBy.email) : null,
     dateSetBy: member && photo.dateSetBy ? uploaderLabel(photo.dateSetBy.name, photo.dateSetBy.email) : null,
     // Strictly the name the album holds for the item; a guess keeps its name inside its own provenance line, so the
     // panel never says the same thing twice.
-    placeName: photo.placeName,
+    placeName: placeHidden ? null : photo.placeName,
     // The file as uploaded carries the camera's EXIF and whatever a crop took out: it is the family's.
     uneditedUrl: member && photo.kind === "PHOTO" && photo.edits ? photoUrl(photo, "original") : null,
     // The guess says it is a guess to everybody; what it is called and why are the family's when it came from their notes.
-    placeEstimate: photo.gpsSource === "ESTIMATE" ? { ...readablePlaceGuess(photo, member), confidence: photo.placeEstimateConfidence, radiusM: photo.placeEstimateRadiusM, precision: photo.placeEstimatePrecision } : null,
+    placeEstimate: photo.gpsSource === "ESTIMATE" && !placeHidden ? { ...readablePlaceGuess(photo, member), confidence: photo.placeEstimateConfidence, radiusM: photo.placeEstimateRadiusM, precision: photo.placeEstimatePrecision } : null,
     themeKey: tripOpen ? photo.trip!.themeKey : null,
     originalUrl: photo.kind === "PHOTO" ? fullSizeUrl(photo, member) : null,
+    downloadUrl: photo.kind === "PHOTO" ? downloadUrl(photo, member) : null,
+    originalFileUrl: member && photo.kind === "PHOTO" ? originalFileUrl(photo) : null,
     // Editing is the uploader's and an admin's; everyone else in the family gets the same panel, read-only.
     editable: canEditMedia(shown.user, photo),
     uploadedBy: member ? uploaderLabel(photo.uploader?.name, photo.uploader?.email) : null,
     trip: tripOpen ? { slug: photo.trip!.slug, title: photo.trip!.title } : null,
     favourite: member ? (await favouritesFor("photo", [photo.id], shown)).get(photo.id) ?? { mine: false, count: 0 } : null,
     comments: member,
+    people: member ? await namedOnPhoto(photo.id) : null,
   };
   return Response.json(info, { headers: { "Cache-Control": "private, max-age=0, must-revalidate" } });
 }

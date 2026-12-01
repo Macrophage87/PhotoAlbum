@@ -41,7 +41,7 @@ export function ActivityMapSection({ trackId, activityId, type, theme, member = 
         )}
       </div>
       <div className="rounded-theme border border-border bg-surface p-3">
-        <TrackCharts trackId={trackId} type={type} onHover={setMarker} />
+        <TrackCharts trackId={trackId} type={type} onHover={setMarker} member={member} />
       </div>
       {lightbox !== null && photos.length > 0 && <Lightbox photos={photos} index={lightbox} onClose={() => setLightbox(null)} onNavigate={setLightbox} />}
     </section>

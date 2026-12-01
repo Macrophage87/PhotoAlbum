@@ -1,8 +1,22 @@
+# Every container keeps at most 5 log files of 20 MB (100 MB each); Docker's default keeps every line it ever printed
+# until the container is recreated, on the same disk as Postgres.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+# Image names carry the Compose project (the checkout's folder name, lower case), so staging's build and live's are
+# never the same image: a plain `docker compose up -d` in one folder can only start that folder's own build.
+# APP_IMAGE_TAG is `current` for what runs; deploy/update.sh builds the next release as `next` and keeps the one
+# before as `previous`, to roll back to (docs/DEPLOY.md, "How a deploy runs").
 services:
   db:
-    # Postgres 16 with pgvector, for image and text embeddings.
-    image: pgvector/pgvector:pg16
+    # Postgres 16 with pgvector, for image and text embeddings. Pinned by digest so a rebuilt tag upstream never
+    # changes the database under the album unannounced; Dependabot proposes updates (.github/dependabot.yml).
+    image: pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-photoalbum}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-photoalbum}
@@ -16,17 +30,29 @@ services:
       retries: 20
 
   app:
-    image: photoalbum:local
+    image: "${COMPOSE_PROJECT_NAME:?Compose did not say the project name: update Docker Compose to v2.20 or later}-app:${APP_IMAGE_TAG:-current}"
     build:
       context: .
       args:
+        # Recorded in the image's labels, so `docker image inspect` says which commit a build (or a rollback) is.
+        GIT_SHA: ${GIT_SHA:-unknown}
         # Baked into the client bundle at build time; rebuild after changing them in .env.
         NEXT_PUBLIC_TILE_URL: ${NEXT_PUBLIC_TILE_URL:-}
         NEXT_PUBLIC_MAP_STYLE_URL: ${NEXT_PUBLIC_MAP_STYLE_URL:-}
         NEXT_PUBLIC_MAP_GLYPHS_URL: ${NEXT_PUBLIC_MAP_GLYPHS_URL:-}
     restart: unless-stopped
+    logging: *logging
     # Give in-flight photo processing time to finish before Docker kills the container.
     stop_grace_period: 45s
+    # The plain answer: the web server is up and reaches the database. deploy/update.sh waits for it before it
+    # calls a deploy done, and rolls back when it never comes. (`/api/health?ready=1`, the fuller answer, is for the
+    # monitor: deploy/album-check.sh.)
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
     depends_on:
       db:
         condition: service_healthy
@@ -48,10 +74,20 @@ services:
   # Optional: run background jobs in their own container.
   # Set RUN_WORKER=false in .env and start with `docker compose --profile worker up -d`.
   worker:
-    image: photoalbum:local
+    image: "${COMPOSE_PROJECT_NAME:?Compose did not say the project name: update Docker Compose to v2.20 or later}-app:${APP_IMAGE_TAG:-current}"
     profiles: ["worker"]
     restart: unless-stopped
+    logging: *logging
     stop_grace_period: 45s
+    # The worker serves no pages, so the image's own check (a web request to itself) would always fail here. Instead
+    # it asks the app's readiness answer whether the worker has finished a job lately; when the app cannot be asked
+    # it says nothing either way.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://app:3000/api/health?ready=1').then(r=>r.json()).then(j=>process.exit(j&&j.checks&&j.checks.worker&&j.checks.worker.ok===false?1:0)).catch(()=>process.exit(0))"]
+      interval: 5m
+      timeout: 10s
+      start_period: 2m
+      retries: 2
     depends_on:
       db:
         condition: service_healthy
@@ -75,9 +111,10 @@ services:
   # No host ports, internal network only, nothing written to disk or logs. Needs about 2 GB of RAM to itself.
   ml:
     build: ./ml
-    image: photoalbum-ml:local
+    image: "${COMPOSE_PROJECT_NAME:?Compose did not say the project name: update Docker Compose to v2.20 or later}-ml:${APP_IMAGE_TAG:-current}"
     profiles: ["ml"]
     restart: unless-stopped
+    logging: *logging
     environment:
       ML_TOKEN: ${ML_TOKEN:-}
       ML_IDLE_UNLOAD_SECONDS: ${ML_IDLE_UNLOAD_SECONDS:-300}
@@ -90,9 +127,10 @@ services:
 
   # One-time weight download on the default network (the ml service itself has no outbound access).
   ml-init:
-    image: photoalbum-ml:local
+    image: "${COMPOSE_PROJECT_NAME:?Compose did not say the project name: update Docker Compose to v2.20 or later}-ml:${APP_IMAGE_TAG:-current}"
     build: ./ml
     profiles: ["ml-init"]
+    logging: *logging
     environment:
       ML_MODEL_DIR: /models
     volumes:

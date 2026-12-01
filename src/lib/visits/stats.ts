@@ -70,10 +70,10 @@ export async function visitorStats(days = 30): Promise<VisitorStats> {
       WHERE v."at" >= ${since} AND v."refHost" IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 8`,
     db.$queryRaw<MemberCount[]>`
       SELECT u.id, u.name, u.email,
-             count(v.id) FILTER (WHERE v."at" >= ${since})::int AS visits,
-             max(v."at") AS last
-      FROM "User" u LEFT JOIN "Visit" v ON v."userId" = u.id
-      GROUP BY u.id ORDER BY max(v."at") DESC NULLS LAST, u.email`,
+             coalesce(sum(d.visits) FILTER (WHERE d."last" >= ${since}), 0)::int AS visits,
+             max(d."last") AS last
+      FROM "User" u LEFT JOIN "MemberVisitDay" d ON d."userId" = u.id
+      GROUP BY u.id ORDER BY max(d."last") DESC NULLS LAST, u.email`,
     db.visit.findFirst({ orderBy: { at: "asc" }, select: { at: true } }),
   ]);
 

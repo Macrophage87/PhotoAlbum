@@ -104,10 +104,13 @@ old one. Until then, Option 2 mainly means never having to buy a bigger disk.
 
 ## Backups
 
-The nightly `photos-*.tgz` from DEPLOY.md §9 now holds renditions and recent originals only. The originals in S3 are
-protected by S3's own durability and by versioning (30 days to undo a delete), not by that backup. For a copy
-that survives the AWS account itself being lost or compromised, use storage Option 1 (a Glacier Deep Archive copy in
-another region, with deletion locked), pointed at this bucket as well as the disk.
+The photos volume now holds renditions and recent originals only. The originals in S3 are protected by S3's own
+durability and by versioning (30 days to undo a delete), and by storage Option 1, the safety copy
+([SAFETY-COPY.md](SAFETY-COPY.md)), which copies this bucket every night into a locked Glacier Deep Archive copy in
+another region, before it marks anything that left the disk deleted.
+
+Both are in the same AWS account as this bucket and the server, so neither survives the account itself being closed,
+suspended or taken over: for that, keep a copy outside the account ([SECOND-COPY.md](SECOND-COPY.md)).
 
 ## Turning it off again
 
@@ -115,8 +118,10 @@ Set `STORAGE_DRIVER=local` only after bringing every original back to the disk, 
 whose originals it cannot find:
 
 ```bash
-aws s3 sync s3://<bucket>/live/photos/ "$(docker volume inspect photoalbum_photos --format '{{ .Mountpoint }}')/photos/"
-sudo chown -R 1000:1000 "$(docker volume inspect photoalbum_photos --format '{{ .Mountpoint }}')/photos"
+# in the instance's folder; the photos folder the app really mounts (live's volume is photoalbum-live_photos)
+MEDIA=$(docker inspect "$(docker compose ps -q app)" --format '{{range .Mounts}}{{if eq .Destination "/data/photos"}}{{.Source}}{{end}}{{end}}')
+aws s3 sync s3://<bucket>/live/photos/ "$MEDIA/photos/"
+sudo chown -R 1000:1000 "$MEDIA/photos"
 ```
 
 Reading the Glacier Instant Retrieval ones back costs about $0.03 per GB (about $15 for 500 GB), once.

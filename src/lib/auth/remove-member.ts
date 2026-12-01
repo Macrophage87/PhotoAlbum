@@ -130,6 +130,8 @@ async function handOver(member: string, heir: string): Promise<void> {
   await drain(ROW_BATCH, () => db.$executeRaw`WITH picked AS (SELECT id FROM "CollectionItem" WHERE "addedById" = ${member} ORDER BY id LIMIT ${ROW_BATCH} FOR UPDATE) UPDATE "CollectionItem" SET "addedById" = ${heir} FROM picked WHERE "CollectionItem".id = picked.id`);
   // Their visits stay counted, as nobody's — what deleting the account does to them anyway.
   await drain(ROW_BATCH, () => db.$executeRaw`WITH picked AS (SELECT id FROM "Visit" WHERE "userId" = ${member} ORDER BY id LIMIT ${ROW_BATCH} FOR UPDATE) UPDATE "Visit" SET "userId" = NULL FROM picked WHERE "Visit".id = picked.id`);
+  await db.memberVisitDay.deleteMany({ where: { userId: member } });
+  await db.leaveRequest.deleteMany({ where: { userId: member } });
 }
 
 /** Step three. Null when somebody else's run got there first. */

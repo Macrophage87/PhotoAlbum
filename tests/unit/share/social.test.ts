@@ -23,3 +23,14 @@ describe("facebookShareUrl", () => {
     );
   });
 });
+
+describe("isSecretLink", () => {
+  it("knows a secret link from a public address, so the Facebook button can ask before giving one away", async () => {
+    const { isSecretLink } = await import("@/lib/share/social");
+    expect(isSecretLink("https://album.example.com/share/abc")).toBe(true);
+    expect(isSecretLink("https://album.example.com/share/c/abc")).toBe(true);
+    expect(isSecretLink("https://album.example.com/share/a/abc")).toBe(true);
+    expect(isSecretLink("https://album.example.com/trips/acadia")).toBe(false);
+    expect(isSecretLink("https://album.example.com/collections/share")).toBe(false);
+  });
+});

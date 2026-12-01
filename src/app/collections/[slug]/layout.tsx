@@ -25,7 +25,7 @@ export async function generateMetadata({ params }: LayoutProps<"/collections/[sl
   const isPublic = collection.visibility === "PUBLIC";
   const card = isPublic ? await collectionCard(collection, new URL(`/collections/${slug}`, env().APP_URL).toString()) : null;
   return {
-    title: collection.title,
+    title: { default: collection.title, template: `%s · ${collection.title} · Family Album` },
     robots: isPublic ? undefined : { index: false, follow: false },
     openGraph: card?.openGraph,
     twitter: card?.twitter,
@@ -57,7 +57,7 @@ export default async function CollectionLayout({ params, children }: LayoutProps
     // A member's own, and the family's shortlist: nothing for somebody holding a share link.
     ...(viewer.kind === "user" ? [{ href: `${base}/favorites`, label: "Favorites" }] : []),
     // What the album thinks looks alike is for the family, not for whoever holds a share link.
-    ...(viewer.kind === "user" && mlConfigured() ? [{ href: `${base}/graph`, label: "Graph" }] : []),
+    ...(viewer.kind === "user" && mlConfigured() ? [{ href: `${base}/graph`, label: "Look-alikes" }] : []),
     { href: `${base}/photos`, label: "Photos" },
     { href: `${base}/overview`, label: "Overview" },
     ...(owns ? [{ href: `${base}/settings`, label: "Settings" }] : []),

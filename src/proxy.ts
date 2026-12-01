@@ -5,7 +5,7 @@ import { looksLikeSessionToken, SESSION_COOKIE, SESSION_REFRESH_MS, sessionCooki
 import { envFlag } from "@/lib/env-flag";
 
 /** Paths that always need a member: anonymous requests are bounced to sign-in. Real authorization happens per page/action/route. */
-const PROTECTED = [/^\/upload$/, /^\/admin(\/|$)/, /^\/trips\/new$/, /^\/trips\/[^/]+\/(settings|import|place)$/, /^\/photos(\/|$)/, /^\/collections\/new$/, /^\/collections\/[^/]+\/settings$/, /^\/privacy$/, /^\/review$/, /^\/people(\/|$)/, /^\/graph$/, /^\/favorites$/, /^\/music$/];
+const PROTECTED = [/^\/upload$/, /^\/admin(\/|$)/, /^\/trips\/new$/, /^\/trips\/[^/]+\/(settings|import|place)$/, /^\/photos(\/|$)/, /^\/collections\/new$/, /^\/collections\/[^/]+\/settings$/, /^\/review$/, /^\/people(\/|$)/, /^\/graph$/, /^\/favorites$/, /^\/music$/];
 
 /**
  * The jobs on every page request: the optimistic sign-in redirect for member-only paths, a per-request nonce

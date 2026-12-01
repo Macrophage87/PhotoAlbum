@@ -86,12 +86,23 @@ export function allowSignInRequest(client: string | null, limits: SignInLimits =
   return limits.perClient.allow(client) && limits.perNetwork.allow(clientNetwork(client));
 }
 
+/**
+ * Typing the sign-in code: per client (or the shared bucket), 30 tries every 10 minutes. Each code also allows only
+ * a few wrong tries of its own (src/lib/auth/sign-in-code.ts); this stops one client cycling through many requests.
+ */
+export const signInCodePerClient = new RateLimiter(30, 10 * 60 * 1000);
+
+export function allowSignInCode(client: string | null, limiter: RateLimiter = signInCodePerClient): boolean {
+  return limiter.allow(client ? clientNetwork(client) : "unknown");
+}
+
 let mailCeiling: RateLimiter | undefined;
 /**
  * Every repeat sign-in email the album sends, together, per hour: a guard for the mail provider's quota. Charged when
- * a link is minted and handed back if its email then fails, so checking and charging are one step.
+ * a link that will be mailed is minted and handed back if its email then fails; a placeholder for an address that
+ * may not sign in is only checked against it (see requestMagicLink).
  */
-export function signInMailPerHour(perHour: number): { take(): boolean; giveBack(): void } {
+export function signInMailPerHour(perHour: number): { hasRoom(): boolean; take(): boolean; giveBack(): void } {
   const ceiling = (mailCeiling ??= new RateLimiter(perHour, 60 * 60 * 1000));
-  return { take: () => ceiling.allow("all"), giveBack: () => ceiling.refund("all") };
+  return { hasRoom: () => ceiling.hasRoom("all"), take: () => ceiling.allow("all"), giveBack: () => ceiling.refund("all") };
 }

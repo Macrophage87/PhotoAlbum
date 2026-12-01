@@ -12,7 +12,9 @@ export function CollectionCard({ collection, cover, showVisibility, favourite }:
   const theme = getTheme(collection.themeKey);
   const vis = visibilityLabel[collection.visibility];
   return (
-    <Link href={`/collections/${collection.slug}`} className="group block rounded-theme overflow-hidden border border-border bg-surface shadow-sm hover:shadow-md transition-shadow" style={themeToCssVars(theme)}>
+    // The card is a box with its title's link stretched over the whole of it, and the heart laid above that link rather
+    // than inside it: a button inside a link is read as one long link, and some screen readers never reach the button.
+    <div className="group relative rounded-theme overflow-hidden border border-border bg-surface shadow-sm hover:shadow-md transition-shadow focus-within:ring-2 focus-within:ring-ring" style={themeToCssVars(theme)}>
       <div className="aspect-[4/3] bg-surface-alt relative overflow-hidden">
         {favourite && (
           <span className="absolute top-2 left-2 z-10 rounded-full bg-black/45 backdrop-blur-sm">
@@ -33,13 +35,13 @@ export function CollectionCard({ collection, cover, showVisibility, favourite }:
       </div>
       <div className="p-4">
         <h3 className="font-display text-lg font-semibold leading-tight" style={{ fontFamily: theme.fonts.display }}>
-          {collection.title}
+          <Link href={`/collections/${collection.slug}`} className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none">{collection.title}</Link>
         </h3>
         {collection.description && <p className="text-sm text-muted mt-1 line-clamp-2">{collection.description}</p>}
         <p className="text-xs text-muted mt-2">
           {collection._count.items} item{collection._count.items === 1 ? "" : "s"}
         </p>
       </div>
-    </Link>
+    </div>
   );
 }

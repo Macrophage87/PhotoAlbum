@@ -40,11 +40,35 @@ describe("connecting a phone through the album's own sign-in", () => {
     expect(await db.deviceToken.count()).toBe(1);
   });
 
-  it("is worth nothing to an app that caught the code but does not hold the secret, and is then used up", async () => {
+  it("is worth nothing to an app that caught the code but does not hold the secret, which cannot use it up either", async () => {
     const code = await createPhoneLink(db, userId, challenge);
     expect(await redeemPhoneLink(db, code, generateToken())).toBeNull();
-    expect(await redeemPhoneLink(db, code, verifier)).toBeNull();
+    expect(await redeemPhoneLink(db, code, generateToken())).toBeNull();
     expect(await db.deviceToken.count()).toBe(0);
+    // The member's own app, holding the secret, still finishes; after that the code is gone.
+    expect((await redeemPhoneLink(db, code, verifier))?.userId).toBe(userId);
+    expect(await redeemPhoneLink(db, code, verifier)).toBeNull();
+    expect(await db.deviceToken.count()).toBe(1);
+  });
+
+  it("replaces the earlier line when the same phone's browser connects a phone of the same name again", async () => {
+    const session = hashToken(generateToken());
+    const first = await redeemPhoneLink(db, await createPhoneLink(db, userId, challenge, "Pixel 9", new Date(), session), verifier);
+    const second = await redeemPhoneLink(db, await createPhoneLink(db, userId, challenge, "Pixel 9", new Date(), session), verifier);
+    expect(await readDeviceUser(db, first!.token)).toBeNull();
+    expect((await readDeviceUser(db, second!.token))?.id).toBe(userId);
+    // Another phone from the same browser, or the same name from another browser, is a phone of its own.
+    await redeemPhoneLink(db, await createPhoneLink(db, userId, challenge, "Tablet", new Date(), session), verifier);
+    await redeemPhoneLink(db, await createPhoneLink(db, userId, challenge, "Pixel 9", new Date(), hashToken(generateToken())), verifier);
+    expect(await db.deviceToken.count({ where: { userId } })).toBe(3);
+  });
+
+  it("limits how often one client may try the exchange", async () => {
+    const from = (n: number) => exchange(new Request("http://localhost/api/v1/phone-link", { method: "POST", headers: { "x-forwarded-for": "203.0.113.77" }, body: JSON.stringify({ code: generateToken(), verifier: generateToken(), n }) }));
+    const answers: number[] = [];
+    for (let i = 0; i < 21; i++) answers.push((await from(i)).status);
+    expect(answers.slice(0, 20).every((s) => s === 400)).toBe(true);
+    expect(answers[20]).toBe(429);
   });
 
   it("stops working after ten minutes", async () => {

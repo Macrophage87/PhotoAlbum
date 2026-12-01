@@ -14,7 +14,9 @@ export function TripCard({ trip, cover, showVisibility, favourite }: { trip: Tri
   const theme = getTheme(trip.themeKey);
   const vis = visibilityLabel[trip.visibility];
   return (
-    <Link href={`/trips/${trip.slug}`} className="group block rounded-theme overflow-hidden border border-border bg-surface shadow-sm hover:shadow-md transition-shadow" style={themeToCssVars(theme)}>
+    // The card is a box with its title's link stretched over the whole of it, and the heart laid above that link rather
+    // than inside it: a button inside a link is read as one long link, and some screen readers never reach the button.
+    <div className="group relative rounded-theme overflow-hidden border border-border bg-surface shadow-sm hover:shadow-md transition-shadow focus-within:ring-2 focus-within:ring-ring" style={themeToCssVars(theme)}>
       <div className="aspect-[4/3] bg-surface-alt relative overflow-hidden">
         {cover ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -23,7 +25,7 @@ export function TripCard({ trip, cover, showVisibility, favourite }: { trip: Tri
           <div className="w-full h-full" style={{ background: `linear-gradient(135deg, ${theme.palette.primary}, ${theme.palette.accent})` }} />
         )}
         {favourite && (
-          <span className="absolute top-2 left-2 rounded-full bg-black/45 backdrop-blur-sm">
+          <span className="absolute top-2 left-2 z-10 rounded-full bg-black/45 backdrop-blur-sm">
             <FavouriteButton kind="trip" id={trip.id} initial={favourite} dark size="sm" />
           </span>
         )}
@@ -35,13 +37,13 @@ export function TripCard({ trip, cover, showVisibility, favourite }: { trip: Tri
       </div>
       <div className="p-4">
         <h3 className="font-display text-lg font-semibold leading-tight" style={{ fontFamily: theme.fonts.display }}>
-          {trip.title}
+          <Link href={`/trips/${trip.slug}`} className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none">{trip.title}</Link>
         </h3>
         <p className="text-sm text-muted mt-1">{formatDayRange(dateColumnToDay(trip.startDate), dateColumnToDay(trip.endDate))}</p>
         <p className="text-xs text-muted mt-2">
           {trip._count.photos} photo{trip._count.photos === 1 ? "" : "s"} · {trip._count.activities} activit{trip._count.activities === 1 ? "y" : "ies"}
         </p>
       </div>
-    </Link>
+    </div>
   );
 }

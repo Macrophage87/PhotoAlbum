@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: LayoutProps<"/share/c/[token]
   if (!collection) return { title: "Shared collection", robots: { index: false, follow: false } };
   // The cover image URL carries the share token so link previews can fetch it without the cookie.
   const card = await collectionCard(collection, new URL(`/share/c/${token}`, env().APP_URL).toString(), token);
-  return { title: collection.title, robots: { index: false, follow: false }, openGraph: card.openGraph, twitter: card.twitter };
+  return { title: { default: collection.title, template: `%s · ${collection.title} · Family Album` }, robots: { index: false, follow: false }, openGraph: card.openGraph, twitter: card.twitter };
 }
 
 /** Read-only collection view for people holding the secret link. Sets a cookie so image requests are authorised. */

@@ -1,3 +1,4 @@
+import { setMemberWeeklyEmail } from "./digest-actions";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { duplicateGroups } from "@/lib/photos/duplicates";
@@ -9,6 +10,8 @@ import { AppShell, Container } from "@/components/layout/AppShell";
 import { InviteForm } from "@/components/admin/InviteForm";
 import { Badge, Button, Card, ConfirmSubmitButton } from "@/components/ui";
 import { finishDeletingTrip, removeMember, revokeInvite, setAlbumNameCheck, setRole } from "./actions";
+import { MemberSignIns } from "./MemberSignIns";
+import { linkKeyFromDatabase } from "@/lib/security/link-key";
 import { NameCheckChoice } from "@/components/people/NameCheckChoice";
 import { setMemberName } from "@/app/account/actions";
 import { AnnotationAdmin } from "@/components/annotation/AnnotationAdmin";
@@ -32,6 +35,10 @@ import { OrphanFoldersAdmin } from "@/components/admin/OrphanFoldersAdmin";
 import { StorageIdentityNotice } from "@/components/admin/StorageIdentityNotice";
 import { HEARTBEAT_STALE_MS, installIdentity, rebindBlockedUntil, utcStamp } from "@/lib/storage/identity";
 import { QUARANTINE_KEEP_MS, quarantineContents } from "@/lib/storage/sweep";
+import { PrivatePlacesAdmin } from "@/components/admin/PrivatePlacesAdmin";
+import { listPrivatePlaces } from "@/lib/privacy/manage";
+import { LeaveRequestsAdmin } from "@/components/admin/LeaveRequestsAdmin";
+import { leaveRequests } from "@/lib/account/leave";
 
 export const metadata = { title: "Admin" };
 
@@ -106,6 +113,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   const nameCheckBy = nameCheck?.nameCheckSetById ? members.find((m) => m.id === nameCheck.nameCheckSetById) : null;
   const unavailable = await db.photo.findMany({ where: { kind: "EXTERNAL_VIDEO", externalStatus: "UNAVAILABLE" }, orderBy: { externalCheckedAt: "desc" }, select: { id: true, title: true, externalUrl: true, externalCheckedAt: true } });
 
+  const leaving = await leaveRequests();
   return (
     <AppShell viewer={viewer}>
       <Container className="py-10 max-w-4xl space-y-10">
@@ -143,6 +151,18 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
 
         <section id="visitors" className="scroll-mt-4">
           <VisitorStats stats={visits} enabled={env().VISITOR_STATS_ENABLED} retentionDays={env().VISITOR_STATS_RETENTION_DAYS} />
+        </section>
+
+        {leaving.length > 0 && (
+          <section id="leaving" className="scroll-mt-4">
+            <h2 className="font-display text-xl font-semibold mb-3">Requests to leave</h2>
+            <LeaveRequestsAdmin requests={leaving} />
+          </section>
+        )}
+
+        <section id="private-places" className="scroll-mt-4">
+          <h2 className="font-display text-xl font-semibold mb-1">Hide the area around home from visitors</h2>
+          <PrivatePlacesAdmin places={await listPrivatePlaces()} />
         </section>
 
         <section>
@@ -325,6 +345,11 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
 
         <section>
           <h2 className="font-display text-xl font-semibold mb-3">Members</h2>
+          {linkKeyFromDatabase() && process.env.NODE_ENV === "production" && (
+            <p className="mb-3 rounded-theme border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="link-key-unset">
+              Television and unsubscribe links are signed with a key kept in the database. Set LINK_SIGNING_KEY on the server (see the deployment guide) so a copy of the database cannot be used to open private photos.
+            </p>
+          )}
           <Card className="divide-y divide-border">
             {members.map((m) => (
               <div key={m.id} className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
@@ -336,9 +361,16 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
                     {m.removingAt && <Badge tone="neutral">Being removed</Badge>}
                   </div>
                   <div className="text-muted truncate">
-                    {m.email} · {m._count.photos} photo{m._count.photos === 1 ? "" : "s"} · {m._count.trips} trip{m._count.trips === 1 ? "" : "s"}
+                    {m.email} · {m._count.photos} photo{m._count.photos === 1 ? "" : "s"} · {m._count.trips} trip{m._count.trips === 1 ? "" : "s"} · weekly email {m.weeklyDigest ? "on" : "off"}
                   </div>
                 </div>
+                {!m.removingAt && (
+                  <form action={setMemberWeeklyEmail.bind(null, m.id, !m.weeklyDigest)}>
+                    <Button type="submit" variant="secondary" size="sm" aria-label={`${m.weeklyDigest ? "Turn off" : "Turn on"} the weekly email for ${m.name ?? m.email}`}>
+                      {m.weeklyDigest ? "Turn off weekly email" : "Turn on weekly email"}
+                    </Button>
+                  </form>
+                )}
                 <form action={setMemberName.bind(null, m.id)} className="flex items-center gap-1">
                   <input name="name" defaultValue={m.name ?? ""} placeholder="Name" aria-label={`Name for ${m.email}`} maxLength={80} className="h-8 w-36 rounded-theme border border-border px-2 text-sm" />
                   <Button type="submit" variant="secondary" size="sm">Save</Button>
@@ -356,6 +388,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
                     </form>
                   </div>
                 )}
+                {!m.removingAt && <MemberSignIns userId={m.id} label={m.name || m.email} isMe={m.id === me.id} />}
               </div>
             ))}
           </Card>

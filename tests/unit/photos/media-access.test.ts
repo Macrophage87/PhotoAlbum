@@ -37,4 +37,14 @@ describe("cache headers", () => {
     expect(mediaCacheControl({ trip: linkTrip, collections: [] }, true)).not.toContain("immutable");
     expect(mediaCacheControl({ trip: null, collections: [] }, false)).toContain("must-revalidate");
   });
+
+  it("never lets anybody keep a public item for long, since its trip may be made private later", () => {
+    const pub = mediaCacheControl({ trip: { id: "t", visibility: "PUBLIC", shareToken: null }, collections: [] }, true);
+    expect(pub).not.toContain("immutable");
+    expect(pub).not.toContain("31536000");
+    const maxAge = Number(/max-age=(\d+)/.exec(pub)?.[1]);
+    const shared = Number(/s-maxage=(\d+)/.exec(pub)?.[1]);
+    expect(maxAge).toBeLessThanOrEqual(3600);
+    expect(shared).toBeLessThanOrEqual(300);
+  });
 });
