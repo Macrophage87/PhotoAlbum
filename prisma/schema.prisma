@@ -1229,3 +1229,16 @@ model PrivatePlace {
   /// The admin who added it; kept as a plain id so removing that member leaves the place standing.
   createdById String?
 }
+
+/// How many pages one member opened on one day, and when they last did: all the Admin page's "Members" list shows,
+/// kept apart from `Visit` so that no row says which photograph, trip or collection a named relative looked at
+/// (src/lib/visits/record.ts). Gone with the visits after the retention window, and with the member.
+model MemberVisitDay {
+  userId String
+  day    DateTime @db.Date
+  visits Int      @default(0)
+  last   DateTime
+
+  @@id([userId, day])
+  @@index([day])
+}

@@ -272,3 +272,19 @@ describe("the chart and the words around it", () => {
     expect(barLabel("2026-03-09")).toBe("Mar 9");
   });
 });
+
+describe("a member's visits", () => {
+  it("are counted for the Admin page without a record of what the member looked at", async () => {
+    await resetTestDb();
+    const me = (await db.user.create({ data: { email: "me@example.com", role: "ADMIN" } })).id;
+    await db.trip.create({ data: { slug: "acadia", title: "Acadia", startDate: new Date("2025-08-10"), endDate: new Date("2025-08-16"), createdById: me, visibility: "PUBLIC" } });
+    await recordVisit(note("/trips/acadia", { userId: me }));
+    await recordVisit(note("/trips/acadia/map", { userId: me }));
+    expect(await db.visit.count()).toBe(2);
+    expect(await db.visit.count({ where: { userId: { not: null } } })).toBe(0);
+    const stats = await visitorStats(30);
+    expect(stats.members.find((m) => m.id === me)).toMatchObject({ visits: 2 });
+    expect(stats.members.find((m) => m.id === me)?.last).not.toBeNull();
+    expect(stats.byKind.find((k) => k.kind === "MEMBER")).toMatchObject({ visits: 2 });
+  });
+});

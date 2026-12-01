@@ -8,6 +8,7 @@ export async function resetTestDb(): Promise<void> {
   await db.forgetLeftover.deleteMany();
   await db.forgottenName.deleteMany();
   await db.visit.deleteMany();
+  await db.memberVisitDay.deleteMany();
   await db.visitSalt.deleteMany();
   await db.mediaSimilarity.deleteMany();
   await db.animalDetection.deleteMany();
