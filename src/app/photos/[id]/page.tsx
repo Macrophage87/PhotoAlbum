@@ -37,7 +37,7 @@ import { getTheme } from "@/themes";
 import { linkedPhotos } from "@/lib/photos/links";
 import { linkPhotos, unlinkPhotos } from "@/app/photos/link-actions";
 import { collectionsForPhoto } from "@/lib/collections/queries";
-import { uploaderLabel } from "@/components/photos/toGrid";
+import { altFor, uploaderLabel } from "@/components/photos/toGrid";
 import { YouTubeEmbed } from "@/components/videos/YouTubeEmbed";
 import { updateExternalVideo } from "@/app/videos/actions";
 import { Input } from "@/components/ui";
@@ -98,6 +98,8 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
   const cover = setAsCover.bind(null, id);
   const shift = shiftPhotoTimezone.bind(null, id);
   const isCover = photo.trip?.coverPhotoId === photo.id;
+  // What a screen reader hears for the picture: never its file's name (see `altFor`). This page is members only.
+  const alt = altFor(photo, true);
   // The standing rule: an item is changed by whoever uploaded it, and by admins. Everyone else in the family reads
   // the same page without the controls — the details are shared, the account of them belongs to the person who gave it.
   const mine = canEditMedia(me, photo);
@@ -160,7 +162,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
                     format={photo.scanFormat}
                     posterUrl={photo.renditions ? photoUrl(photo, "medium") : null}
                     canPoster={mine}
-                    alt={photo.caption ?? photo.originalName}
+                    alt={alt}
                     className="w-full min-h-80"
                   />
                   <p className="text-sm text-muted">
@@ -178,7 +180,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
               <div className="space-y-2">
                 <PanoramaView
                   src={photoUrl(photo, "pano")}
-                  alt={photo.caption ?? photo.originalName}
+                  alt={alt}
                   wrap={photo.panoProjection === "EQUIRECTANGULAR_360"}
                   axis={(photo.width ?? 0) >= (photo.height ?? 0) ? "horizontal" : "vertical"}
                   className="h-[38vh] min-h-56 w-full rounded-theme bg-surface-alt"
@@ -196,7 +198,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
               <PhotoTagger
                 photoId={photo.id}
                 src={photoUrl(photo, "medium")}
-                alt={photo.caption ?? photo.originalName}
+                alt={alt}
                 canEdit={mine}
                 people={people}
                 tags={faces

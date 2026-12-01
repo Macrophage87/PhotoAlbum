@@ -2,7 +2,7 @@ import type { PhotoCard } from "@/lib/photos/queries";
 import type { FavouriteState } from "@/lib/favourites/queries";
 import { fullSizeUrl, photoUrl } from "@/lib/photos/urls";
 import type { GridPhoto } from "./PhotoGrid";
-import { readableTitle } from "@/lib/photos/readable-text";
+import { readableDescription, readableTitle, type TextFields } from "@/lib/photos/readable-text";
 import { canEditMedia } from "@/lib/auth/ownership";
 import type { ViewerUser } from "@/lib/auth/viewer";
 import { formatDay } from "@/lib/time/format";
@@ -28,10 +28,32 @@ const KIND_WORD: Record<string, string> = { PHOTO: "Photo", VIDEO: "Video", EXTE
  * family's — phones and people write names, places and dates into it — so a stranger's screen reader hears what the
  * item is and, where the album knows it, the day it was taken.
  */
-export function outsiderAlt(p: { kind: string; takenAt: Date | null; tzOffsetMin: number | null; trip?: { timezone: string } | null }): string {
+export function outsiderAlt(p: { kind: string; takenAt: Date | null; tzOffsetMin: number | null; trip?: { timezone: string } | null; placeName?: string | null }): string {
   const what = KIND_WORD[p.kind] ?? "Photo";
   const day = takenDay(p);
-  return day ? `${what} taken ${formatDay(day, "long")}` : what;
+  const at = p.placeName?.trim() ? ` at ${p.placeName.trim()}` : "";
+  return day ? `${what} taken ${formatDay(day, "long")}${at}` : `${what}${at}`;
+}
+
+/** The first sentence of a description, short enough to be heard before the next tile: alt text, not the whole story. */
+export function firstSentence(text: string | null | undefined, max = 160): string | null {
+  const t = text?.trim().replace(/\s+/g, " ");
+  if (!t) return null;
+  const end = t.search(/[.!?](\s|$)/);
+  const one = end >= 0 ? t.slice(0, end + 1) : t;
+  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}\u2026` : one;
+}
+
+export type AltSource = Pick<TextFields, "title" | "membersTitle" | "caption" | "context" | "annotation" | "annotationMembersOnly"> & Parameters<typeof outsiderAlt>[0];
+
+/**
+ * What a screen reader hears for an item, everywhere it is shown: its caption, else its title, else the first
+ * sentence of the description this viewer may read (the helper's, or for members their notes), else what it is, when
+ * and where. Never the file's own name: to a member it is "IMG underscore 2024…", and to anybody else it is the
+ * family's, since phones and people write names into it.
+ */
+export function altFor(p: AltSource, member: boolean): string {
+  return p.caption?.trim() || readableTitle(p, member) || firstSentence(readableDescription(p, member)) || outsiderAlt(p);
 }
 
 /** The day it was taken where it was taken (see `photoDay`): its own offset, else its trip's zone, else UTC. */
@@ -74,7 +96,7 @@ export function toGridPhoto(p: PhotoCard, badge?: string | null, viewer: Pick<Vi
     // A panorama carries the long rendition it is panned across, so a tile and the lightbox can both show it whole.
     panorama: p.panorama ? { projection: p.panoProjection, panoUrl: photoUrl(p, "pano") } : null,
     caption: p.caption,
-    alt: p.caption ?? title ?? (member ? p.originalName : outsiderAlt(p)),
+    alt: altFor(p, member),
     badge: badge ?? (p.gpsSource === "TRACK" ? "from track" : null),
     // The day only, worked out here: the trip's zone stays on the server, and the tile needs nothing finer.
     takenDay: takenDay(p),
