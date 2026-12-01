@@ -516,7 +516,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             WordsAndButton(
                                 listOfNotNull(filter.words.takeIf { it.isNotBlank() }?.let { "Looking for “$it”." }, Exploring.filterLine(filter, choices).takeIf { it.isNotEmpty() }).joinToString(" "),
                             ) { m ->
-                                OutlinedButton(modifier = m.semantics { contentDescription = "Clear, and show all photos" }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), onClick = { typed = ""; filter = BrowseFilter() }) { Text("Clear") }
+                                OutlinedButton(modifier = m, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), onClick = { typed = ""; filter = BrowseFilter() }) { Text("Clear") }
                             }
                         }
                         if (kind == ExploreKind.UNASSIGNED && all.isNotEmpty()) {
