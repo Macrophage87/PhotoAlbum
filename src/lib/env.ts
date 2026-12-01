@@ -75,6 +75,10 @@ const schema = z.object({
   TOKEN_ENCRYPTION_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
   // The secret forgotten names are hashed under (32 random bytes, base64). Back it up with the environment, not the database.
   FORGET_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
+  // The secret cast links and unsubscribe links are signed with (src/lib/security/link-key.ts), and the one it replaced
+  // while rotating. At least 32 characters: `openssl rand -base64 32`. Unset, the album uses a key kept in the database.
+  LINK_SIGNING_KEY: z.string().optional().transform((v) => (v ? v : undefined)).refine((v) => !v || v.length >= 32, { message: "LINK_SIGNING_KEY must be at least 32 characters (openssl rand -base64 32)" }),
+  LINK_SIGNING_KEY_PREVIOUS: z.string().optional().transform((v) => (v ? v : undefined)),
   GOOGLE_ACCOUNTS_URL: urlWithDefault("https://accounts.google.com"),
   GOOGLE_OAUTH_BASE_URL: urlWithDefault("https://oauth2.googleapis.com"),
   GOOGLE_PHOTOS_API_URL: urlWithDefault("https://photospicker.googleapis.com/v1"),

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { formKey } from "@/lib/notes/token";
+import { linkSigningKeys } from "@/lib/security/link-key";
 
 /**
  * A television shown the album's slideshow from the phone app fetches each picture itself, and it has no way to
@@ -10,11 +10,19 @@ import { formKey } from "@/lib/notes/token";
  */
 export const CAST_LINK_MS = 6 * 60 * 60 * 1000;
 
-let cachedKey: Buffer | undefined;
+let cachedKeys: Buffer[] | undefined;
 
-/** Its own key, made from the install's signing key, so a cast link and a note form's token can never stand in for each other. */
+/**
+ * Its own keys, made from the album's link-signing keys (src/lib/security/link-key.ts), so a cast link and any
+ * other signed token can never stand in for each other. The first signs; any of them is accepted, for a rotation.
+ */
+export async function castKeys(): Promise<Buffer[]> {
+  return (cachedKeys ??= (await linkSigningKeys()).map((k) => createHmac("sha256", k).update("cast-link:v1").digest()));
+}
+
+/** The key new cast links are signed with. */
 export async function castKey(): Promise<Buffer> {
-  return (cachedKey ??= createHmac("sha256", await formKey()).update("cast-link:v1").digest());
+  return (await castKeys())[0]!;
 }
 
 function sign(key: Buffer, photoId: string, expiresAt: number): string {
@@ -50,5 +58,5 @@ export async function castVideoUrl(photo: { id: string; imageVersion: number }, 
 }
 
 export async function castLinkGood(photoId: string, token: unknown, now = Date.now()): Promise<boolean> {
-  return readCastLink(await castKey(), photoId, token, now);
+  return (await castKeys()).some((key) => readCastLink(key, photoId, token, now));
 }
