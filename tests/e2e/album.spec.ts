@@ -794,7 +794,7 @@ test("exposure warnings fire when widening and when lowering, and bulk actions a
   dialogText = "";
   page.once("dialog", (d) => { dialogText = d.message(); void d.accept(); });
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("added to the collection");
+  await expect(page.getByRole("status")).toContainText("1 photo added to Best of 2025.");
   expect(dialogText).toContain("only family members could see");
   await page.getByRole("button", { name: "Select photos" }).click();
   await page.locator("li button").first().click();
@@ -1343,8 +1343,9 @@ test("a member connects Google Photos, picks items on Google's page, gets them o
   const picker = page.getByTestId("google-picker");
   await expect(picker.getByRole("button", { name: "Pick from Google Photos" })).toBeVisible();
   await page.waitForLoadState("networkidle");
-  await picker.getByRole("button", { name: "Pick from Google Photos" }).click();
-  const [popup] = await Promise.all([context.waitForEvent("page"), picker.getByRole("link", { name: "Open Google Photos" }).click()]);
+  // The one press opens Google's page in a tab of its own. Waiting for that tab, rather than pressing "Open Google
+  // Photos again" after it, avoids a race: the stand-in page picks on sight, so the link can be gone before the click.
+  const [popup] = await Promise.all([context.waitForEvent("page"), picker.getByRole("button", { name: "Pick from Google Photos" }).click()]);
   await expect(popup.getByText("Mock Google Photos picker")).toBeVisible();
   await popup.close();
   // The "Copying 3 items" line can be skipped entirely when the copies are quick (the picker moves on to the review
@@ -1361,8 +1362,8 @@ test("a member connects Google Photos, picks items on Google's page, gets them o
   // Picking the same items again imports nothing.
   await page.goto("/upload");
   await page.waitForLoadState("networkidle");
-  await picker.getByRole("button", { name: "Pick from Google Photos" }).click();
-  const [popup2] = await Promise.all([context.waitForEvent("page"), picker.getByRole("link", { name: "Open Google Photos" }).click()]);
+  const [popup2] = await Promise.all([context.waitForEvent("page"), picker.getByRole("button", { name: "Pick from Google Photos" }).click()]);
+  await expect(popup2.getByText("Mock Google Photos picker")).toBeVisible();
   await popup2.close();
   await expect(picker.getByRole("alert")).toContainText("already in the album", { timeout: 30_000 });
   expect((await withDb((c) => c.query(`SELECT count(*)::int AS n FROM "Photo" WHERE "sourceKind" = 'GOOGLE_PICKER'`))).rows[0].n).toBe(3);
@@ -1407,7 +1408,11 @@ test("a pet tagged on a spotted animal is proposed on the next look-alike and co
   const info = dialog.getByTestId("lightbox-info");
   await expect(info.getByTestId("lightbox-edit")).toHaveAttribute("href", `/photos/${first.rows[0].id}`);
   await expect(info.getByText(`Uploaded by ${ADMIN_LABEL}`)).toBeVisible();
-  await expect(dialog.locator(`a[href*='/api/photos/${first.rows[0].id}/original']`)).toBeVisible();
+  // Full size opens the photo; Download and Download original save it (the viewer offers all three).
+  await expect(dialog.getByRole("link", { name: "Full size" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Full size" })).toHaveAttribute("href", new RegExp(`^/api/photos/${first.rows[0].id}/original\\?v=\\d+$`));
+  await expect(dialog.getByRole("link", { name: "Download", exact: true })).toHaveAttribute("href", new RegExp(`^/api/photos/${first.rows[0].id}/original\\?v=\\d+&download=1$`));
+  await expect(dialog.getByRole("link", { name: "Download original" })).toHaveAttribute("href", new RegExp(`^/api/photos/${first.rows[0].id}/original\\?v=\\d+&file=1&download=1$`));
   await info.getByRole("button", { name: "Change date" }).click();
   await info.getByLabel("Date taken").fill("2019-07-04T10:30");
   await info.getByRole("button", { name: "Save date" }).click();
@@ -3618,7 +3623,8 @@ test("the activities list, the photos grids and the trips list can each be put i
     await page.getByTestId("trips-order-oldest").click();
     await expect(page).toHaveURL(/order=oldest/);
     const earliest = (await withDb((c) => c.query(`SELECT title FROM "Trip" ORDER BY "startDate" ASC, id ASC LIMIT 1`))).rows[0].title as string;
-    await expect(page.locator("a[href^='/trips/'] h3").first()).toHaveText(earliest);
+    // A card's title is a heading holding the card's link (the link is stretched over the card, the heart beside it).
+    await expect(page.locator("h3 > a[href^='/trips/']").first()).toHaveText(earliest);
   } finally {
     await withDb((c) => c.query(`DELETE FROM "Activity" WHERE id = $1`, [extra]));
   }

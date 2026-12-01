@@ -33,7 +33,7 @@ export function SearchResults({ results, member }: { results: SearchResult[]; me
             </button>
             <div className="min-w-0 flex-1 text-sm">
               <p className="font-medium truncate">{r.title ?? r.caption ?? r.alt}</p>
-              <p className="text-muted mt-0.5"><Snippet text={r.snippet} /></p>
+              {r.snippet && <p className="text-muted mt-0.5"><Snippet text={r.snippet} /></p>}
               <p className="text-xs text-muted mt-1 flex flex-wrap gap-x-2">
                 {r.tripSlug && <Link href={`/trips/${r.tripSlug}`} className="hover:underline">{r.tripTitle}</Link>}
                 {r.when && <span>{r.when}</span>}

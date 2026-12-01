@@ -147,7 +147,7 @@ export async function searchMediaWithStatus(viewer: Viewer, params: SearchParams
       ? Prisma.sql`(${column} @@ query OR (p."textEmbedding" IS NOT NULL AND 1 - (p."textEmbedding" <=> ${vectorLiteral(queryVec)}::vector) >= ${SEMANTIC_FLOOR}))`
       : Prisma.sql`${column} @@ query`;
   const rank = q ? Prisma.sql`ts_rank_cd(${column}, query)` : Prisma.sql`0::float4`;
-  const snippet = q ? Prisma.sql`ts_headline('english', ${text.snippetSource}, query, 'MaxWords=18, MinWords=6, StartSel=[[, StopSel=]], MaxFragments=1')` : Prisma.sql`NULL::text`;
+  const snippet = q ? Prisma.sql`ts_headline('english', ${text.snippetSource}, query, 'MaxWords=18, MinWords=6, StartSel=[[, StopSel=]], MaxFragments=1')` : Prisma.sql`''::text`; // no words, nothing to quote: an empty snippet, never NULL (the type and its readers expect a string)
   const rows = await db.$queryRaw<(SearchHit & { similarity: number | null })[]>`
     SELECT p.id, p.kind, p.status, p.caption, ${text.title} AS title, p."originalName", p."externalId", p."externalStatus", p."durationS", p.width, p.height,
            p."takenAt", p."tzOffsetMin", p."updatedAt", p."imageVersion", p."gpsSource",
