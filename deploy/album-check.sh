@@ -104,7 +104,9 @@ fi
 # safety copy
 if [ "${SAFETY_COPY_CHECK:-on}" != off ]; then
   SC_CONFIG="${SAFETY_COPY_CONFIG:-/etc/photoalbum-safety-copy.env}"
+  # shellcheck disable=SC1090 # the safety copy's own settings file
   SC_PREFIX=$( (set -a; [ -f "$SC_CONFIG" ] && . "$SC_CONFIG"; echo "${SAFETY_COPY_PREFIX:-$(basename "$APP_DIR")}") 2>/dev/null)
+  # shellcheck disable=SC1090
   SC_PING=$( (set -a; [ -f "$SC_CONFIG" ] && . "$SC_CONFIG"; echo "${SAFETY_COPY_PING_URL:-}") 2>/dev/null)
   RECEIPT="${SAFETY_COPY_STATE_DIR:-/var/lib/photoalbum-safety-copy}/$SC_PREFIX/last-success.json"
   if [ ! -f "$RECEIPT" ]; then
