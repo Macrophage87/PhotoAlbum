@@ -11,6 +11,7 @@ import { editableTrip, type EditableTrip } from "@/lib/arrange/trip";
 import { localDayInZone, photoDay } from "@/lib/time/local-day";
 import { guessMayFileOn } from "@/lib/photos/assign";
 import { describeWhat, shiftDay } from "./mismatch";
+import { forgetWrongTripSummary } from "./mismatch-summary";
 
 /**
  * Putting right a day (or an activity) filed on the wrong trip, in one step, and taking that back; or saying it
@@ -151,6 +152,7 @@ export async function moveMismatch(user: Editor, slug: string, key: string, targ
   if (p.trackIds.length) await requestGeotag(source.id);
   if (target) await rejudgeFromAction({ tripId: target.id });
   else if (goingIds.length && (await anyRelaxedRelease())) await rejudgeFromAction({ recheck: {} });
+  forgetWrongTripSummary();
   const undo = goingIds.length || p.activityIds.length || p.trackIds.length
     ? remember({
         userId: user.id,
@@ -172,6 +174,7 @@ export async function keepOnTrip(user: Editor, slug: string, key: string): Promi
   const trip = await editableTrip(user, slug);
   if (trip.wrongTripKept.includes(key)) return;
   await db.trip.update({ where: { id: trip.id }, data: { wrongTripKept: { push: key } } });
+  forgetWrongTripSummary();
 }
 
 /*
@@ -228,5 +231,6 @@ export async function undoMismatchMove(user: Editor, token: string): Promise<{ b
   await requestGeotag(from.id);
   if (note.to) await requestGeotag(note.to);
   await rejudgeFromAction({ tripId: from.id });
+  forgetWrongTripSummary();
   return { back, slug: from.slug };
 }
