@@ -43,6 +43,14 @@ where the album finds them under either storage driver. Each original copied thi
 
 What is **not** in it: `.env`, and with it `FORGET_KEY`. Keep those where DEPLOY.md says, apart from the album.
 
+## Telling the family
+
+The album cannot see the nightly job, so once it is set up add `SAFETY_COPY_ENABLED=true` to the album's `.env` and
+restart. The Privacy page then says that photos and the database are copied to Amazon, and that something deleted
+stays in the copy for up to 180 days (a database dump, which holds names, email addresses and face data, up to 270)
+and that nobody can shorten that. If you deploy the stack with other `KeepDeletedDays` or `DatabaseDumpDays`, change
+the numbers at the top of `src/app/privacy/page.tsx` to match.
+
 ## What it costs
 
 Approximate US list prices for a 500 GB album of about 125,000 photos (a 4 MB phone photo, with its two web copies,

@@ -1,6 +1,8 @@
+import Link from "next/link";
 import { env } from "@/lib/env";
+import { envFlag } from "@/lib/env-flag";
 import { inboxDir } from "@/lib/takeout/inbox";
-import { getViewer, requireUser } from "@/lib/auth/viewer";
+import { getViewer } from "@/lib/auth/viewer";
 import { AppShell, Container } from "@/components/layout/AppShell";
 import { Card } from "@/components/ui";
 import { annotationGates } from "@/lib/annotation/eligibility";
@@ -9,161 +11,232 @@ import { faceGates } from "@/lib/people/gates";
 import { petGates } from "@/lib/pets/gates";
 import { faceCounts } from "@/lib/people/queries";
 import { originOf, DEFAULT_TILE_ORIGIN, DEFAULT_GLYPH_ORIGIN } from "@/lib/security/csp";
+import { CAST_LINK_MS } from "@/lib/cast/link";
+import { KEEP_DAYS as NOTE_KEEP_DAYS } from "@/lib/notes/notes";
+import { DEFAULT_PRIVATE_RADIUS_M, TRACK_END_TRIM_M } from "@/lib/privacy/visitors";
 
 export const metadata = { title: "Privacy", robots: { index: false, follow: false } };
 
-type Flow = { name: string; what: string; when: string; off: string; enabled: boolean };
+/**
+ * How long the safety copy keeps things, as infra/aws/safety-copy/safety-copy.yaml sets them by default
+ * (KeepDeletedDays, and DatabaseDumpDays plus KeepDeletedDays for a database dump). Kept here as words for the
+ * family; if the stack is deployed with other numbers, change these with it.
+ */
+const SAFETY_DELETED_DAYS = 180;
+const SAFETY_DUMP_DAYS = 90 + 180;
+/** How many days the local nightly dumps are kept (docs/DEPLOY.md §9). */
+const LOCAL_BACKUP_DAYS = 14;
 
 /**
- * Members-only page listing every way data leaves this server, which switch controls it, and what is kept.
- * Each phase that adds an outbound flow extends this list in the same commit.
+ * One way something leaves the album: in plain words for the family (`what`, `when`), and the switch for the person
+ * who runs it (`operator`), which is shown only in the collapsed section at the foot of the page.
+ */
+type Flow = { name: string; what: string; when: string; operator: string; enabled: boolean };
+
+/**
+ * The album's privacy statement: who can see what, what leaves the server, what is kept and for how long.
+ *
+ * Anybody may read it, signed in or not: a visitor on a shared link, somebody sending the family a note, and the
+ * app stores (which want a privacy statement that opens without signing in). A member is also told which switches
+ * are on and how much face data is stored; anybody else reads the same page without those live details.
+ *
+ * Written for the family first: a short summary at normal size, then the detail, and the operator's switches
+ * (environment variables and the like) folded away at the foot. Each change that adds a way for something to leave
+ * the album extends `flows` in the same commit.
  */
 export default async function PrivacyPage() {
-  await requireUser("/privacy");
   const viewer = await getViewer();
+  const member = viewer.kind === "user";
   const e = env();
   const gates = await annotationGates();
   const fg = await faceGates();
-  const fc = await faceCounts(fg.retentionDays);
+  const fc = member ? await faceCounts(fg.retentionDays) : null;
+  const tiered = e.STORAGE_DRIVER === "tiered";
+  // The nightly safety copy runs on the server outside the album; the operator says it is on (docs/SAFETY-COPY.md).
+  const safetyCopy = envFlag(process.env.SAFETY_COPY_ENABLED);
+  const castHours = Math.round(CAST_LINK_MS / 3_600_000);
   // The map provider's host names as this album is set up, the same ones the browser is allowed to reach.
   const hostOf = (origin: string) => origin.replace(/^https?:\/\//, "");
   const mapHosts = [...new Set([originOf(process.env.NEXT_PUBLIC_TILE_URL) ?? DEFAULT_TILE_ORIGIN, originOf(process.env.NEXT_PUBLIC_MAP_STYLE_URL), originOf(process.env.NEXT_PUBLIC_MAP_GLYPHS_URL) ?? DEFAULT_GLYPH_ORIGIN].filter((o): o is string => Boolean(o)).map(hostOf))].join(" and ");
+  const onOff = (on: boolean) => (on ? "on" : "off");
+
   const flows: Flow[] = [
     {
-      name: "AI descriptions (Anthropic)",
-      what: "For each new item after review: the 1600-pixel rendition (three or four frames for a clip), the uploader's notes, caption and title, the date and camera when known, and the trip and collection titles. Never the original file, never face data, and people's names only for confirmed people an admin has agreed may be named (by turning their recognition on, or recording that they agree to be named) and whom the album knows to be adults, from a birthday or an admin's attestation, plus confirmed pet names. Somebody with no birthday on record is treated as a child and never named. The helper is not told the name of anybody who has not agreed to be named, even where it appears in the notes, a caption or a title: it is taken out of what is sent. Nor, ever again, the name of somebody who was forgotten. The helper answers with a short title (used only where the item has none), a caption, description, tags and a search summary. An item with no location is also asked where it was taken: the helper only answers for public places anyone could name (a landmark, a park, a waterfront, a region), places somewhere private (a house, a garden, a residential street) no closer than the town or city it sits in, never the building or the address, and is told never to work a location out from a house number, a plate or a uniform; its guess is marked as a guess wherever it shows, never replacing a position from the camera, a track, Google or a family member.",
-      when: `Only while both switches are on: the operator flag (${gates.envEnabled ? "on" : "off"}) and an admin's opt-in on the Admin page (${gates.optedInAt ? "on" : "off"}). Items, trips and collections can be opted out individually and are then never sent.`,
-      off: `Turn the opt-in off on the Admin page, or set ANNOTATION_ENABLED=false. Raw responses are kept ${e.ANNOTATION_RAW_RETENTION_DAYS} days for debugging, then purged; they are deleted with the item.`,
+      name: "Map pictures",
+      what: `Maps are drawn from pictures your phone or computer fetches straight from the map provider (${mapHosts}). The provider sees which part of the world is being looked at and your internet address. It is never sent a photo, a trip, a route or a shared link. In a photo's details, a visitor sees the little map only after pressing "Show on a map".`,
+      when: "Whenever a map is on the screen: the map pages, an outing's page, a photo's details, and the TV during a slideshow.",
+      operator: "Point NEXT_PUBLIC_TILE_URL (and NEXT_PUBLIC_MAP_STYLE_URL, NEXT_PUBLIC_MAP_GLYPHS_URL) at a self-hosted tile server to keep this inside.",
+      enabled: true,
+    },
+    {
+      name: "The AI helper (Anthropic)",
+      what: "To write a description so photos can be found by searching, the album sends Anthropic (the company that makes the Claude helper) a web-sized copy of the photo (a few frames of a clip), with its caption, title and notes, the date, the camera, and the trip and collection names. When a member presses \"Describe\" on an outing, a trip or a collection, it sends up to 8 (outing) or 12 (trip or collection) photos together, with their captions and notes, the title and dates, and for an outing its distance, time and climb. It never sends the original file, face data, heart rate, or the name of anybody who has not agreed to be named (or any child). For a photo with no location it may guess the place, but only public places or the town, never a house or an address.",
+      when: "Only while an admin has turned it on. A photo, trip or collection can be kept away from the helper on its own settings.",
+      operator: `Needs both ANNOTATION_ENABLED and the admin's opt-in on the Admin page. The helper's raw answers are kept ${e.ANNOTATION_RAW_RETENTION_DAYS} days for checking, then deleted, and are deleted with the item.`,
       enabled: gates.active,
     },
     {
-      name: "Sign-in and invite email",
-      what: "The recipient's address and a one-time sign-in link.",
-      when: "When a member requests a sign-in link or an admin sends an invite.",
-      off: "Leave SMTP_HOST empty; links are printed to the server log instead.",
-      enabled: Boolean(e.SMTP_HOST),
-    },
-    {
-      name: "Weekly email of what's new",
-      what: "To each member who turned it on: what the rest of the family added that week. Trips and collections that are not family-only are named, with how many photos each gained. Family-only trips and collections are never named: the email only counts what was added to them (for example, \u201c3 new photos in family-only trips and collections\u201d). It shows up to four pictures, and only pictures anyone could already see on the album's public pages; the mail program fetches them from the album, like a link's preview. No family-only picture, title, caption or comment is put in the email.",
-      when: "Once a week, on Sunday morning, and only when something is new.",
-      off: "Each member turns it off on their account page, in the app, or from the link in the email. Leave SMTP_HOST empty and it is printed to the server log instead.",
-      enabled: Boolean(e.SMTP_HOST),
-    },
-    {
-      name: "Map tiles",
-      what: `Your browser, or the phone app, asks the map provider (${mapHosts}) for map pictures and the lettering on them as you move around the map. The request goes straight from your device to the provider, not through the album. The provider learns which part of the world is being looked at and the device's internet address; a browser also tells it this site's address. It never gets a photo, a trip, a route or a share link.`,
-      when: "Whenever a map is open, on the website or in the phone app.",
-      off: "Point NEXT_PUBLIC_TILE_URL at a self-hosted tile server, or avoid the map pages.",
+      name: "Showing photos on a TV (Google Cast)",
+      what: `When a member casts a slideshow from the phone app, the TV loads Google's casting software, so Google learns that the album is being cast. The TV then fetches each picture from the album with a special address that works for ${castHours} hours without signing in, for anybody who has it. Each slide carries its title, place, date and the names of the people in it, and the TV fetches map pictures around each photo's place from the map provider, in order, from your home's internet address.`,
+      when: "Only while somebody is casting from the phone app.",
+      operator: "Casting uses the receiver page at /cast/receiver (registered with Google under the app's Cast app id) and signed picture addresses (src/lib/cast/link.ts).",
       enabled: true,
     },
     {
-      name: "YouTube (embedded videos)",
-      what: "When a member adds a video, the server asks YouTube for its title and poster and stores the poster here, so galleries never call YouTube. When a viewer presses play, their browser loads the player from youtube-nocookie.com and YouTube sees that request (this site's origin, not the page or any share link). A weekly server-side check asks YouTube whether each video still exists.",
-      when: "Adding a video, pressing play, and the weekly check.",
-      off: "Do not add YouTube videos; nothing is contacted for photos.",
-      enabled: true,
-    },
-    {
-      name: "YouTube Data API (video length)",
-      what: "The video id only, to read its duration for the card. No key, no call: the length is then simply not shown.",
-      when: "Once, when a member adds a video, and only when YOUTUBE_API_KEY is set.",
-      off: "Leave YOUTUBE_API_KEY empty.",
-      enabled: Boolean(e.YOUTUBE_API_KEY),
-    },
-    {
-      name: "Google Photos (pick-a-few import)",
-      what: "When a member connects Google, the server keeps only an encrypted token that lets it fetch what that member picks; Google sees this site's address and the member's Google sign-in. Each import asks Google for the picked items only (never the library), and Google leaves the location out of the copies it hands over. Google learns which member imported and when; it never sees anything in this album.",
-      when: "Only when a member presses Pick from Google Photos, and only for their own account. Disconnect removes the token here and asks Google to forget the grant.",
-      off: "Press Disconnect Google on the upload page, or leave GOOGLE_OAUTH_CLIENT_ID empty and the button never appears.",
-      enabled: Boolean(e.GOOGLE_OAUTH_CLIENT_ID),
-    },
-    {
-      name: "Google Takeout (whole-library import)",
-      what: "Nothing. An admin copies the Takeout zip files onto this server and the import reads them here; dates, places, captions and Google album names come across, nothing goes back.",
-      when: "Never leaves the server. The archive is an unencrypted copy of the export; delete it from the inbox once its photos are in.",
-      off: "Leave IMPORT_INBOX_DIR empty.",
-      enabled: Boolean(inboxDir()),
-    },
-    {
-      name: "Address lookup (OpenStreetMap Nominatim)",
-      what: "Only the words a member types into the Look up box when setting a photo's place, sent from the server with this site's host name as the identification that service asks for. Never a photo, its date, or anything else about it.",
-      when: "Only when a member presses Look up. Clicking the map or typing coordinates contacts nothing.",
-      off: `Set GEOCODER_ENABLED=false (the button then explains that lookup is off), or point GEOCODER_URL at your own server.`,
+      name: "Looking up an address (OpenStreetMap)",
+      what: "When a member types an address to set where a photo was taken, only the words they typed go to OpenStreetMap's address service, with the album's web address so that service knows who is asking. Never a photo or anything about it. The album keeps no copy of what was looked up.",
+      when: "Only when a member presses Look up. Clicking the map or typing the two numbers of a map pin contacts nobody.",
+      operator: "GEOCODER_ENABLED=false turns it off; GEOCODER_URL points it at your own server.",
       enabled: e.GEOCODER_ENABLED,
     },
     {
-      name: "Facebook share button",
-      what: "Nothing until pressed. Pressing it opens Facebook in a new tab with the trip or collection address; Facebook then fetches that public page or secret link to build a preview.",
-      when: "Only when a member or visitor presses the button on a public or link-shared trip or collection.",
-      off: "Keep trips and collections private; the button appears only on shared ones.",
+      name: "Email",
+      what: "Sign-in links and invitations, the weekly email of what's new (for members who turn it on), and visitors' notes to the admins. The weekly email names only trips and collections anyone can see, and only shows pictures anyone can see.",
+      when: "When somebody signs in or is invited, on Sunday mornings for the weekly email, and when a note is sent.",
+      operator: "Sent through SMTP_HOST; with it empty, emails are written to the server's log instead.",
+      enabled: Boolean(e.SMTP_HOST),
+    },
+    {
+      name: "YouTube",
+      what: "Longer videos live on YouTube as unlisted videos, which anybody with the YouTube link can watch, whatever this album says. When a video is added the server asks YouTube for its title, picture and length; pressing play loads YouTube's player (from youtube-nocookie.com).",
+      when: "Adding a video, pressing play, and a weekly check that each video still exists.",
+      operator: "The length is asked for only with YOUTUBE_API_KEY set.",
       enabled: true,
     },
+    {
+      name: "Google Photos",
+      what: "A member who connects Google can pick photos to bring in. The album keeps a locked (encrypted) key for that member's Google account and asks Google only for the photos they pick. Google learns that they imported, and when.",
+      when: "Only when a member presses Pick from Google Photos. Disconnect deletes the key and asks Google to forget it.",
+      operator: `GOOGLE_OAUTH_CLIENT_ID empty hides the button. A Takeout import (IMPORT_INBOX_DIR, ${inboxDir() ? "set" : "not set"}) sends nothing: the files are copied onto the server.`,
+      enabled: Boolean(e.GOOGLE_OAUTH_CLIENT_ID),
+    },
+    {
+      name: "Facebook",
+      what: "Nothing until somebody presses Share on Facebook. Then Facebook is given the trip's address and reads that page for a preview. For a private link the button first asks, because posting a private link lets anybody who sees the post open it.",
+      when: "Only when the button is pressed.",
+      operator: "The button appears only on trips and collections that are public or shared by link.",
+      enabled: true,
+    },
+    {
+      name: "Amazon (safety copies)",
+      what: safetyCopy
+        ? `Every night a copy of every photo, clip and scan, and of the album's database (names, email addresses, comments, face data), is sent to Amazon's cloud (S3 Glacier, in another region), locked and encrypted, so nothing is lost if the server is. Nobody can delete these copies early, not even the admin: that is what keeps them safe.`
+        : "The person who runs the album can send a nightly safety copy of the photos and the database to Amazon's cloud. It is not switched on here.",
+      when: safetyCopy ? "Every night." : "Not at the moment.",
+      operator: "deploy/safety-copy.sh run by cron (docs/SAFETY-COPY.md). Set SAFETY_COPY_ENABLED=true in the album's .env when it is set up, so this page says so.",
+      enabled: safetyCopy,
+    },
+    ...(tiered
+      ? [
+          {
+            name: "Amazon (older original files)",
+            what: `Original files older than ${e.ORIGINALS_GLACIER_AFTER_DAYS} days are kept in Amazon's cloud (S3) rather than on the album's own disk, encrypted and never public. The album fetches one back when a member downloads it.`,
+            when: "Always, for older originals.",
+            operator: "STORAGE_DRIVER=tiered (docs/ORIGINALS-ON-S3.md).",
+            enabled: true,
+          },
+        ]
+      : []),
   ];
+
   return (
     <AppShell viewer={viewer}>
-      <Container className="py-10 max-w-3xl space-y-8">
+      <Container className="py-10 max-w-3xl space-y-10 text-base leading-relaxed">
         <div>
           <h1 className="font-display text-3xl font-semibold">Privacy</h1>
-          <p className="text-muted mt-1">What leaves this server, what stays, and who can see what.</p>
+          <p className="text-muted mt-2">Who can see your photos, what leaves the album, what is kept and for how long, and how to ask for something to be removed.</p>
         </div>
 
-        <section className="space-y-3">
-          <h2 className="font-display text-xl font-semibold">What leaves the server</h2>
+        <section className="space-y-3" aria-labelledby="in-short">
+          <h2 id="in-short" className="font-display text-2xl font-semibold">In short</h2>
+          <ul className="list-disc pl-6 space-y-2">
+            <li><strong>Family members</strong> who are signed in see everything in the album.</li>
+            <li><strong>Anybody else</strong> sees only trips and collections the family made public, or opened with a private link that was shared with them.</li>
+            <li><strong>People outside the family never see</strong> comments, who added a photo, heart rate or other health figures, the first and last {TRACK_END_TRIM_M} metres of any walk or ride, or anything inside an area an admin has hidden (such as the streets around home).</li>
+            <li><strong>Photos are kept</strong> on the album&apos;s own server{safetyCopy ? ", with a locked nightly safety copy in Amazon's cloud" : ""}{tiered ? ", and older original files in Amazon's cloud" : ""}.</li>
+            <li><strong>To have something removed</strong>, put it in the trash or ask an admin. On <Link href="/account" className="text-primary underline underline-offset-2">Your account</Link> you can download everything you added, or ask to leave the album.</li>
+          </ul>
+        </section>
+
+        <section className="space-y-3" aria-labelledby="who-sees">
+          <h2 id="who-sees" className="font-display text-2xl font-semibold">Who can see what</h2>
+          <p>Every signed-in family member sees everything. Visitors see only trips and collections marked public. A private link opens exactly one trip, collection or outing for whoever has the link, and nothing else of the album.</p>
+          <p>A photo can be seen by anybody who can open its trip, or any collection it is in. Putting a photo from a family-only trip into a public collection makes that photo public; the album warns you first.</p>
+          <p>What people outside the family are not shown, on public trips and private links alike:</p>
+          <ul className="list-disc pl-6 space-y-1">
+            <li>comments, and who added each photo;</li>
+            <li>heart rate, cadence, power and calories, as figures or as charts;</li>
+            <li>the first and last {TRACK_END_TRIM_M} metres of every recorded route, so a walk from the front door does not show the door;</li>
+            <li>any part of a route, and where any photo was taken, inside an area an admin has hidden (usually {DEFAULT_PRIVATE_RADIUS_M} metres around home);</li>
+            <li>the original files, which can hold where and when a photo was taken. Visitors are given a copy with that information removed.</li>
+          </ul>
+          <p>Private links are kept out of search engines. Anybody a link is forwarded to can still open it, so if a link has gone further than you meant, make a new link on the trip&apos;s settings (the old one stops working) or make the trip family-only.</p>
+          <p>Any family member can download a whole trip or collection as a zip of the original files. Visitors cannot.</p>
+        </section>
+
+        <section className="space-y-3" aria-labelledby="leaves">
+          <h2 id="leaves" className="font-display text-2xl font-semibold">What leaves the album</h2>
           {flows.map((f) => (
-            <Card key={f.name} className="p-4 space-y-1 text-sm">
+            <Card key={f.name} className="p-4 space-y-2">
               <div className="flex items-center justify-between gap-3">
-                <span className="font-medium">{f.name}</span>
-                <span className={`text-xs rounded-full px-2 py-0.5 ${f.enabled ? "bg-emerald-100 text-emerald-800" : "bg-surface-alt text-muted"}`}>{f.enabled ? "on" : "off"}</span>
+                <h3 className="font-semibold">{f.name}</h3>
+                {member && <span className={`text-sm rounded-full px-2 py-0.5 ${f.enabled ? "bg-emerald-100 text-emerald-800" : "bg-surface-alt text-muted"}`}>{f.enabled ? "Switched on" : "Switched off"}</span>}
               </div>
-              <p><span className="text-muted">Sent:</span> {f.what}</p>
-              <p><span className="text-muted">When:</span> {f.when}</p>
-              <p><span className="text-muted">To turn off:</span> {f.off}</p>
+              <p>{f.what}</p>
+              <p><span className="font-medium">When:</span> {f.when}</p>
             </Card>
           ))}
-          <p className="text-sm text-muted">Cropping and color correction are stored as instructions and applied when the album makes its own copies; the file you uploaded is never written over and stays on this server exactly as it arrived. Photos, short clips (transcoded here with ffmpeg, originals kept) and location traces are stored on this server only; longer videos live on YouTube as unlisted videos, which means anyone with the YouTube link can watch them regardless of this album&apos;s settings. The optional ML sidecar (image and text embeddings for similarity, suggestions and semantic search; and face templates when detection is on) runs on this server only, on an internal network with no outbound access, and writes nothing to disk or logs{mlConfigured() ? " (configured)" : " (not configured)"}. </p>
         </section>
 
-        <section className="space-y-2 text-sm">
-          <h2 className="font-display text-xl font-semibold">Faces (stays on this server)</h2>
-          <p>Face detection is {fg.active ? "on" : "off"}: operator flag {fg.envEnabled ? "on" : "off"}, admin opt-in {fg.optedInAt ? "on" : "off"}, sidecar {fg.sidecar ? "configured" : "not configured"}. When on, a face template is computed for every face in every new photo and kept in this server&apos;s database only; nothing is sent anywhere. Templates: {fc.templates} stored, {fc.unnamed} unnamed{fc.nextPurge ? `, the oldest purged by ${fc.nextPurge.toLocaleDateString("en-US")}` : ""}; unnamed faces are deleted after {fg.retentionDays} days. Recognizing a named person is a separate per-person decision by an admin, off by default, never for a minor without a parent&apos;s instruction; even then every match is only a proposal until a member confirms it; a person can be forgotten at any time, by an admin or by the family member who added them, which deletes their templates and takes their name out of everything the AI helper wrote and out of the name search; captions, notes, titles and descriptions a member wrote by hand are left as that member wrote them, and are listed for them to edit. A person&apos;s name reaches the AI helper only when the album knows them to be an adult (a birthday showing 18 or older, or an admin&apos;s attestation) and an admin has either turned their recognition on or recorded, separately, that they agree to be named in descriptions — the second keeps no face template and recognizes nothing, and is what a relative usually means by asking to be named rather than called &ldquo;an older couple&rdquo;. Members can also tag people on a photograph by pointing at them, which writes down who is where and nothing else: no template, and nothing recognized from it.</p>
-          <p>Animals are spotted the same way, on this server only, and the pet-spotting flag is {petGates().active ? "on" : "off"}. A crop of each animal is kept as a number vector so the same pet can be recognized again; nothing about it leaves the server, and a pet is only ever proposed, never tagged, until a member confirms.</p>
+        <section className="space-y-3" aria-labelledby="kept">
+          <h2 id="kept" className="font-display text-2xl font-semibold">What is kept, and for how long</h2>
+          <p><strong>Photos and videos</strong> are kept as they were added, with smaller copies for the web. Crops and colour changes never change the file you added. Something put in the trash disappears from the album at once and is kept until an admin deletes it for good.</p>
+          <p><strong>Deleted for good</strong> means gone from the album straight away. {safetyCopy ? `It stays in the locked safety copy for up to ${SAFETY_DELETED_DAYS} days, and in the database copies there for up to ${SAFETY_DUMP_DAYS} days, which nobody can shorten. ` : ""}The server&apos;s own nightly backups keep it for up to {LOCAL_BACKUP_DAYS} days.</p>
+          <p><strong>Visit counts.</strong> {member ? `Counting is ${onOff(e.VISITOR_STATS_ENABLED)}. ` : ""}When a page is opened the album writes down which kind of page it was and which trip, collection or photo, whether it was a family member, a private link or a public visitor, and which website linked here. It does not keep internet addresses or the full address of the page, and it does not record which pages a particular family member opened: for each member it only counts how many pages they opened each day, which admins can see. Everything is deleted after {e.VISITOR_STATS_RETENTION_DAYS} days.</p>
+          <p><strong>Notes to the family.</strong> A note sent from the &ldquo;Send the family a note&rdquo; page, with the name and email address given, is emailed to the admins and kept for {NOTE_KEEP_DAYS} days, then deleted. Only admins can read it.</p>
+          <p><strong>Signing in.</strong> A sign-in on the website lasts about three months. A phone stays signed in until it is signed out, which you can do on Your account. Sign-in links in emails work once, for fifteen minutes.</p>
         </section>
 
-        <section className="space-y-2 text-sm">
-          <h2 className="font-display text-xl font-semibold">Who can see what</h2>
-          <p>Every signed-in family member sees everything. Anonymous visitors see only trips and collections marked public. A secret link opens exactly one trip or collection and never the front page, timeline, map or search.</p>
-          <p>A photo is visible to anyone who may open its trip or any collection holding it. Putting a private trip&apos;s photo into a public collection publishes that photo; the album warns before it happens and again when lowering a container would leave photos exposed elsewhere.</p>
-          <p>Who uploaded a photo is shown to family members only, by name; email addresses appear only on the admin page.</p>
-          <p>Family comments on a photo are for signed-in family members only, on the website and in the phone app. Visitors and people with a secret link never see them, they are not in search or the weekly email, and they are never sent to the AI helper. Only the person who wrote a comment, or an admin, can change or delete it.</p>
-          <p>Any signed-in family member can download a whole trip or collection as one zip file. The zip holds the original files exactly as they were added, which can include where and when each photo was taken. Visitors and people with a secret link cannot download it.</p>
+        <section className="space-y-3" aria-labelledby="faces">
+          <h2 id="faces" className="font-display text-2xl font-semibold">Faces and pets</h2>
+          <p>Face recognition is {member ? `${onOff(fg.active)}` : "switched on or off by the admins"}. It happens on the album&apos;s own server and nothing about faces is sent anywhere.</p>
+          <p>When it is on, the album makes a face template (a set of numbers describing a face) for every face in every new photo. A template nobody has named is deleted after {fg.retentionDays} days.</p>
+          <p>Recognising a named person is a separate choice an admin makes for each person, off to start with, and never for a child without a parent asking. Even then, a match is only a suggestion until a family member confirms it.</p>
+          <p>A person can be <strong>forgotten</strong> at any time, by an admin or by the family member who added them. That deletes their face templates, stops new ones being made for them, and takes their name out of everything the AI helper wrote and out of search. {safetyCopy ? `Copies of the database in the safety copy keep the old templates until they expire, up to ${SAFETY_DUMP_DAYS} days.` : ""}</p>
+          <p>Members can also tag who is in a photo by pointing at them. That writes down who is where and nothing else.</p>
+          <p>Pets are spotted the same way, on this server only{member ? ` (${onOff(petGates().active)})` : ""}, and only ever suggested until a member confirms.</p>
+          {member && fc && <p className="text-muted">Stored now: {fc.templates} face templates, {fc.unnamed} of them unnamed{fc.nextPurge ? `; the oldest unnamed one is deleted by ${fc.nextPurge.toLocaleDateString("en-US")}` : ""}.</p>}
         </section>
 
-        <section className="space-y-2 text-sm">
-          <h2 className="font-display text-xl font-semibold">The phone app</h2>
-          <p>Signing in: the app stays signed in on a phone until you sign it out. You can do that in the app, or on Your account on the website, where every phone you have connected is listed. Signing a phone out there stops it straight away, which is the thing to do if a phone is lost.</p>
-          <p>Adding photos on their own: this is off unless you turn it on in the app. When it is on, new photos and videos taken with that phone&apos;s camera are added to the album without you choosing them. Only camera photos and videos go: never screenshots, downloads, or pictures saved from messages or other apps.</p>
-          <p>Recording a route: the app uses the phone&apos;s GPS only while you are recording. The route is kept on the phone and nowhere else until you add it to a trip. If you discard it, the album never receives it.</p>
-          <p>Garmin: if you connect a Garmin account, your Garmin key stays on your phone. It is never sent to the album. The app talks to Garmin directly (personal.connectapi.garmin.com) to fetch your activities, and the album only receives the route files you choose to add to a trip. Heart rate, cadence and power are removed from each file before it is added, unless you turn on &ldquo;Send heart rate, cadence and power&rdquo; in the app.</p>
-          <p>Maps: the app&apos;s map loads its map pictures directly from the map provider ({mapHosts}), the same as the website does. See &ldquo;Map tiles&rdquo; above.</p>
+        <section className="space-y-3" aria-labelledby="app">
+          <h2 id="app" className="font-display text-2xl font-semibold">The phone app</h2>
+          <p><strong>Adding photos by itself</strong> is off unless you turn it on. When on, only photos and videos taken with that phone&apos;s camera are added: never screenshots, downloads or pictures saved from messages.</p>
+          <p><strong>Recording a route</strong> uses the phone&apos;s location only while you are recording. The route stays on the phone until you add it to a trip.</p>
+          <p><strong>Garmin.</strong> Your Garmin key stays on your phone. The app fetches your activities from Garmin itself and sends the album only the routes you choose. Heart rate, cadence and power are taken out first unless you turn on &ldquo;Send heart rate, cadence and power&rdquo;; even then, only family members see them.</p>
+          <p><strong>Casting to a TV</strong>: see &ldquo;Showing photos on a TV&rdquo; above.</p>
         </section>
 
-        <section className="space-y-2 text-sm">
-          <h2 className="font-display text-xl font-semibold">What is kept</h2>
-          <p>
-            Visitor statistics are {e.VISITOR_STATS_ENABLED ? "on" : "off"}. Each page opened is written down as: which
-            kind of page it was, which trip, collection or item it was about, whether the reader was signed in, on a
-            secret link or looking at something public, the host of whatever site linked here, and a number standing
-            for the browser. That number is the day&apos;s random salt, the caller&apos;s address and the browser&apos;s
-            description of itself put through sha256 — the address itself is never stored, the salt is thrown away with
-            the day, so the same browser tomorrow is a different number and no record can be turned back into an
-            address. The address bar is not kept either: a section and the thing it was about answer everything the
-            Admin page shows without keeping a record of where each relative went. It is all deleted after{" "}
-            {e.VISITOR_STATS_RETENTION_DAYS} days, nothing is sent anywhere, and only admins can see it. Set
-            VISITOR_STATS_ENABLED=false to count nothing.
-          </p>
-          <p>Originals are kept as uploaded, plus web-sized renditions. Deleting a photo removes its files. Sign-in sessions on the website last about three months; a phone connected to the app stays signed in until it is signed out. Magic links expire after fifteen minutes and work once. A member&apos;s Google connection is one encrypted refresh token, deleted when they disconnect or are removed. Photos brought over from Google keep the Google item id so a second import skips them.</p>
+        <section className="space-y-3" aria-labelledby="yours">
+          <h2 id="yours" className="font-display text-2xl font-semibold">Your things, and leaving</h2>
+          <p>On <Link href="/account" className="text-primary underline underline-offset-2">Your account</Link> you can download a zip of everything you added (the original files, and a list of your trips, routes and comments).</p>
+          <p>You can also ask to be removed from the album. You choose what happens to the photos and routes you added: <strong>kept in the album</strong> for the family (they are then shown under an admin&apos;s name), or <strong>removed</strong>. Your comments stay, marked &ldquo;a former member&rdquo;. An admin carries out the request. Anything removed stays in backups for the times given above, then is gone.</p>
+          <p>Anybody, family or not, can ask for a photo of themselves to be taken down: <Link href="/note" className="text-primary underline underline-offset-2">send the family a note</Link>.</p>
         </section>
+
+        <details className="rounded-theme border border-border p-4">
+          <summary className="cursor-pointer font-semibold min-h-12 flex items-center">For the technically minded (the person who runs the album)</summary>
+          <div className="mt-3 space-y-3 text-sm">
+            <ul className="list-disc pl-5 space-y-2">
+              {flows.map((f) => (
+                <li key={f.name}><span className="font-medium">{f.name}{member ? ` (${onOff(f.enabled)})` : ""}:</span> {f.operator}</li>
+              ))}
+            </ul>
+            <p>Faces: FACE_INDEXING_ENABLED{member ? ` (${onOff(fg.envEnabled)})` : ""} and the admin&apos;s opt-in on the Admin page; templates are made by the ML sidecar{member ? ` (${mlConfigured() ? "configured" : "not configured"})` : ""}, which runs on the same machine with no outside network access and writes nothing to disk or logs. Unnamed templates are purged after FACE_UNNAMED_RETENTION_DAYS ({fg.retentionDays}).</p>
+            <p>Visit counts: VISITOR_STATS_ENABLED and VISITOR_STATS_RETENTION_DAYS ({e.VISITOR_STATS_RETENTION_DAYS}). Each visit row holds a sha256 of the day&apos;s random salt, the caller&apos;s address and the browser&apos;s user agent; the salt is deleted with the day, so the hash cannot be turned back into an address or followed into the next day. A member&apos;s visits are counted per day in MemberVisitDay, apart from the visit rows, which carry no member id.</p>
+            <p>Where things are: originals and renditions under the media volume; the database in PostgreSQL on the same machine; local nightly dumps kept {LOCAL_BACKUP_DAYS} days (docs/DEPLOY.md §9){safetyCopy ? `; the safety copy in S3 Glacier Deep Archive under Object Lock: versions locked 90 days, deleted files kept ${SAFETY_DELETED_DAYS} days, database dumps ${SAFETY_DUMP_DAYS} days in all` : ""}{tiered ? `; originals older than ORIGINALS_GLACIER_AFTER_DAYS (${e.ORIGINALS_GLACIER_AFTER_DAYS}) in the ORIGINALS_S3_BUCKET` : ""}. Removing a member hands what they added to the acting admin, or deletes it, as the member asked; their visit counts and sessions go with them.</p>
+            <p>Visitors: private places (Admin page) and the {TRACK_END_TRIM_M} m route-end trim are applied on the server to every track point, line, photo pin, photo detail and grid sent to anybody not signed in, and to a member viewing a share page as its visitors do (src/lib/privacy). Share pages are sent X-Robots-Tag: noindex and Referrer-Policy: no-referrer. Public media may be cached by browsers for an hour and shared caches for five minutes.</p>
+          </div>
+        </details>
       </Container>
     </AppShell>
   );
