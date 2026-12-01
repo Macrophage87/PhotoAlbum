@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { listPhones } from "@/lib/auth/phones";
 import { changeWeeklyDigest, disconnectPhone, updateMyName } from "./actions";
 import { LargeTextToggle } from "@/components/layout/LargeTextToggle";
+import { YourThings } from "@/components/account/YourThings";
 
 export const metadata = { title: "Your account" };
 
@@ -75,6 +76,7 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
             </ul>
           )}
         </Card>
+        <YourThings userId={me.id} notice={typeof sp.leave === "string" ? sp.leave : undefined} />
       </Container>
     </AppShell>
   );

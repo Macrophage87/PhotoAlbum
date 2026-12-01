@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 export async function resetTestDb(): Promise<void> {
   await db.visitorNote.deleteMany();
   await db.privatePlace.deleteMany();
+  await db.leaveRequest.deleteMany();
   await db.song.deleteMany();
   await db.forgetLeftover.deleteMany();
   await db.forgottenName.deleteMany();

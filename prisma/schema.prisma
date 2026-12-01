@@ -1242,3 +1242,12 @@ model MemberVisitDay {
   @@id([userId, day])
   @@index([day])
 }
+
+/// A member's request to be removed from the album, made on Your account, with what they want done with what they
+/// added: kept in the album for the family, or removed. Carried out by an admin from the Admin page; gone with the
+/// member (src/lib/account/leave.ts).
+model LeaveRequest {
+  userId      String   @id
+  keepUploads Boolean
+  createdAt   DateTime @default(now())
+}
