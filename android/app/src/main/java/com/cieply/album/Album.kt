@@ -486,7 +486,7 @@ internal fun BrowseScreen(api: AlbumApi, onOpen: (Show) -> Unit, frame: @Composa
     val kind = if (collections) "collection" else "trip"
     val ofKind = (list ?: emptyList()).filter { it.kind == kind }
     frame {
-        Page("Trips and collections", onBack = null, wide = true) {
+        Page("Trips", onBack = null, wide = true) {
             Segmented(listOf("Trips", "Collections"), if (collections) 1 else 0, Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth)) { collections = it == 1 }
             // As many to a row as fit comfortably: one on a phone, two or three on a tablet.
             LazyVerticalGrid(

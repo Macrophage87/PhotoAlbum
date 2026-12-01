@@ -17,6 +17,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
 import com.cieply.album.AlbumApi
+import com.cieply.album.AlbumAdmin
+import com.cieply.album.Contact
+import com.cieply.album.HelpScreen
+import com.cieply.album.Kept
 import com.cieply.album.AlbumItem
 import com.cieply.album.AlbumTheme
 import com.cieply.album.BrowseScreen
@@ -72,6 +76,8 @@ class ScreenshotsTest {
         api = AlbumApi(album.url, "pretend")
         AlbumApi.current = "pretend"
         AlbumApi.signedOut.value = false
+        // Lists kept from one screen for the next (Navigation.kt) are not carried from one test to the next.
+        Kept.clear()
         // The app's spinners never stop turning, so the clock is moved by hand.
         rule.mainClock.autoAdvance = false
     }
@@ -313,5 +319,35 @@ class ScreenshotsTest {
     fun signIn() {
         show { SetupScreen(TokenStore(rule.activity), handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
         capture("sign-in")
+    }
+
+    @Test
+    fun signInWaitingForTheEmail() {
+        val store = TokenStore(rule.activity)
+        store.savePending(TokenStore.Pending(album.url, "pretend-secret", System.currentTimeMillis()))
+        try {
+            show { SetupScreen(store, handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
+            capture("sign-in-waiting")
+        } finally {
+            store.clearPending()
+        }
+    }
+
+    @Test
+    fun help() {
+        AlbumAdmin.who.value = Contact("Stephen Smith", "stephen@example.com")
+        try {
+            show { HelpScreen(api, album.url, onBack = {}) }
+            capture("help")
+        } finally {
+            AlbumAdmin.who.value = null
+        }
+    }
+
+    @Test
+    fun helpDarkAndLargeText() {
+        show(fontScale = 1.6f, dark = true) { HelpScreen(api, album.url, onBack = {}) }
+        capture("help-dark-large")
+        AlbumAdmin.who.value = null
     }
 }
