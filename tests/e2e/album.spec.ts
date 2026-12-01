@@ -2315,7 +2315,7 @@ test("the uploader reaches the phone's own storage, and names what it will not t
   await expect(page.getByRole("button", { name: "Browse files" })).toBeVisible();
   // And the short way round is still there for the usual case.
   await expect(page.locator("#photo-library-input")).toHaveAttribute("accept", "image/*,video/*");
-  await expect(page.getByRole("button", { name: "Photos and videos" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Choose photos" })).toBeVisible();
 
   // Because nothing narrows the chooser, a member can now pick anything — so anything unwanted is said out loud.
   await page.setInputFiles("#photo-file-input", { name: "tickets.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n") });
