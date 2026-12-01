@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { resetTestDb } from "../helpers/reset";
 
 const who = vi.hoisted(() => ({ id: "" }));
-vi.mock("@/lib/auth/viewer", () => ({ requireUserOrThrow: async () => ({ id: who.id, email: "y@example.com", name: null, role: "MEMBER" }) }));
+vi.mock("@/lib/auth/viewer", () => ({ cookieMayAct: () => true, requireUserOrThrow: async () => ({ id: who.id, email: "y@example.com", name: null, role: "MEMBER" }) }));
 
 import { POST } from "@/app/api/photos/[id]/poster/route";
 

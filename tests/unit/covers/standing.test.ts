@@ -74,7 +74,7 @@ describe("covers that stand", () => {
     await expect(setCollectionCover("best", working)).rejects.toThrow(/finished/);
     await expect(setCoverPhoto("acadia", working)).rejects.toThrow(/finished/);
     await expect(setActivityCover("acadia", activity, working)).rejects.toThrow(/finished/);
-    await expect(setAsCover(working)).rejects.toThrow(/finished/);
+    await expect(setAsCover(working)).rejects.toThrow(/notice=not-coverable/);
     await db.photo.update({ where: { id: working }, data: { status: "FAILED" } });
     await expect(setCoverPhoto("acadia", working)).rejects.toThrow(/finished/);
     expect((await db.trip.findUniqueOrThrow({ where: { id: acadia } })).coverPhotoId).toBeNull();
@@ -107,7 +107,7 @@ describe("covers that stand", () => {
     await expect(setCollectionCover("best", ready)).rejects.toThrow(/finished/);
     await expect(setCoverPhoto("acadia", ready)).rejects.toThrow(/finished/);
     await expect(setActivityCover("acadia", activity, ready)).rejects.toThrow(/finished/);
-    await expect(setAsCover(ready)).rejects.toThrow(/finished/);
+    await expect(setAsCover(ready)).rejects.toThrow(/notice=not-coverable/);
   });
 
   it("never leads with, offers or accepts a finished item that has no pictures, such as an unopened 3D scan", async () => {

@@ -15,6 +15,9 @@ const anon = (tokens: [string, string][] = []): Viewer => ({ kind: "anonymous", 
 const trip = (slug: string) => tripMetadata({ params: Promise.resolve({ slug }) } as never);
 const collection = (slug: string) => collectionMetadata({ params: Promise.resolve({ slug }) } as never);
 
+/** A page with pages beneath it gives its title as { default, template }; the tab shows `default` on the page itself. */
+const named = (title: unknown) => (title && typeof title === "object" && "default" in title ? (title as { default: string }).default : title);
+
 /** The tab title is written before the body sends a stranger to sign in, so it must not name what they cannot open. */
 describe("a trip's or collection's title in the tab", () => {
   let member: Viewer, tripId: string, collectionId: string;
@@ -42,18 +45,18 @@ describe("a trip's or collection's title in the tab", () => {
     expect((await trip("clinic")).title).toBe("Trip");
     expect((await collection("scans")).title).toBe("Collection");
     who.viewer = anon([[shareKey("trip", tripId), "ttok"], [shareKey("collection", collectionId), "ctok"]]);
-    expect((await trip("clinic")).title).toBe("Mum's clinic week");
-    expect((await collection("scans")).title).toBe("Scan results");
+    expect(named((await trip("clinic")).title)).toBe("Mum's clinic week");
+    expect(named((await collection("scans")).title)).toBe("Scan results");
   });
 
   it("names it for a member, and for anybody when it is public", async () => {
     who.viewer = member;
-    expect((await trip("clinic")).title).toBe("Mum's clinic week");
-    expect((await collection("scans")).title).toBe("Scan results");
+    expect(named((await trip("clinic")).title)).toBe("Mum's clinic week");
+    expect(named((await collection("scans")).title)).toBe("Scan results");
     await db.trip.update({ where: { id: tripId }, data: { visibility: "PUBLIC" } });
     await db.collection.update({ where: { id: collectionId }, data: { visibility: "PUBLIC" } });
     who.viewer = anon();
-    expect((await trip("clinic")).title).toBe("Mum's clinic week");
-    expect((await collection("scans")).title).toBe("Scan results");
+    expect(named((await trip("clinic")).title)).toBe("Mum's clinic week");
+    expect(named((await collection("scans")).title)).toBe("Scan results");
   });
 });
