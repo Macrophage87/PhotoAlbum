@@ -414,4 +414,20 @@ describe("filing photographs on activities", () => {
       expect(await bulkAssignActivity([mine.id, toms.id], null)).toEqual({ changed: 1, already: 0, notYours: 1, owners: ["Tom"] });
     });
   });
+
+  describe("mistakes on the photo page reach the member (#295)", () => {
+    it("a trip deleted meanwhile is said on the page, not thrown", async () => {
+      const p = await photo(at(10));
+      await expect(updatePhoto(p.id, form({ caption: "", context: "", tripId: "gone" }))).rejects.toThrow(`REDIRECT:/photos/${p.id}?notice=trip-gone`);
+      expect((await row(p.id)).tripId).toBe(tripId);
+    });
+
+    it("a link that is not YouTube's comes back as a message, with what was typed", async () => {
+      const { updateExternalVideo } = await import("@/app/videos/actions");
+      const v = await photo(at(10), { kind: "EXTERNAL_VIDEO", externalId: "dQw4w9WgXcQ", title: "Old" });
+      const typed = { title: "New title", url: "https://example.com/not-youtube", date: "2025-08-12" };
+      expect(await updateExternalVideo(v.id, { status: "idle" }, form(typed))).toMatchObject({ status: "error", message: expect.stringContaining("does not look like a YouTube link"), typed });
+      expect((await row(v.id)).title).toBe("Old");
+    });
+  });
 });

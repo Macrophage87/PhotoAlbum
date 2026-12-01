@@ -391,17 +391,26 @@ test("one activity can be sent on its own link, which opens it and nothing else 
 
   // A new link retires the old one.
   await page.goto(`/trips/acadia/activities/${activityId}`);
+  // Replacing a link that was sent out is asked about first; saying no changes nothing.
+  page.once("dialog", (d) => d.dismiss());
+  await page.getByTestId("activity-share-rotate").click();
+  await expect(page.getByTestId("activity-shared")).toBeVisible();
+  expect((await withDb((c) => c.query(`SELECT "shareToken" FROM "Activity" WHERE id = $1`, [activityId]))).rows[0].shareToken).toBe(token);
+  page.once("dialog", (d) => d.accept());
   await page.getByTestId("activity-share-rotate").click();
   await expect(page.getByTestId("activity-shared")).toBeVisible();
   const stale = await anon.newPage();
   // A real 404, not a "Not found" page sent as 200: nothing streams before the link is found to be dead.
   expect((await stale.goto(`/share/a/${token}`))?.status()).toBe(404);
   await expect(stale.getByRole("heading", { name: "Ocean Path loop" })).toHaveCount(0);
+  // The friend holding the old link is told what happened and what to do.
+  await expect(stale.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
   expect((await stale.goto("/share/not-a-real-token"))?.status()).toBe(404);
   expect((await stale.goto("/trips/no-such-trip"))?.status()).toBe(404);
 
   // And stopping sharing closes it altogether.
   const fresh = (await withDb((c) => c.query(`SELECT "shareToken" FROM "Activity" WHERE id = $1`, [activityId]))).rows[0].shareToken as string;
+  page.once("dialog", (d) => d.accept());
   await page.getByTestId("activity-share-off").click();
   await expect(page.getByTestId("activity-share-on")).toBeVisible();
   const gone = await anon.newPage();

@@ -40,6 +40,7 @@ import { collectionsForPhoto } from "@/lib/collections/queries";
 import { uploaderLabel } from "@/components/photos/toGrid";
 import { YouTubeEmbed } from "@/components/videos/YouTubeEmbed";
 import { updateExternalVideo } from "@/app/videos/actions";
+import { VideoEditForm } from "@/components/videos/VideoEditForm";
 import { Input } from "@/components/ui";
 import { localDayFromOffset, photoOffsetMin } from "@/lib/time/local-day";
 import { AnnotationCard } from "@/components/annotation/AnnotationCard";
@@ -69,8 +70,15 @@ export async function generateMetadata({ params }: PageProps<"/photos/[id]">): P
   return { title: title ?? photo.caption ?? photo.originalName, description: title ? (photo.caption ?? undefined) : undefined, robots: { index: false, follow: false } };
 }
 
-export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
+/** Said at the top of the page after a form here could not do what was asked (see ./actions.ts). */
+const NOTICES: Record<string, string> = {
+  "trip-gone": "That trip no longer exists, so nothing was changed. Choose another trip and save again.",
+  "not-coverable": "Only a finished photo can be a trip's cover. Try again once it has finished processing.",
+};
+
+export default async function PhotoPage({ params, searchParams }: PageProps<"/photos/[id]">) {
   const { id } = await params;
+  const notice = NOTICES[String((await searchParams).notice ?? "")] ?? null;
   const me = await requireUser(`/photos/${id}`);
   const viewer = await getViewer();
   const photo = await db.photo.findUnique({
@@ -115,6 +123,11 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
   return (
     <AppShell viewer={viewer}>
       <Container className="py-8">
+        {notice && (
+          <p role="alert" className="rounded-theme border border-amber-300 bg-amber-50 text-amber-900 p-3 mb-4" data-testid="photo-notice">
+            {notice}
+          </p>
+        )}
         {photo.trashedAt && (
           <div className="rounded-theme border border-amber-300 bg-amber-50 text-amber-900 p-3 mb-4 text-sm">
             <b>In the trash.</b> Moved {photo.trashedBy ? `by ${uploaderLabel(photo.trashedBy.name, photo.trashedBy.email)} ` : ""}on {formatDateTime(photo.trashedAt, photo.trip?.timezone ?? "UTC", "MMMM d, yyyy")}: {trashReasonLabel(photo.trashReason, photo.trashNote)}. It is out of every gallery, the timeline, the map and any share link. An admin can restore it or delete it for good from <Link href="/admin/trash" className="underline underline-offset-2">the trash</Link>.
@@ -238,22 +251,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
           <div className="space-y-6 min-w-0">
             {isVideo && mine && (
               <Card className="p-4">
-                <form action={updateVideo} className="space-y-4">
-                  <div>
-                    <Label htmlFor="title">Title</Label>
-                    <Input id="title" name="title" required defaultValue={photo.title ?? ""} />
-                  </div>
-                  <div>
-                    <Label htmlFor="url">YouTube link</Label>
-                    <Input id="url" name="url" required defaultValue={photo.externalUrl ?? ""} />
-                    <p className="text-xs text-muted mt-1">Pasting a different video replaces the poster. Deleting this item never touches YouTube.</p>
-                  </div>
-                  <div>
-                    <Label htmlFor="date">Date filmed</Label>
-                    <Input id="date" name="date" type="date" required defaultValue={filmedDay} />
-                  </div>
-                  <Button type="submit">Save video</Button>
-                </form>
+                <VideoEditForm action={updateVideo} title={photo.title ?? ""} url={photo.externalUrl ?? ""} date={filmedDay} />
               </Card>
             )}
             {!mine && (

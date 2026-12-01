@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui";
 
 /**
@@ -19,7 +20,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
     console.error(error);
   }, [error]);
   return (
-    <div className="flex-1 flex items-center justify-center p-10 text-center">
+    <main id="main" tabIndex={-1} className="flex-1 flex items-center justify-center p-10 text-center focus:outline-none">
       <div className="max-w-md space-y-4">
         <h1 className="font-display text-3xl font-semibold">Something went wrong</h1>
         <p className="text-muted">
@@ -32,19 +33,27 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
             Reload the page
           </Button>
         </div>
-        {/* A client-side failure has no digest and no server log; there its own message is all there is to go on. */}
-        {!error.digest && error.message && <p className="text-sm text-muted break-words">{error.message}</p>}
-        {error.digest && (
-          <p className="text-sm text-muted">
-            If you tell whoever runs the album, give them this reference:{" "}
-            <code className="font-mono text-text" data-testid="error-digest">
-              {error.digest}
-            </code>
-            <br />
-            The error itself is in the server&apos;s log beside that reference.
-          </p>
+        <p className="text-muted">
+          Still stuck? <Link href="/note" className="text-primary underline underline-offset-2">Send the family a note</Link> to say what you were doing.
+        </p>
+        {/* For whoever runs the album, out of the way: the reference finds the real error in the server's log, and a
+            client-side failure (no reference) has only its own message to go on. */}
+        {(error.digest || error.message) && (
+          <details className="text-sm text-muted">
+            <summary className="cursor-pointer select-none w-fit mx-auto">Details for whoever runs the album</summary>
+            {error.digest ? (
+              <p className="mt-2">
+                Reference:{" "}
+                <code className="font-mono text-text" data-testid="error-digest">
+                  {error.digest}
+                </code>
+              </p>
+            ) : (
+              <p className="mt-2 break-words">{error.message}</p>
+            )}
+          </details>
         )}
       </div>
-    </div>
+    </main>
   );
 }
