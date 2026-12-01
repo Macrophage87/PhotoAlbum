@@ -60,7 +60,7 @@ export async function updateExternalVideo(photoId: string, fd: FormData): Promis
     const meta = await oembed(id);
     const poster = await fetchThumbnail(id);
     await storage().putBuffer(photo.originalPath, poster);
-    Object.assign(data, { externalId: id, externalUrl: canonicalUrl(id), externalStatus: "AVAILABLE", externalCheckedAt: new Date(), durationS: await fetchDuration(id), status: "PENDING", exif: { youtubeAuthor: meta.authorName } });
+    Object.assign(data, { externalId: id, externalUrl: canonicalUrl(id), externalStatus: "AVAILABLE", externalCheckedAt: new Date(), durationS: await fetchDuration(id), status: "PENDING", exif: { youtubeAuthor: meta.authorName, youtubeTitle: meta.title } });
     await db.photo.update({ where: { id: photoId }, data });
     await enqueue(QUEUES.processPhoto, { photoId, tripId: photo.tripId, mode: "renditions" });
   } else {
