@@ -259,8 +259,20 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             screen = to
         }
     }
-    // The album has stopped taking this phone's sign-in (AlbumApi says so on any 401).
+    // The album has stopped taking this phone's sign-in (AlbumApi says so on any 401). Said again after a restart
+    // from what the phone kept, so a phone signed out from the website does not open on the album while offline.
+    remember { if (signIn != null && store.refused()) AlbumApi.signedOut.value = true }
     val refused by AlbumApi.signedOut.collectAsState()
+    // Once refused, the album's pictures kept on the phone go: nobody signed in may see them any more. What is waiting
+    // to be added stays, for the member signing in again.
+    LaunchedEffect(refused) {
+        if (!refused) return@LaunchedEffect
+        store.markRefused(true)
+        pictures.evictAll()
+        largePictures.evictAll()
+        Kept.clear()
+        withContext(Dispatchers.IO) { AlbumApi.forgetPictures() }
+    }
     // Asking "are you sure?" before signing out of this phone.
     var confirmingSignOut by remember { mutableStateOf(false) }
     var signingOut by remember { mutableStateOf(false) }
@@ -376,6 +388,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
                 if (!same) forgetMember()
                 Notifier.signedIn(context)
                 // The sign-in screen has kept the sign-in already (it says so if the phone could not).
+                store.markRefused(false)
                 store.saveMember(saved.baseUrl, who.email)
                 store.clearPending()
                 AlbumApi.current = saved.token
@@ -572,8 +585,10 @@ private val OneTask = setOf("pick", "queue", "youtube", "item", "incoming", "tra
  */
 @Composable
 private fun SignedOutScreen(onSignIn: () -> Unit, onSignOut: () -> Unit) {
+    // On a tablet the words and buttons keep to a comfortable width in the middle.
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+        Modifier.widthIn(max = ReadingWidth).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         AlbumMark()
@@ -583,6 +598,7 @@ private fun SignedOutScreen(onSignIn: () -> Unit, onSignOut: () -> Unit) {
         Button(modifier = Modifier.fillMaxWidth(), onClick = onSignIn) { Text("Sign in again") }
         Hint("Or, if this phone is to be used by someone else:")
         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onSignOut) { Text("Sign out of this phone") }
+    }
     }
 }
 
@@ -804,15 +820,17 @@ internal fun HomeScreen(
     }
 
     frame {
-        Column(Modifier.fillMaxSize().semantics { paneTitle = "Home" }.verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // On a tablet the words, the search and the buttons keep to a comfortable width in the middle, as on every page
+        // built on Page; the row of trips uses the whole width.
+        Column(Modifier.fillMaxSize().semantics { paneTitle = "Home" }.verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Family Album", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.semantics { heading() })
                 Text(
                     if (member != null) "Hello, ${member.name ?: member.email}." else "Signed in to ${baseUrl.removePrefix("https://")}.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            problem?.let { Column(Modifier.padding(horizontal = ScreenEdge)) { TryAgain(it) { asked++ } } }
+            problem?.let { Column(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth).fillMaxWidth()) { TryAgain(it) { asked++ } } }
 
             // Finding a photo comes first: it is what most of the family open the app for.
             Row(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -831,19 +849,19 @@ internal fun HomeScreen(
             }
 
             if (latest.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(start = ScreenEdge, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = ScreenEdge, end = 4.dp).widthIn(max = ReadingWidth).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Latest trips", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
                     TextButton(onClick = onBrowse) {
                         Text("See all trips")
                         Icon(AlbumIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(22.dp))
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = ScreenEdge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = ScreenEdge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for (show in latest) TripCard(api, show, Modifier.width(232.dp)) { onOpen(show) }
                 }
             }
 
-            Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("Look through the album")
                 // The simple ways of looking. Recording a route, Garmin and the television are under "More".
                 val tiles = listOf<@Composable (Modifier) -> Unit>(

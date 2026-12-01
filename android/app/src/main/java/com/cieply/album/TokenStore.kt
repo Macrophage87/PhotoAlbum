@@ -84,7 +84,17 @@ class TokenStore(context: Context) {
 
     /** Forgets the sign-in. Who it was is kept (see [member]) until [forgetMember]. */
     fun clear() {
-        prefs.edit().remove(KEY_URL).remove(KEY_TOKEN).apply()
+        prefs.edit().remove(KEY_URL).remove(KEY_TOKEN).remove(KEY_REFUSED).apply()
+    }
+
+    /**
+     * Whether the album has refused the kept sign-in (it was signed out from the website, say). Kept, so that after a
+     * restart, with no connection, the phone still says so rather than opening on the album.
+     */
+    fun refused(): Boolean = prefs.getBoolean(KEY_REFUSED, false)
+
+    fun markRefused(refused: Boolean) {
+        if (refused != refused()) prefs.edit().putBoolean(KEY_REFUSED, refused).apply()
     }
 
     /**
@@ -143,5 +153,6 @@ class TokenStore(context: Context) {
         private const val KEY_PENDING_URL = "pendingBaseUrl"
         private const val KEY_PENDING_VERIFIER = "pendingVerifier"
         private const val KEY_PENDING_AT = "pendingAt"
+        private const val KEY_REFUSED = "refused"
     }
 }
