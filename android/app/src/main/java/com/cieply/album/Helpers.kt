@@ -208,6 +208,20 @@ object Helpers {
         return parts.joinToString("&")
     }
 
+    /**
+     * The photos of a trip or collection that match the words asked for: the ones the album's search names
+     * (`matching`, null until it has answered) and the ones whose own title, caption or place holds every word.
+     */
+    fun within(all: List<AlbumItem>, words: String, matching: Set<String>?): List<AlbumItem> {
+        val asked = words.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (asked.isEmpty()) return all
+        return all.filter { item ->
+            if (matching != null && item.id in matching) return@filter true
+            val written = listOfNotNull(item.title, item.caption, item.place).joinToString(" ").lowercase()
+            asked.all { it in written }
+        }
+    }
+
     /** How many photos the album gives a television's addresses for in one asking (its `NAMED_SLIDES`). */
     const val CAST_CHUNK = 60
 

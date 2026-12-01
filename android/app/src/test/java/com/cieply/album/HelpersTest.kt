@@ -358,4 +358,16 @@ class HelpersTest {
         assertEquals(ids.toSet(), chunks.flatten().toSet())
         assertEquals("p0", Helpers.castChunks(ids, null)[0].first())
     }
+
+    @Test
+    fun `looking within a trip takes what the album found and what the photos say`() {
+        val a = AlbumItem("a", "t", null, false, true, caption = "Low tide at the Lighthouse")
+        val b = AlbumItem("b", "t", null, false, true, place = "Pemaquid Point")
+        val c = AlbumItem("c", "t", null, false, true)
+        val all = listOf(a, b, c)
+        assertEquals(all, Helpers.within(all, "  ", null))
+        assertEquals(listOf(a), Helpers.within(all, "lighthouse tide", null))
+        assertEquals(listOf(a, c), Helpers.within(all, "lighthouse", setOf("c")))
+        assertEquals(emptyList<AlbumItem>(), Helpers.within(all, "grandma", emptySet()))
+    }
 }

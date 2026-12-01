@@ -457,6 +457,29 @@ fun SwitchRow(title: String, detail: String, on: Boolean, modifier: Modifier = M
 /** The box words to look for are typed in: a magnifying glass, the words, and a cross to rub them out. */
 @Composable
 fun SearchField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, onSearch: () -> Unit) {
+    // Saying the words instead of typing them: the phone's own voice typing listens, and what it hears is looked for
+    // straight away. Nothing is recorded or kept by the app.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val change = androidx.compose.runtime.rememberUpdatedState(onChange)
+    val find = androidx.compose.runtime.rememberUpdatedState(onSearch)
+    val listener = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        val heard = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (result.resultCode == android.app.Activity.RESULT_OK && !heard.isNullOrEmpty()) {
+            change.value(heard)
+            find.value()
+        }
+    }
+    val listen = {
+        try {
+            listener.launch(
+                android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say what to look for"),
+            )
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(context, "This phone has no voice typing to listen with.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
@@ -465,8 +488,11 @@ fun SearchField(value: String, onChange: (String) -> Unit, label: String, modifi
         shape = RoundedCornerShape(28.dp),
         leadingIcon = { Icon(AlbumIcons.Search, contentDescription = null) },
         trailingIcon = {
-            if (value.isNotEmpty()) {
-                IconButton(onClick = { onChange("") }, modifier = Modifier.size(48.dp)) { Icon(AlbumIcons.Close, contentDescription = "Clear the words") }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 4.dp)) {
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { onChange("") }, modifier = Modifier.size(48.dp)) { Icon(AlbumIcons.Close, contentDescription = "Clear the words") }
+                }
+                IconButton(onClick = listen, modifier = Modifier.size(48.dp)) { Icon(AlbumIcons.Mic, contentDescription = "Say what to look for", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp)) }
             }
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

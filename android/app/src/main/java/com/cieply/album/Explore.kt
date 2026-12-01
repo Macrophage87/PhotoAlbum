@@ -281,7 +281,7 @@ private fun filterCount(filter: BrowseFilter): Int = filter.people.size + listOf
  * for to begin with.
  */
 @Composable
-internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, onBack: () -> Unit, frame: (@Composable (@Composable () -> Unit) -> Unit)? = null, words: String = "") {
+internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, onBack: () -> Unit, frame: (@Composable (@Composable () -> Unit) -> Unit)? = null, words: String = "", onMap: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     val ranked = kind == ExploreKind.SEARCH || kind == ExploreKind.FAVOURITES
@@ -479,7 +479,13 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             val castButton = share(1f) { m -> CastButton(api, baseUrl, kind.title, m) { shown.map { it.id } } }
                             // Kept to a comfortable width at the left of a tablet's grid.
                             Box(Modifier.fillMaxWidth()) {
-                                ButtonRow(Modifier.widthIn(max = ReadingWidth), *listOfNotNull(filterButton.takeIf { canNarrow }, orderButton.takeIf { kind != ExploreKind.ON_THIS_DAY }, castButton.takeIf { shown.isNotEmpty() }).toTypedArray())
+                                Column(Modifier.widthIn(max = ReadingWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val mapButton = share(1f) { m -> OutlinedButton(modifier = m, onClick = { onMap?.invoke() }) { ButtonIcon(AlbumIcons.Map); Text("Map") } }
+                                    val narrow = listOfNotNull(filterButton.takeIf { canNarrow }, orderButton.takeIf { kind != ExploreKind.ON_THIS_DAY })
+                                    val see = listOfNotNull(mapButton.takeIf { onMap != null }, castButton.takeIf { shown.isNotEmpty() })
+                                    if (narrow.isNotEmpty()) ButtonRow(Modifier, *narrow.toTypedArray())
+                                    if (see.isNotEmpty()) ButtonRow(Modifier, *see.toTypedArray())
+                                }
                             }
                         }
                         if (canNarrow && filter.active && !selecting) {

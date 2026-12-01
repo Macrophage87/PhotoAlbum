@@ -770,9 +770,23 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     }
 
     val all = items ?: emptyList()
+    // Looking for something within this trip or collection: the album says which photos match the words (captions,
+    // notes, who is in them), and what is written on the photos here is matched as well.
+    var typed by remember { mutableStateOf("") }
+    var words by remember { mutableStateOf("") }
+    var matching by remember { mutableStateOf<Set<String>?>(null) }
+    var finding by remember { mutableStateOf(false) }
+    LaunchedEffect(api, show, words) {
+        matching = null
+        if (words.isBlank()) return@LaunchedEffect
+        finding = true
+        matching = asking({ }) { api.slideShow(show.kind, show.slug, ShowFilter(words = words), clips = true).slides.map { it.id }.toSet() }
+        finding = false
+    }
+    val shown = remember(all, words, matching) { Helpers.within(all, words, matching) }
     val open = viewing
-    if (open != null && all.isNotEmpty()) {
-        Viewer(api, baseUrl, all, open, show.title, onClose = { viewing = null }, onChanged = { again++ })
+    if (open != null && shown.isNotEmpty()) {
+        Viewer(api, baseUrl, shown, open, show.title, onClose = { viewing = null }, onChanged = { again++ })
         return
     }
     val pageOf = outingPage
@@ -811,7 +825,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             confirmButton = { OutlinedButton(onClick = { moreOpen = false }) { Text("Close") } },
         )
     }
-    val days = remember(all) { all.groupBy { it.day ?: "" }.toList() }
+    val days = remember(shown) { shown.groupBy { it.day ?: "" }.toList() }
     val tile = tileSize()
 
     Page(show.title, onBack = { if (selecting) stopChoosing() else onBack() }, wide = true) {
@@ -861,6 +875,25 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     if (items == null) Progress("Fetching the photos…")
                     if (items != null) loadProblem?.let { failed -> TryAgain(failed) { again++ } }
                     if (items != null && all.isEmpty() && loadProblem == null) Text("Nothing here yet. Tap Add photos to put some here.", modifier = Modifier.padding(vertical = 12.dp))
+                    if (all.isNotEmpty()) {
+                        val look = { words = typed.trim() }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SearchField(typed, { typed = it; if (it.isEmpty()) words = "" }, if (isTrip) "Find a photo in this trip" else "Find a photo here", Modifier.weight(1f), onSearch = look)
+                            Button(modifier = Modifier.heightIn(min = 56.dp), onClick = look) { Text("Find") }
+                        }
+                        if (words.isNotBlank()) {
+                            if (finding && shown.isEmpty()) Progress("Looking…")
+                            else Text(
+                                when (shown.size) {
+                                    0 -> "Nothing here matches “$words”."
+                                    1 -> "1 photo or video matches “$words”."
+                                    else -> "${shown.size} photos and videos match “$words”."
+                                },
+                                modifier = Modifier.announced(),
+                            )
+                            OutlinedButton(onClick = { typed = ""; words = "" }) { Text("Show all the photos here") }
+                        }
+                    }
                 }
               }
             }
@@ -877,7 +910,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                         Modifier.photoTile().tileTap(selecting, picked, choosable) {
                             if (selecting) {
                                 if (picked) letGo(listOf(entry.id)) else choose(listOf(entry.id))
-                            } else viewing = all.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
+                            } else viewing = shown.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
                         },
                     ) {
                         AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry))

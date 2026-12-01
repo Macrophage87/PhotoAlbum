@@ -445,7 +445,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         // Its own back handling comes first: leaving a photo, then leaving choosing, then this. The timeline is the
         // bottom bar's "Photos", so it carries the bar and Back leaves it for the front page.
         is Screen.Explore -> if (at.kind == ExploreKind.TIMELINE) {
-            ExploreScreen(api, current.baseUrl, at.kind, onBack = { go(Tab.HOME) }, frame = { TabFrame(Tab.PHOTOS, go, it) })
+            ExploreScreen(api, current.baseUrl, at.kind, onBack = { go(Tab.HOME) }, frame = { TabFrame(Tab.PHOTOS, go, it) }, onMap = { screen = Screen.OnMap(MapOf("album"), at) })
         } else {
             ExploreScreen(api, current.baseUrl, at.kind, onBack = { screen = hub }, words = at.words)
         }
