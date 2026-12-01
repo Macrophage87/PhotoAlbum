@@ -1,6 +1,7 @@
 package com.cieply.album.screens
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
@@ -38,24 +39,51 @@ class DialogProbeTest {
 
     private fun show(content: @Composable () -> Unit) = rule.setContent { AlbumTheme(dark = false) { Surface(Modifier.fillMaxSize()) { content() } } }
 
-    @Test
-    fun alertWithWords() = show { AlertDialog(onDismissRequest = {}, confirmButton = { Button(onClick = {}) { Text("OK") } }, text = { Text("Words") }) }
+    private val box: @Composable () -> Unit = { OutlinedTextField(value = "", onValueChange = {}, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+
+    private fun settle() = repeat(20) {
+        Thread.sleep(20)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        rule.mainClock.advanceTimeBy(100)
+    }
+
+    /** Shown without waiting for it to settle, so that something can be done to its window first. */
+    private fun showThen(content: @Composable () -> Unit, then: (android.app.Dialog) -> Unit) {
+        rule.runOnUiThread { rule.activity.setContent { AlbumTheme(dark = false) { Surface(Modifier.fillMaxSize()) { content() } } } }
+        settle()
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() ?: error("no dialog was shown")
+        rule.runOnUiThread { then(dialog) }
+        settle()
+        rule.waitForIdle()
+    }
+
+    private val alertWithABox: @Composable () -> Unit = { AlertDialog(onDismissRequest = {}, confirmButton = { Button(onClick = {}) { Text("OK") } }, text = box) }
 
     @Test
-    fun alertThatStaysOnOutsideTap() = show { AlertDialog(onDismissRequest = {}, properties = DialogProperties(dismissOnClickOutside = false), confirmButton = { Button(onClick = {}) { Text("OK") } }, text = { Text("Words") }) }
+    fun boxLeftAloneAfterShowing() = showThen(alertWithABox) {}
 
     @Test
-    fun alertWithBox() = show { AlertDialog(onDismissRequest = {}, confirmButton = { Button(onClick = {}) { Text("OK") } }, text = { OutlinedTextField(value = "", onValueChange = {}, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }) }
+    fun boxWithFocusBlocked() = showThen(alertWithABox) {
+        val decor = it.window!!.decorView as android.view.ViewGroup
+        decor.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        decor.clearFocus()
+    }
 
     @Test
-    fun alertWithScrollingWords() = show { AlertDialog(onDismissRequest = {}, confirmButton = { Button(onClick = {}) { Text("OK") } }, text = { DialogBody { Text("Words") } }) }
+    fun boxInWindowThatTakesNoFocus() = showThen(alertWithABox) { it.window!!.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) }
 
     @Test
-    fun alertWithScrollingBox() = show { AlertDialog(onDismissRequest = {}, confirmButton = { Button(onClick = {}) { Text("OK") } }, text = { DialogBody { OutlinedTextField(value = "", onValueChange = {}, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth()) } }) }
+    fun boxSwitchedOff() = show { AlertDialog(onDismissRequest = {}, confirmButton = { Button(onClick = {}) { Text("OK") } }, text = { OutlinedTextField(value = "", onValueChange = {}, enabled = false, label = { Text("Title") }, singleLine = true) }) }
 
     @Test
-    fun scrollingBoxOnThePage() = show { DialogBody { OutlinedTextField(value = "", onValueChange = {}, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth()); Hint("A hint.") } }
+    fun boxReadOnly() = show { AlertDialog(onDismissRequest = {}, confirmButton = { Button(onClick = {}) { Text("OK") } }, text = { OutlinedTextField(value = "", onValueChange = {}, readOnly = true, label = { Text("Title") }, singleLine = true) }) }
 
     @Test
-    fun alertWithTitleAndDismiss() = show { AlertDialog(onDismissRequest = {}, title = { Text("New trip") }, confirmButton = { Button(enabled = false, onClick = {}) { Text("Make the trip") } }, dismissButton = { Button(onClick = {}) { Text("Cancel") } }, text = { Text("Words") }) }
+    fun boxWithoutLabel() = show { AlertDialog(onDismissRequest = {}, confirmButton = { Button(onClick = {}) { Text("OK") } }, text = { OutlinedTextField(value = "", onValueChange = {}, singleLine = true) }) }
+
+    @Test
+    fun plainBox() = show { AlertDialog(onDismissRequest = {}, confirmButton = { Button(onClick = {}) { Text("OK") } }, text = { androidx.compose.foundation.text.BasicTextField(value = "", onValueChange = {}) }) }
+
+    @Test
+    fun alertWithBox() = show(alertWithABox)
 }
