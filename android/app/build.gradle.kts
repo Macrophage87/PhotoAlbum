@@ -82,6 +82,27 @@ android {
         compose = true
         buildConfig = true
     }
+
+    testOptions {
+        unitTests {
+            // The app's own font and drawables are there for the tests that draw screens.
+            isIncludeAndroidResources = true
+            all {
+                // Drawing every screen to a picture (src/test/.../screens) is slow and wanted only when the looks are
+                // being judged: ./gradlew testDebugUnitTest -Pscreenshots. The ordinary run leaves it out.
+                if (project.hasProperty("screenshots")) {
+                    it.systemProperty("roborazzi.test.record", "true")
+                    it.maxHeapSize = "3g"
+                    it.testLogging {
+                        events("failed")
+                        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                    }
+                } else {
+                    it.exclude("**/screens/**")
+                }
+            }
+        }
+    }
 }
 
 kotlin {
@@ -112,4 +133,11 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    // Drawing the screens to pictures on the build machine, against a pretend album (see src/test/.../screens).
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.80.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.80.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

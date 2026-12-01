@@ -462,7 +462,7 @@ private fun SignedOutScreen(onSignIn: () -> Unit, onSignOut: () -> Unit) {
 }
 
 @Composable
-private fun SetupScreen(
+internal fun SetupScreen(
     store: TokenStore,
     handedBack: String?,
     onHandled: () -> Unit,
@@ -582,7 +582,7 @@ private const val SIGN_OUT_WAIT_MS = 8_000L
 
 /** The front page: the album's latest trips to open, and the few things the app does. */
 @Composable
-private fun HomeScreen(
+internal fun HomeScreen(
     api: AlbumApi,
     baseUrl: String,
     member: Member?,
@@ -682,7 +682,7 @@ private fun HomeScreen(
  * want (Garmin, and trying one file) comes last, under "Advanced".
  */
 @Composable
-private fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit, onPhones: () -> Unit = {}) {
+internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit, onPhones: () -> Unit = {}) {
     val context = LocalContext.current
     // Bumped whenever a permission answer comes back, so everything below is read again.
     var asked by remember { mutableIntStateOf(0) }
@@ -1208,7 +1208,7 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
 
 /** The album's trips and collections, to pick one to show on a television. */
 @Composable
-private fun ShowsScreen(api: AlbumApi, onBack: () -> Unit, onChoose: (Show) -> Unit) {
+internal fun ShowsScreen(api: AlbumApi, onBack: () -> Unit, onChoose: (Show) -> Unit) {
     var problem by remember { mutableStateOf<String?>(null) }
     var asked by remember { mutableIntStateOf(0) }
     val shows by produceState<List<Show>?>(initialValue = null, api, asked) {
