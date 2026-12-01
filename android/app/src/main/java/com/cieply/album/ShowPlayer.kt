@@ -53,6 +53,32 @@ object ShowPlayer {
     var title: String = ""
         private set
 
+    /** How far the photo has really got: asked for, on the screen, or not coming. */
+    enum class OnTv { SENDING, SHOWING, FAILED }
+
+    private val reached = MutableStateFlow(OnTv.SENDING)
+    private val mapped = MutableStateFlow(false)
+
+    /** Whether the television has the current photo up. It is `SHOWING` only once the television has said so. */
+    val onTv: StateFlow<OnTv> get() = reached
+
+    /** Whether the television draws a small map of where each photo was taken. Off unless the member turns it on. */
+    val map: StateFlow<Boolean> get() = mapped
+
+    private var confirming: Job? = null
+
+    fun setMap(on: Boolean) {
+        mapped.value = on
+        app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(MAP, on)?.apply()
+        cast()
+    }
+
+    /** Asks the television for the current photo once more, when it did not come. */
+    fun again() = cast()
+
+    private const val PREFS = "cast"
+    private const val MAP = "map"
+
     private var app: Context? = null
     private var caster: Caster? = null
     private var baseUrl: String = ""
@@ -79,8 +105,15 @@ object ShowPlayer {
 
     /** Takes up a slideshow: from here on, whatever is current is put on the television this caster is connected to. */
     fun attach(context: Context, with: Caster, albumUrl: String, showTitle: String) {
+        // Already this caster's: the slideshow carries on, under the new name.
+        if (caster === with && watching != null) {
+            baseUrl = albumUrl
+            title = showTitle
+            return
+        }
         end()
         app = context.applicationContext
+        mapped.value = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(MAP, false)
         caster = with
         baseUrl = albumUrl
         title = showTitle
@@ -144,6 +177,16 @@ object ShowPlayer {
                 ?: Slide(said.id, said.title.ifBlank { null }, null, said.day.ifBlank { null }, said.place.ifBlank { null }, said.thumb, said.url)
             settle()
         }
+        // Only the television's own word makes a photo "showing". An older page says nothing of it, and is taken at its word that it was asked.
+        val held = now.value?.id
+        if (held != null) {
+            if (said.reports && said.shown == held || !said.reports && said.id == held) {
+                reached.value = OnTv.SHOWING
+                confirming?.cancel()
+            } else if (said.failed == held && confirming?.isActive != true) {
+                reached.value = OnTv.FAILED
+            }
+        }
         val mine = said.playing && said.driver == me
         other.value = said.playing && !mine
         // Somebody else paused it or took it over. Just after this phone's own Play, the news may be older than that.
@@ -157,6 +200,7 @@ object ShowPlayer {
     fun end() {
         watching?.cancel()
         watching = null
+        confirming?.cancel()
         greeting = null
         greeted = true
         other.value = false
@@ -250,8 +294,24 @@ object ShowPlayer {
         val next = Helpers.step(order(), slide.id, 1)?.takeIf { it.id != slide.id }
         val card = Helpers.dayCard(slide, showingDay)
         showingDay = slide.dayKey ?: showingDay
-        tv.show(baseUrl, slide, card, title, next?.cast, pace.value)
+        tv.show(baseUrl, slide, card, title, next?.cast, pace.value, mapped.value)
+        // Casting loses a message now and then. Until the television says the photo is up it is asked again, twice,
+        // and only then is the member told it did not come.
+        reached.value = OnTv.SENDING
+        confirming?.cancel()
+        confirming = scope.launch {
+            repeat(2) {
+                delay(CONFIRM_MS)
+                if (now.value?.id != slide.id || tv.connected.value == null) return@launch
+                tv.show(baseUrl, slide, null, title, next?.cast, pace.value, mapped.value)
+            }
+            delay(CONFIRM_MS)
+            if (now.value?.id == slide.id && reached.value != OnTv.SHOWING) reached.value = OnTv.FAILED
+        }
     }
+
+    /** How long the television is given to say a photo is up before it is asked again. A large photo on a slow line takes a while. */
+    private const val CONFIRM_MS = 8000L
 
     /** Starts or stops the clock that moves on, and keeps the phone's processor awake only while it is needed. */
     private fun settle() {

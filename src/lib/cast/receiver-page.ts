@@ -20,9 +20,13 @@
  *   { type: "musicPause" } / { type: "musicPlay" } / { type: "musicNext" }
  *   { type: "volume", level }                   0 to 1, for the music only
  * It tells every phone connected:
- *   { type: "state", id, title, day, place, thumb, url, show, playing, driver, seconds, phones }   whenever any of it
- *       changes, so several phones can hold the remote at once and each shows what is really on the screen; `phones`
- *       is how many are connected, so one that leaves knows whether to end the show or leave it to the others
+ *   { type: "state", id, title, day, place, thumb, url, show, playing, driver, seconds, phones, shown, failed }
+ *       whenever any of it changes, so several phones can hold the remote at once and each shows what is really on
+ *       the screen; `phones` is how many are connected, so one that leaves knows whether to end the show or leave it
+ *       to the others. `id` is the slide asked for; `shown` is the one whose picture is actually on the screen, and
+ *       `failed` the one whose picture would not come, so a phone never says a photo is showing when it is not.
+ * Until the first picture is up, the waiting screen says in words how far things have got, so somebody looking at
+ * the television can tell a phone that has not connected from a picture that would not come.
  *   { type: "clipEnded", id }                   a clip has played to its end
  *   { type: "music", index, playing, count }    whenever the music changes
  */
@@ -54,7 +58,9 @@ const SCRIPT = String.raw`
   var songs = [];
   var at = 0;
   var context = cast.framework.CastReceiverContext.getInstance();
-  var state = { id: null, title: "", day: "", place: "", thumb: "", url: "", show: "", playing: false, driver: null, seconds: 10 };
+  var state = { id: null, title: "", day: "", place: "", thumb: "", url: "", show: "", playing: false, driver: null, seconds: 10, shown: null, failed: null };
+  var status = $("status");
+  function note(words) { status.textContent = words; }
   var driverSender = null;
   var turn = 0;
   var pans = 0;
@@ -77,7 +83,7 @@ const SCRIPT = String.raw`
     say({ type: "music", index: songs.length ? at : -1, playing: songs.length > 0 && !audio.paused, count: songs.length });
   }
   function tellState() {
-    say({ type: "state", id: state.id, title: state.title, day: state.day, place: state.place, thumb: state.thumb, url: state.url, show: state.show, playing: state.playing, driver: state.driver, seconds: state.seconds, phones: context.getSenders().length });
+    say({ type: "state", id: state.id, title: state.title, day: state.day, place: state.place, thumb: state.thumb, url: state.url, show: state.show, playing: state.playing, driver: state.driver, seconds: state.seconds, phones: context.getSenders().length, shown: state.shown, failed: state.failed });
   }
 
   function names(list) {
@@ -121,7 +127,12 @@ const SCRIPT = String.raw`
   }
 
   function showPhoto(m, senderId) {
-    if (!good(m.url)) return;
+    if (!good(m.url)) {
+      state.failed = text(m.id, 64) || null;
+      note("A phone asked for a photo this page does not know how to fetch.");
+      tellState();
+      return;
+    }
     var mine = ++turn;
     var next = layers[1 - top];
     var announce = text(m.card, 80);
@@ -140,17 +151,20 @@ const SCRIPT = String.raw`
     state.url = m.url;
     var seconds = Number(m.seconds);
     if (seconds >= 2 && seconds <= 600) state.seconds = seconds;
+    state.failed = null;
+    note("Fetching the photo…");
     tellState();
 
     var began = Date.now();
     var pre = new Image();
+    var address = picture(m.url);
     pre.onload = function () {
       setTimeout(function () {
         // A newer picture was asked for while this one was on its way.
         if (mine !== turn) return;
         stopClip();
         next.style.animation = "none";
-        next.src = picture(m.url);
+        next.src = address;
         // Reading a size makes the browser take "none" before the new drift is set, so the drift starts over.
         void next.offsetWidth;
         next.style.animation = (pans++ % 2 ? "drift-a " : "drift-b ") + Math.max(8, state.seconds + 3) + "s ease-out forwards";
@@ -159,6 +173,8 @@ const SCRIPT = String.raw`
         top = 1 - top;
         idle.style.display = "none";
         card.style.opacity = 0;
+        state.shown = state.id;
+        tellState();
 
         capTitle.textContent = state.title;
         capWhere.textContent = [state.day, state.place].filter(Boolean).join(" · ");
@@ -176,8 +192,16 @@ const SCRIPT = String.raw`
         if (good(m.next)) { var ahead = new Image(); ahead.src = picture(m.next); }
       }, Math.max(0, wait - (Date.now() - began)));
     };
-    pre.onerror = function () { if (mine === turn) card.style.opacity = 0; };
-    pre.src = picture(m.url);
+    pre.onerror = function () {
+      // The sharper copy would not come: the ordinary one is asked for before giving up.
+      if (address !== m.url) { address = m.url; pre.src = address; return; }
+      if (mine !== turn) return;
+      card.style.opacity = 0;
+      state.failed = state.id;
+      note("The photo would not come from the album. Check this television's internet.");
+      tellState();
+    };
+    pre.src = address;
   }
 
   clip.addEventListener("ended", function () {
@@ -238,6 +262,7 @@ const SCRIPT = String.raw`
     var none = context.getSenders().length === 0;
     if (none && !leaving) leaving = setTimeout(function () { context.stop(); }, 10 * 60 * 1000);
     if (!none && leaving) { clearTimeout(leaving); leaving = null; }
+    if (!state.shown) note(none ? "Waiting for a phone." : "A phone is connected. Waiting for it to send a photo.");
     // The phone that was moving the slideshow on has gone: say so, so another can take over.
     if (event && event.type === cast.framework.system.EventType.SENDER_DISCONNECTED && driverSender && event.senderId === driverSender) {
       state.playing = false; state.driver = null; driverSender = null;
@@ -254,6 +279,7 @@ const SCRIPT = String.raw`
   options.skipPlayersLoad = true;
   options.customNamespaces = {};
   options.customNamespaces[NS] = cast.framework.system.MessageType.JSON;
+  note("Waiting for a phone.");
   context.start(options);
 })();
 `;
@@ -296,11 +322,12 @@ img.slide,#clip{position:absolute;inset:0;width:100%;height:100%;object-fit:cont
 #card-day{font-size:5vw;font-weight:bold;padding:0 6vw}
 #card-show{font-size:2.4vw;color:#cfd6e0;margin-top:1.2vw}
 #idle{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:4vw;color:#cfd6e0}
+#status{font-size:2vw;color:#cfd6e0;margin-top:1.5vw;padding:0 8vw;text-align:center}
 #screen{font-size:1.3vw;color:#7d8794;margin-top:1vw}
 </style>
 </head>
 <body>
-<div id="idle"><div>Family Album</div><div id="screen"></div></div>
+<div id="idle"><div>Family Album</div><div id="status">Starting…</div><div id="screen"></div></div>
 <img id="a" class="slide" alt="">
 <img id="b" class="slide" alt="">
 <video id="clip" playsinline></video>

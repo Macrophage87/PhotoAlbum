@@ -575,7 +575,7 @@ private fun DeleteActivityDialog(api: AlbumApi, page: ActivityPage, onDeleted: (
 /** The top of an activity's page: what and when it was, what can be done with it, its figures, route and description. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, problem: String?, cast: @Composable (Modifier) -> Unit, onAdd: () -> Unit, onShare: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, problem: String?, cast: @Composable (Modifier) -> Unit, onMap: () -> Unit, onAdd: () -> Unit, onShare: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Hint(listOf(shown.label, shown.tripTitle).filter { it.isNotBlank() }.joinToString(" · "))
@@ -590,6 +590,7 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
             val even = Modifier.weight(1f)
             OutlinedButton(modifier = even, onClick = onShare) { Text("Share") }
             if (shown.items.isNotEmpty()) cast(even)
+            if (shown.tripSlug.isNotEmpty()) OutlinedButton(modifier = even, onClick = onMap) { ButtonIcon(AlbumIcons.Map); Text("Map") }
             if (shown.canEdit) OutlinedButton(modifier = even, onClick = onEdit) { Text("Change") }
             if (shown.canEdit) OutlinedButton(modifier = even, onClick = onDelete) { Text("Delete") }
             if (shown.page.isNotEmpty()) {
@@ -647,6 +648,7 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
+    var mapping by remember { mutableStateOf(false) }
 
     LaunchedEffect(api, activityId, again) {
         page = askAlbum({ problem = it }) { api.activity(activityId) } ?: page
@@ -656,6 +658,12 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
     val open = viewing
     if (shown != null && open != null && shown.items.isNotEmpty()) {
         Viewer(api, baseUrl, shown.items, open, shown.title, onClose = { viewing = null })
+        return
+    }
+    // Its map: the trip's, drawn with this activity's route alone and opened on it.
+    if (shown != null && mapping) {
+        BackHandler { mapping = false }
+        MapScreen(api, baseUrl, MapOf("trip", shown.tripSlug, shown.title, shown.id), onBack = { mapping = false })
         return
     }
     BackHandler { onBack(null) }
@@ -679,7 +687,7 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
                     val failed = problem
                     if (failed == null) Progress("Fetching the activity…") else TryAgain(failed) { again++ }
                 } else {
-                    ActivityHeader(baseUrl, shown, said, problem, cast = { m -> CastButton(api, baseUrl, shown.title, m) { shown.items.map { it.id } } }, onAdd = { onAdd(shown.outing) }, onShare = { sharing = true }, onEdit = { said = null; editing = true }, onDelete = { said = null; deleting = true })
+                    ActivityHeader(baseUrl, shown, said, problem, cast = { m -> CastButton(api, baseUrl, shown.title, m) { shown.items.map { it.id } } }, onMap = { mapping = true }, onAdd = { onAdd(shown.outing) }, onShare = { sharing = true }, onEdit = { said = null; editing = true }, onDelete = { said = null; deleting = true })
                 }
             }
             }
