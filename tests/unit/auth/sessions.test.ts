@@ -54,16 +54,36 @@ describe("where a member is signed in", () => {
     const laptop = await session(pat);
     const phone = await createDeviceToken(db, pat, "Pixel", phoneBrowser.id);
     // Somebody else's id names nothing.
-    expect(await signOutPhoneAndBrowser(db, sam, phone.id, true)).toBe(false);
-    expect(await signOutPhoneAndBrowser(db, pat, phone.id, true)).toBe(true);
+    expect((await signOutPhoneAndBrowser(db, sam, phone.id, true)).phone).toBe(false);
+    expect(await signOutPhoneAndBrowser(db, pat, phone.id, true)).toEqual({ phone: true, browsers: 1, everyBrowser: false });
     expect(await db.deviceToken.count()).toBe(0);
     expect((await db.session.findMany({ where: { userId: pat } })).map((s) => s.id)).toEqual([laptop.id]);
+  });
+
+  it("signs every other browser out with a lost phone whose own browser it cannot tell, and says so", async () => {
+    const here = await session(pat);
+    await session(pat);
+    await session(pat);
+    await session(sam);
+    // Connected before the browser was recorded.
+    const old = await createDeviceToken(db, pat, "Pixel");
+    expect(await signOutPhoneAndBrowser(db, pat, old.id, true, here.id)).toEqual({ phone: true, browsers: 2, everyBrowser: true });
+    expect((await db.session.findMany({ where: { userId: pat } })).map((s) => s.id)).toEqual([here.id]);
+    expect(await db.session.count({ where: { userId: sam } })).toBe(1);
+
+    // Its browser has signed in afresh since, so the one recorded is gone.
+    const gone = await session(pat);
+    await session(pat);
+    const stale = await createDeviceToken(db, pat, "Moto", gone.id);
+    await db.session.delete({ where: { id: gone.id } });
+    expect(await signOutPhoneAndBrowser(db, pat, stale.id, true, here.id)).toEqual({ phone: true, browsers: 1, everyBrowser: true });
+    expect((await db.session.findMany({ where: { userId: pat } })).map((s) => s.id)).toEqual([here.id]);
   });
 
   it("signs the app alone out when not asked for the browser", async () => {
     const phoneBrowser = await session(pat);
     const phone = await createDeviceToken(db, pat, "Pixel", phoneBrowser.id);
-    expect(await signOutPhoneAndBrowser(db, pat, phone.id, false)).toBe(true);
+    expect(await signOutPhoneAndBrowser(db, pat, phone.id, false)).toEqual({ phone: true, browsers: 0, everyBrowser: false });
     expect(await db.session.count({ where: { userId: pat } })).toBe(1);
   });
 
