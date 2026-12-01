@@ -293,13 +293,13 @@ class ScreenshotsTest {
 
     @Test
     fun settings() {
-        show { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
+        show { MoreScreen(api, onBack = {}, onSignOut = {}) }
         capture("settings")
     }
 
     @Test
     fun settingsDark() {
-        show(dark = true) { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
+        show(dark = true) { MoreScreen(api, onBack = {}, onSignOut = {}) }
         capture("settings-dark")
     }
 

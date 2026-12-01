@@ -17,7 +17,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -137,6 +136,9 @@ private sealed interface Screen {
 
     /** The phones signed in to the app as this member, to sign one out. */
     data object Phones : Screen
+
+    /** Trying one file, for whoever is checking the app (Testing.kt): one step back from Settings. */
+    data object Testing : Screen
 
     /** Choosing a trip or a collection to show on a television. */
     data object Shows : Screen
@@ -419,8 +421,12 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
 
     when (val at = screen) {
         is Screen.Item -> {
+            BackHandler { screen = Screen.Testing }
+            ItemScreen(api, current.baseUrl, member, at, onBack = { screen = Screen.Testing })
+        }
+        Screen.Testing -> {
             BackHandler { screen = Screen.More }
-            ItemScreen(api, current.baseUrl, member, at, onBack = { screen = Screen.More })
+            TestingScreen(onBack = { screen = Screen.More }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) })
         }
         is Screen.Pick -> {
             BackHandler { screen = at.back }
@@ -459,7 +465,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         }
         Screen.More -> {
             BackHandler { screen = hub }
-            MoreScreen(api, onBack = { screen = hub }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = { confirmingSignOut = true }, onPhones = { screen = Screen.Phones })
+            MoreScreen(api, onBack = { screen = hub }, onSignOut = { confirmingSignOut = true }, onPhones = { screen = Screen.Phones }, onTesting = { screen = Screen.Testing })
         }
         Screen.Phones -> {
             BackHandler { screen = Screen.More }
@@ -876,36 +882,20 @@ internal fun MenuScreen(
 
 /**
  * The settings, in the order they matter to most people: adding photos, the weekly email, the account. What few will
- * want (Garmin, and trying one file) comes last, under "Advanced".
+ * want (Garmin) comes last, under "Advanced"; trying one file is a step further back, on its own page ("For testing").
  */
 @Composable
-internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit, onPhones: () -> Unit = {}) {
+internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onSignOut: () -> Unit, onPhones: () -> Unit = {}, onTesting: () -> Unit = {}) {
     val context = LocalContext.current
     // Bumped whenever a permission answer comes back, so everything below is read again.
     var asked by remember { mutableIntStateOf(0) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked++ }
-    val systemPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPick(uri, Origin.SYSTEM_PICKER)
-    }
-    val fileChooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) onPick(uri, Origin.FILE_CHOOSER)
-    }
 
     val access = remember(asked) { Media.libraryAccess(context) }
     val location = remember(asked) { Media.mediaLocationGranted(context) }
-    val library by produceState(initialValue = emptyList<LibraryItem>(), asked) {
-        value = withContext(Dispatchers.IO) { Media.recent(context) }
-    }
 
     Page("Settings", onBack) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 104.dp),
-        modifier = Modifier.fillMaxSize().padding(horizontal = ScreenEdge),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = ScreenEdge, end = ScreenEdge, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("Adding photos")
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -916,7 +906,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                 }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("What Android allows this app", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+                        Text("What this phone lets the app see", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                         Text(
                             when (access) {
                                 LibraryAccess.ALL -> "Photos and videos: all of them."
@@ -924,7 +914,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                                 LibraryAccess.NONE -> "Photos and videos: none yet."
                             },
                         )
-                        if (location) Said("Location inside photos: allowed.") else Problem("Location inside photos: not allowed, so Android will blank it out.")
+                        if (location) Said("Where each photo was taken: allowed.") else Problem("Where each photo was taken: not allowed. Photos are added without their place.")
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) {
                             Text(if (access == LibraryAccess.NONE) "Allow access" else "Change what is allowed")
                         }
@@ -941,29 +931,8 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                 SectionTitle("Advanced")
                 Hint("Most people never need anything below here.")
                 GarminSettings()
-                Text("Testing one file", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-                Hint("Pick one thing to see what Android hands over and what the album makes of it. Each way of picking is tested separately, because Android treats them differently.")
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { systemPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-                ) { Text("Pick with Android's photo picker") }
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { fileChooser.launch(arrayOf("image/*", "video/*")) },
-                ) { Text("Pick with Android's file chooser") }
-                Text("Or tap one from this phone's library:", style = MaterialTheme.typography.titleSmall)
-                if (library.isEmpty()) {
-                    Hint(if (access == LibraryAccess.NONE) "Allow access above to see the library here." else "Nothing to show yet.")
-                }
-            }
+                Line("For testing", "Check how the app treats one photo or video. Not for adding photos.", icon = AlbumIcons.Settings, onClick = onTesting)
         }
-        items(library, key = { it.uri.toString() }) { entry ->
-            Box(Modifier.photoTile().clickable(onClickLabel = "try this one", role = Role.Button) { onPick(entry.uri, Origin.LIBRARY) }) {
-                Thumbnail(entry.uri, Modifier.fillMaxSize(), description = if (entry.video) "Video" else "Photo")
-                if (entry.video) TileMark("Video", Modifier.align(Alignment.BottomStart))
-            }
-        }
-    }
     }
 }
 
@@ -1929,7 +1898,7 @@ private fun loadThumbnail(context: Context, uri: Uri): Bitmap? = try {
  * is passed over, which is right only where words beside it say what it is.
  */
 @Composable
-private fun Thumbnail(uri: Uri, modifier: Modifier = Modifier, description: String? = null) {
+internal fun Thumbnail(uri: Uri, modifier: Modifier = Modifier, description: String? = null) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(initialValue = null, uri) {
         value = withContext(Dispatchers.IO) { loadThumbnail(context, uri) }
