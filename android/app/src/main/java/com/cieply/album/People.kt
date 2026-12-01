@@ -385,7 +385,7 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
                 } else if (all.isEmpty()) {
                     Text("No photos of ${person.name} yet.")
                 } else {
-                    Box(Modifier.fillMaxWidth()) { CastButton(api, baseUrl, person.name, Modifier.widthIn(max = ReadingWidth).fillMaxWidth()) { all.map { it.id } } }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { CastButton(api, baseUrl, person.name, Modifier.widthIn(max = ReadingWidth).fillMaxWidth()) { all.map { it.id } } }
                 }
             }
         }

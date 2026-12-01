@@ -544,7 +544,7 @@ private fun DeleteActivityDialog(api: AlbumApi, page: ActivityPage, onDeleted: (
         onDismissRequest = { if (!busy) onClose() },
         title = { Text("Delete \"${page.title}\"?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DialogBody {
                 Text("Its photos stay on the trip, and go on whatever other activity covers the time they were taken. This cannot be undone.")
                 if (page.hasTrack) {
                     Row(
@@ -685,8 +685,9 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Box(Modifier.fillMaxWidth()) {
-            Column(Modifier.widthIn(max = ReadingWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Kept to a comfortable width in the middle of a tablet's grid, as other pages' words are.
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = ReadingWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (shown == null) {
                     val failed = problem
                     if (failed == null) Progress("Fetching the activity…") else TryAgain(failed) { again++ }

@@ -423,7 +423,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
             onDismissRequest = { ordering = false },
             title = { Text("Order and grouping") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (kind == ExploreKind.TIMELINE) {
                         SectionTitle("Which comes first")
                         Line("Newest first", "", newest) { newest = true }

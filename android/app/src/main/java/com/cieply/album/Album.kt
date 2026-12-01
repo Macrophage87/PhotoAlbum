@@ -515,7 +515,7 @@ internal fun BrowseScreen(api: AlbumApi, onOpen: (Show) -> Unit, frame: @Composa
     val ofKind = (list ?: emptyList()).filter { it.kind == kind }
     frame {
         Page("Trips and collections", onBack = null, wide = true) {
-            Segmented(listOf("Trips", "Collections"), if (collections) 1 else 0, Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth)) { collections = it == 1 }
+            Segmented(listOf("Trips", "Collections"), if (collections) 1 else 0, Modifier.align(Alignment.CenterHorizontally).padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth)) { collections = it == 1 }
             // As many to a row as fit comfortably: one on a phone, two or three on a tablet.
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 340.dp),
@@ -534,9 +534,11 @@ internal fun BrowseScreen(api: AlbumApi, onOpen: (Show) -> Unit, frame: @Composa
                 items(ofKind, key = { "${it.kind}-${it.slug}" }) { show -> PlaceCard(api, show) { onOpen(show) } }
                 // Making a new one is for the few who do it: after the list, not before it.
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    OutlinedButton(modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp).widthIn(max = ReadingWidth), onClick = { making = kind }) {
-                        ButtonIcon(AlbumIcons.Add)
-                        Text(if (collections) "New collection" else "New trip")
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        OutlinedButton(modifier = Modifier.padding(top = 8.dp, bottom = 16.dp).widthIn(max = ReadingWidth).fillMaxWidth(), onClick = { making = kind }) {
+                            ButtonIcon(AlbumIcons.Add)
+                            Text(if (collections) "New collection" else "New trip")
+                        }
                     }
                 }
             }
