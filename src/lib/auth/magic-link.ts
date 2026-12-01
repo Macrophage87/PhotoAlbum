@@ -16,8 +16,11 @@ const FROM_A_MEMBER_STAYING = { invitedBy: { removingAt: null } } as const;
 /** How many unused, unexpired links an address may hold before asking again sends nothing new. */
 export const MAX_OUTSTANDING_LINKS = 3;
 
-/** The shared allowance of sign-in mail (SIGN_IN_MAIL_PER_HOUR): take one, or give one back for mail never sent. */
-export type MailAllowance = { take(): boolean; giveBack(): void };
+/**
+ * The shared allowance of sign-in mail (SIGN_IN_MAIL_PER_HOUR): whether there is room, take one, or give one back
+ * for mail never sent.
+ */
+export type MailAllowance = { hasRoom(): boolean; take(): boolean; giveBack(): void };
 
 export type RequestResult =
   | { ok: true; token: string; email: string; charged: boolean }
@@ -43,8 +46,10 @@ export const EXPIRED_LINK_GRACE_MS = 24 * 60 * 60 * 1000;
  * way, with a placeholder whose raw token nobody ever sees, so the answers never tell a member from a stranger.
  *
  * An address's first live link always goes out. Only a second or third is taken from the shared mail allowance,
- * so whoever fills that allowance can delay repeat links but never stop anybody signing in; strangers are charged
- * the same, so how fast it fills says nothing about membership.
+ * so whoever fills that allowance can delay repeat links but never stop anybody signing in. Only a link that is
+ * really mailed is charged: a stranger's placeholder is checked against the allowance exactly as a member's link is
+ * (a full allowance answers both "busy"), but takes nothing from it, so asking for made-up addresses cannot use up
+ * the allowance members' repeat links need.
  */
 export async function requestMagicLink(rawEmail: string, deps: MagicLinkDeps & { mail?: MailAllowance }): Promise<RequestResult> {
   const { db } = deps;
@@ -60,8 +65,7 @@ export async function requestMagicLink(rawEmail: string, deps: MagicLinkDeps & {
     const outstanding = await tx.magicLinkToken.count({ where: { email, usedAt: null, expiresAt: { gt: now } } });
     if (outstanding >= MAX_OUTSTANDING_LINKS) return { ok: false, reason: "recently_sent" } as const;
     const mail = outstanding > 0 ? deps.mail : undefined;
-    if (mail && !mail.take()) return { ok: false, reason: "busy" } as const;
-    const charged = Boolean(mail);
+    if (mail && !mail.hasRoom()) return { ok: false, reason: "busy" } as const;
 
     const [user, invite, counts] = await Promise.all([
       tx.user.findUnique({ where: { email } }),
@@ -70,6 +74,9 @@ export async function requestMagicLink(rawEmail: string, deps: MagicLinkDeps & {
     ]);
     // A member being removed is treated as a stranger: charged a placeholder, sent nothing.
     const allowed = user ? !user.removingAt : Boolean(invite) || canBootstrapAdmin(email, counts, deps.adminEmail);
+    // Room was there a moment ago; another request may have taken the last of it since.
+    const charged = Boolean(mail && allowed);
+    if (charged && !mail!.take()) return { ok: false, reason: "busy" } as const;
     const token = generateToken();
     await tx.magicLinkToken.create({
       // A stranger's placeholder is hashed from a token nobody is sent, so it can never be used.

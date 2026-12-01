@@ -40,7 +40,11 @@ vi.mock("@/lib/google/account", () => ({
     return token ? "revoked" : "none";
   },
 }));
-vi.mock("next/headers", () => ({ headers: async () => who.headers }));
+const jar = vi.hoisted(() => new Map<string, string>());
+vi.mock("next/headers", () => ({
+  headers: async () => who.headers,
+  cookies: async () => ({ get: (name: string) => (jar.has(name) ? { name, value: jar.get(name) } : undefined), set: (name: string, value: string) => void jar.set(name, value), delete: (name: string) => void jar.delete(name) }),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 vi.mock("next/navigation", () => ({ redirect: (to: string) => { throw new Error(`REDIRECT:${to}`); } }));
 vi.mock("@/lib/jobs/boss", () => ({ enqueue: async () => {} }));
@@ -128,6 +132,26 @@ describe("sign-in links and the Admin page", () => {
     if (!two.ok) throw new Error();
     await expect(confirmSignIn(form({ token: two.token, next: "/\t/evil.example.com" }))).rejects.toThrow(/^REDIRECT:\/$/);
     await expect(confirmSignIn(form({ token: two.token }))).rejects.toThrow("REDIRECT:/auth/signin?error=used");
+  });
+
+  it("goes on to a phone's request only in the browser that asked for the email, never from the emailed link", async () => {
+    jar.clear();
+    await db.user.create({ data: { email: "grandma@example.com", role: "MEMBER" } });
+    who.headers = new Headers({ "x-forwarded-for": "198.51.100.41" });
+    const phone = "/account/phone?challenge=" + "a".repeat(43) + "&name=Pixel";
+    await requestSignIn({ status: "idle" }, form({ email: "grandma@example.com", next: phone }));
+    await Promise.all(mailer.pending.splice(0));
+    const link = new URL(who.mail.at(-1)!.text);
+    // The email names only the bare page; the challenge stays in this browser.
+    expect(link.searchParams.get("next")).toBe("/account/phone");
+    expect(jar.get("phone_next")).toBe(phone);
+    const token = link.searchParams.get("token")!;
+    await expect(confirmSignIn(form({ token, next: "/account/phone" }))).rejects.toThrow(`REDIRECT:${phone}`);
+    expect(jar.has("phone_next")).toBe(false);
+    // Somebody else's challenge written into the form is not followed, and another browser lands on the bare page.
+    const other = await requestMagicLink("owner@example.com", { db });
+    if (!other.ok) throw new Error();
+    await expect(confirmSignIn(form({ token: other.token, next: phone }))).rejects.toThrow(/^REDIRECT:\/account\/phone$/);
   });
 
   it("a second tap on a used link, already signed in, just carries on", async () => {

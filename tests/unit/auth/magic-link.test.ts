@@ -164,7 +164,7 @@ describe("magic link", () => {
   it("takes only an address's second and third live link from the mail allowance, and gives back a withdrawn one", async () => {
     await db.user.create({ data: { email: "grandma@example.com", role: "ADMIN" } });
     let taken = 0;
-    const mail = { take: () => (taken < 1 ? (taken++, true) : false), giveBack: () => void taken-- };
+    const mail = { hasRoom: () => taken < 1, take: () => (taken < 1 ? (taken++, true) : false), giveBack: () => void taken-- };
     const first = await requestMagicLink("grandma@example.com", { ...deps(), mail });
     expect(first).toMatchObject({ ok: true, charged: false });
     const second = await requestMagicLink("grandma@example.com", { ...deps(), mail });
@@ -174,12 +174,15 @@ describe("magic link", () => {
     await withdrawMagicLink(second.token, true, { db, mail });
     expect(taken).toBe(0);
     expect(await checkMagicLink(second.token, deps())).toEqual({ ok: false, reason: "invalid" });
-    // A stranger's second request is charged exactly like a member's.
-    let strangerTaken = 0;
-    const strangerMail = { take: () => (strangerTaken++, true), giveBack: () => {} };
+    // A stranger's second request is checked against the allowance as a member's is, but nothing is mailed, so
+    // nothing is taken: made-up addresses cannot use up what members' repeat links need.
+    let strangerTaken = 0, strangerAsked = 0;
+    const strangerMail = { hasRoom: () => (strangerAsked++, true), take: () => (strangerTaken++, true), giveBack: () => {} };
     await requestMagicLink("stranger@example.com", { ...deps(), mail: strangerMail });
-    await requestMagicLink("stranger@example.com", { ...deps(), mail: strangerMail });
-    expect(strangerTaken).toBe(1);
+    expect(await requestMagicLink("stranger@example.com", { ...deps(), mail: strangerMail })).toEqual({ ok: false, reason: "not_invited" });
+    expect([strangerAsked, strangerTaken]).toEqual([1, 0]);
+    // A full allowance answers a stranger exactly as it answers a member.
+    expect(await requestMagicLink("stranger@example.com", { ...deps(), mail: { hasRoom: () => false, take: () => false, giveBack: () => {} } })).toEqual({ ok: false, reason: "busy" });
   });
 
   it("clears links a day past expiry out of the whole table, on requests and in the daily purge", async () => {

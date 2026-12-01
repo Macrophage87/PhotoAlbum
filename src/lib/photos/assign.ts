@@ -1,4 +1,5 @@
 import type { LocalDay } from "@/lib/time/local-day";
+import type { TripVisibility } from "@/generated/prisma/enums";
 import { dateColumnToDay } from "@/lib/time/local-day";
 
 export type TripDateRange = { id: string; startDate: Date; endDate: Date };
@@ -38,4 +39,26 @@ export function whoWasThere(uploaderId: string) {
 /** The same rule over activities already loaded with their participants: the ones this uploader may be filed on. */
 export function openTo<T extends { participants: { id: string }[] }>(activities: T[], uploaderId: string): T[] {
   return activities.filter((a) => a.participants.length === 0 || a.participants.some((p) => p.id === uploaderId));
+}
+
+/**
+ * Whether the album's own guess (a photograph's date falling on a trip's days, or on one of its outings' hours) may
+ * put a photograph on this trip: only when the trip is members-only. A guess is not the uploader's choice, and a
+ * public or link-shared trip would show the photograph to people outside the family the moment it was processed,
+ * whatever it shows (a Takeout or Google Photos import brings years of pictures that merely share a trip's dates).
+ * Such a photograph stays without a trip, where its uploader finds it and can file it, with the usual warning about
+ * who will see it. A trip the uploader chose themselves is their answer and is never second-guessed here.
+ */
+export function guessMayFileOn(trip: { visibility: TripVisibility }): boolean {
+  return trip.visibility === "PRIVATE";
+}
+
+/**
+ * Where-clause for the activities the clock may file a photograph on, on a trip of this visibility: an outing with
+ * its own secret link shows its photographs to whoever holds the link, so the clock files onto one only when the
+ * trip is public anyway. `keep` is the activity the photograph is on already, which the clock does not take it off.
+ */
+export function clockMayFileOnActivity(tripVisibility: TripVisibility | null | undefined, keep?: string | null) {
+  if (tripVisibility === "PUBLIC") return {};
+  return keep ? { OR: [{ shareToken: null }, { id: keep }] } : { shareToken: null };
 }

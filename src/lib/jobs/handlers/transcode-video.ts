@@ -7,7 +7,7 @@ import { env } from "@/lib/env";
 import { localFileOf, storage } from "@/lib/storage";
 import { makeRenditions } from "@/lib/images/renditions";
 import { ffmpeg, posterArgs, probe, transcodeArgs } from "@/lib/video/ffmpeg";
-import { pickTripByDay, whoWasThere } from "@/lib/photos/assign";
+import { guessMayFileOn, pickTripByDay, whoWasThere } from "@/lib/photos/assign";
 import { pickTripByCoverage } from "@/lib/photos/trip-by-coverage";
 import { activityFor } from "@/lib/activities/reassign";
 import { dateByHand, dateMovedSince, lockedPhoto, offsetForKeptDate, placeByHand, tripChangedSinceQueued } from "@/lib/photos/member-owned";
@@ -94,9 +94,10 @@ export async function transcodeVideo(job: TranscodeVideoJob, signal?: AbortSigna
       // activity or a track at that moment is chosen once the row is locked, from what is there then.
       let dayless: { id: string; startDate: Date; endDate: Date; timezone: string }[] | null = null;
       if (!trip && !tripChangedSinceQueued(job, photo)) {
-        const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true } });
+        const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true, visibility: true } });
         const matches = candidates.filter((c) => pickTripByDay([c], localDayFromOffset(instant, offsetMinutesInZone(instant, c.timezone))));
-        if (matches.length === 1) trip = await db.trip.findUnique({ where: { id: matches[0].id } });
+        // Only onto a members-only trip (see `guessMayFileOn`); otherwise it stays without a trip.
+        if (matches.length === 1 && guessMayFileOn(matches[0])) trip = await db.trip.findUnique({ where: { id: matches[0].id } });
         if (matches.length === 0) dayless = candidates;
       }
       // A hand-set date keeps the zone it was typed in.

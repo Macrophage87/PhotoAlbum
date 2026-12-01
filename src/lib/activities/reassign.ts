@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
-import { openTo, pickActivityByTime, whoWasThere } from "@/lib/photos/assign";
+import { clockMayFileOnActivity, openTo, pickActivityByTime, whoWasThere } from "@/lib/photos/assign";
 
 /**
  * The one place the album files photographs on activities by the clock, and the rules every automatic path shares:
@@ -31,7 +31,10 @@ export async function activityFor(
     if (photo.activityId && (await client.activity.count({ where: { id: photo.activityId, tripId } }))) return { activityId: photo.activityId, activitySetById: photo.activitySetById };
   }
   if (!tripId || !takenAt) return { activityId: null, activitySetById: null };
-  const activities = await client.activity.findMany({ where: { tripId, ...whoWasThere(photo.uploaderId) }, select: { id: true, startTime: true, endTime: true } });
+  // An outing with its own secret link only where that shows nobody new (see `clockMayFileOnActivity`).
+  const trip = await client.trip.findUnique({ where: { id: tripId }, select: { visibility: true } });
+  const keep = photo.tripId === tripId ? photo.activityId : null;
+  const activities = await client.activity.findMany({ where: { tripId, AND: [whoWasThere(photo.uploaderId), clockMayFileOnActivity(trip?.visibility, keep)] }, select: { id: true, startTime: true, endTime: true } });
   return { activityId: pickActivityByTime(activities, takenAt)?.id ?? null, activitySetById: null };
 }
 
@@ -71,13 +74,17 @@ export function activityVanished(err: unknown): boolean {
 }
 
 async function refileOnce(tripId: string, scope: Prisma.PhotoWhereInput): Promise<void> {
-  const [activities, photos] = await Promise.all([
-    db.activity.findMany({ where: { tripId }, select: { id: true, startTime: true, endTime: true, participants: { select: { id: true } } } }),
+  const [activities, photos, trip] = await Promise.all([
+    db.activity.findMany({ where: { tripId }, select: { id: true, startTime: true, endTime: true, shareToken: true, participants: { select: { id: true } } } }),
     db.photo.findMany({ where: { AND: [{ tripId, activitySetById: null }, scope] }, select: { id: true, takenAt: true, uploaderId: true, activityId: true } }),
+    db.trip.findUnique({ where: { id: tripId }, select: { visibility: true } }),
   ]);
+  // An outing with its own secret link takes a photograph by the clock only where that shows nobody new: on a public
+  // trip, or one it is on already (see `clockMayFileOnActivity`).
+  const linkedOk = (a: { id: string; shareToken: string | null }, current: string | null) => trip?.visibility === "PUBLIC" || !a.shareToken || a.id === current;
   const moves: { photo: (typeof photos)[number]; to: string | null }[] = [];
   for (const p of photos) {
-    const to = p.takenAt ? pickActivityByTime(openTo(activities, p.uploaderId), p.takenAt)?.id ?? null : null;
+    const to = p.takenAt ? pickActivityByTime(openTo(activities, p.uploaderId).filter((a) => linkedOk(a, p.activityId)), p.takenAt)?.id ?? null : null;
     if (to !== p.activityId) moves.push({ photo: p, to });
   }
   // Written a thousand at a time, and each only if it is still as it was read: a member filing it by hand, or

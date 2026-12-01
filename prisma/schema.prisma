@@ -286,6 +286,10 @@ model Session {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   createdAt DateTime @default(now())
+  /// Written at most hourly, so the account page can say "last used"; see src/lib/auth/sessions.ts.
+  lastUsedAt DateTime @default(now())
+  /// A plain name for the browser, from its own description at sign-in ("Chrome on a Windows computer").
+  name      String?
 
   @@index([userId])
 }
@@ -301,6 +305,9 @@ model DeviceToken {
   name       String
   createdAt  DateTime @default(now())
   lastUsedAt DateTime @default(now())
+  /// The browser session that said yes to this phone, which is the phone's own browser: signing a lost phone out can
+  /// end it too. Not a relation: the session may be gone first, and then this names nothing.
+  sessionId  String?
 
   @@index([userId])
 }
@@ -316,6 +323,8 @@ model PhoneLink {
   challenge String
   name      String
   createdAt DateTime @default(now())
+  /// The browser session that said yes, carried on to the DeviceToken.
+  sessionId String?
 
   @@index([userId])
 }

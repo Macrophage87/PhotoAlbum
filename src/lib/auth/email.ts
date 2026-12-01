@@ -20,9 +20,24 @@ function getTransporter() {
     host: e.SMTP_HOST,
     port: e.SMTP_PORT,
     secure: e.SMTP_SECURE,
+    requireTLS: !e.SMTP_SECURE && smtpRequiresTls(e.SMTP_HOST, e.SMTP_REQUIRE_TLS),
     auth: e.SMTP_USER ? { user: e.SMTP_USER, pass: e.SMTP_PASS } : undefined,
   });
   return transporter;
+}
+
+/**
+ * Whether a connection that starts in the clear (SMTP_SECURE false, port 587) must switch to TLS before anything is
+ * sent. Sign-in links and the relay's password go over it, so by default it must, and a relay that does not offer
+ * TLS (or has the offer stripped on the way) is refused rather than sent to in the clear. Every mainstream relay
+ * offers it. A relay on this machine or reached by a bare compose service name ("mailpit") is left alone unless
+ * SMTP_REQUIRE_TLS says otherwise, since a local test relay usually has no TLS and nothing crosses a network.
+ */
+export function smtpRequiresTls(host: string, setting: boolean | undefined): boolean {
+  if (setting !== undefined) return setting;
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const local = h === "localhost" || h.endsWith(".localhost") || /^127\./.test(h) || h === "::1" || !/[.:]/.test(h);
+  return !local;
 }
 
 /** Sends via SMTP when configured; otherwise logs the message so dev/self-hosters can copy the link. */
@@ -50,5 +65,17 @@ export function inviteEmail(to: string, link: string, invitedBy: string): Mail {
     subject: "You're invited to the family photo album",
     text: `${invitedBy} invited you to the family photo album.\n\nAccept your invite:\n${link}\n\nThe invite expires in 14 days.`,
     html: `<p>${invitedBy} invited you to the family photo album.</p><p><a href="${link}">Accept your invite</a></p><p>The invite expires in 14 days.</p>`,
+  };
+}
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Told to the member each time a phone is connected to their account, so one they did not connect is noticed. */
+export function phoneConnectedEmail(to: string, phoneName: string, accountLink: string): Mail {
+  return {
+    to,
+    subject: "A phone was connected to your family album account",
+    text: `The Family Album app on "${phoneName}" was just connected to your account. It can see and change everything you can in the album.\n\nIf that was you, there is nothing to do.\n\nNot you? Sign that phone out here:\n${accountLink}`,
+    html: `<p>The Family Album app on <b>${escapeHtml(phoneName)}</b> was just connected to your account. It can see and change everything you can in the album.</p><p>If that was you, there is nothing to do.</p><p>Not you? <a href="${escapeHtml(accountLink)}">Sign that phone out on Your account</a>.</p>`,
   };
 }

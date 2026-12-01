@@ -111,6 +111,16 @@ describe("removing a member", () => {
     expect((await db.user.findUniqueOrThrow({ where: { id: m.id } })).role).toBe("MEMBER");
   });
 
+  it("makes an admin's pending invitations to join as an admin into invitations to join as a member when they are demoted", async () => {
+    const other = await member("other@example.com", "ADMIN");
+    await createInvite("newadmin@example.com", other.id, "ADMIN", { db });
+    await createInvite("newmember@example.com", other.id, "MEMBER", { db });
+    await createInvite("mine@example.com", admin, "ADMIN", { db });
+    await setRole(other.id, "MEMBER");
+    const roles = Object.fromEntries((await db.invite.findMany()).map((i) => [i.email, i.role]));
+    expect(roles).toEqual({ "newadmin@example.com": "MEMBER", "newmember@example.com": "MEMBER", "mine@example.com": "ADMIN" });
+  });
+
   it("takes their judged name with them, and keeps the revocation until Google can be told", async () => {
     const m = await member();
     await db.appSetting.create({ data: { id: "app", membersOnlyNames: [`user:${m.id}:Cousin Pat`, `user:${admin}:Dana`] } });

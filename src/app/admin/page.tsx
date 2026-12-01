@@ -9,6 +9,8 @@ import { AppShell, Container } from "@/components/layout/AppShell";
 import { InviteForm } from "@/components/admin/InviteForm";
 import { Badge, Button, Card, ConfirmSubmitButton } from "@/components/ui";
 import { finishDeletingTrip, removeMember, revokeInvite, setAlbumNameCheck, setRole } from "./actions";
+import { MemberSignIns } from "./MemberSignIns";
+import { linkKeyFromDatabase } from "@/lib/security/link-key";
 import { NameCheckChoice } from "@/components/people/NameCheckChoice";
 import { setMemberName } from "@/app/account/actions";
 import { AnnotationAdmin } from "@/components/annotation/AnnotationAdmin";
@@ -325,6 +327,11 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
 
         <section>
           <h2 className="font-display text-xl font-semibold mb-3">Members</h2>
+          {linkKeyFromDatabase() && process.env.NODE_ENV === "production" && (
+            <p className="mb-3 rounded-theme border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="link-key-unset">
+              Television and unsubscribe links are signed with a key kept in the database. Set LINK_SIGNING_KEY on the server (see the deployment guide) so a copy of the database cannot be used to open private photos.
+            </p>
+          )}
           <Card className="divide-y divide-border">
             {members.map((m) => (
               <div key={m.id} className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
@@ -356,6 +363,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
                     </form>
                   </div>
                 )}
+                {!m.removingAt && <MemberSignIns userId={m.id} label={m.name || m.email} isMe={m.id === me.id} />}
               </div>
             ))}
           </Card>

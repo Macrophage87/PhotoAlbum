@@ -6,7 +6,7 @@ import { resetTestDb } from "../helpers/reset";
 
 const who = vi.hoisted(() => ({ id: "", role: "MEMBER" as "MEMBER" | "ADMIN" }));
 const boss = vi.hoisted(() => ({ sent: [] as unknown[], jobs: new Map<string, { state: string; data: unknown; output: unknown }>(), fail: false }));
-vi.mock("@/lib/auth/viewer", () => ({ getViewer: async () => ({ kind: "user", user: { id: who.id, email: "x@example.com", name: null, role: who.role }, shareTokens: new Map() }) }));
+vi.mock("@/lib/auth/viewer", () => ({ getViewer: async () => ({ kind: "user", user: { id: who.id, email: "x@example.com", name: null, role: who.role }, shareTokens: new Map() }), cookieMayAct: () => true }));
 vi.mock("@/lib/jobs/boss", () => ({
   enqueue: async (_q: string, data: unknown) => {
     if (boss.fail) throw new Error("queue unavailable");

@@ -89,9 +89,10 @@ export function allowSignInRequest(client: string | null, limits: SignInLimits =
 let mailCeiling: RateLimiter | undefined;
 /**
  * Every repeat sign-in email the album sends, together, per hour: a guard for the mail provider's quota. Charged when
- * a link is minted and handed back if its email then fails, so checking and charging are one step.
+ * a link that will be mailed is minted and handed back if its email then fails; a placeholder for an address that
+ * may not sign in is only checked against it (see requestMagicLink).
  */
-export function signInMailPerHour(perHour: number): { take(): boolean; giveBack(): void } {
+export function signInMailPerHour(perHour: number): { hasRoom(): boolean; take(): boolean; giveBack(): void } {
   const ceiling = (mailCeiling ??= new RateLimiter(perHour, 60 * 60 * 1000));
-  return { take: () => ceiling.allow("all"), giveBack: () => ceiling.refund("all") };
+  return { hasRoom: () => ceiling.hasRoom("all"), take: () => ceiling.allow("all"), giveBack: () => ceiling.refund("all") };
 }
