@@ -308,6 +308,28 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         )
     }
 
+    // A sign-in is kept but the phone's keystore could not open it just now (it can be busy just after the phone
+    // starts): it is tried again for a few seconds before the sign-in screen is shown, which would be untrue.
+    var unlocking by remember { mutableStateOf(signIn == null && store.hasSignIn()) }
+    LaunchedEffect(unlocking) {
+        if (!unlocking) return@LaunchedEffect
+        repeat(UNLOCK_TRIES) {
+            delay(UNLOCK_WAIT_MS)
+            val kept = withContext(Dispatchers.IO) { store.read() }
+            if (kept != null) {
+                signIn = kept
+                if (!finishing) screen = Screen.Home
+                unlocking = false
+                return@LaunchedEffect
+            }
+        }
+        unlocking = false
+    }
+    if (unlocking) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { Progress("Opening the album…") }
+        return
+    }
+
     val current = signIn
     if (current == null || screen == Screen.Setup) {
         // Signing in again after the album signed this phone out: Back returns to saying so.
@@ -656,6 +678,10 @@ private fun TripCard(api: AlbumApi, show: Show, modifier: Modifier = Modifier, o
 
 /** Whether what was left waiting has been taken up again since the app was started (HomeScreen). */
 private var queueTakenUp = false
+
+/** How often, and how far apart, a sign-in the keystore could not open is tried again when the app starts. */
+private const val UNLOCK_TRIES = 5
+private const val UNLOCK_WAIT_MS = 700L
 
 /** How long signing out waits for the album to be told, before the phone is cleared anyway. */
 private const val SIGN_OUT_WAIT_MS = 8_000L

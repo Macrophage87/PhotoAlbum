@@ -29,7 +29,9 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val queue = UploadQueue.get(applicationContext)
         // Only one of these runs at a time, so anything marked as being sent was left by a run that was stopped.
         queue.releaseSending()
-        val signIn = TokenStore(applicationContext).read() ?: return@withContext Result.failure()
+        // A sign-in the keystore could not open just now (it is kept: TokenStore.read) is tried again later.
+        val store = TokenStore(applicationContext)
+        val signIn = store.read() ?: return@withContext if (store.hasSignIn()) Result.retry() else Result.failure()
         val api = AlbumApi(signIn.baseUrl, signIn.token)
         var limits: Limits? = null
         var worked = false
