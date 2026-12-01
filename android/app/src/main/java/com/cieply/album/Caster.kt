@@ -38,6 +38,11 @@ data class TvState(
     val driver: String?,
     /** How many phones are connected to the television, this one included. */
     val phones: Int = 1,
+    /** The slide whose picture is really on the screen, and the one whose picture would not come. */
+    val shown: String? = null,
+    val failed: String? = null,
+    /** Whether this television's page says which picture is really up (`shown`); an older page does not. */
+    val reports: Boolean = false,
 )
 
 /**
@@ -51,7 +56,7 @@ class Caster(context: Context) {
     // Null on a phone without Google Play services, or where they are too old: there is then nothing to cast with.
     private val castContext: CastContext? = try {
         CastContext.getSharedInstance(app)
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
         null
     }
     private val router: MediaRouter? = if (castContext == null) null else MediaRouter.getInstance(app)
@@ -129,6 +134,9 @@ class Caster(context: Context) {
                     playing = o.optBoolean("playing", false),
                     driver = if (o.isNull("driver")) null else o.optString("driver").ifBlank { null },
                     phones = o.optInt("phones", 1),
+                    shown = if (o.isNull("shown")) null else o.optString("shown").ifBlank { null },
+                    failed = if (o.isNull("failed")) null else o.optString("failed").ifBlank { null },
+                    reports = o.has("shown"),
                 )
                 "clipEnded" -> onClipEnded?.invoke(if (o.isNull("id")) null else o.optString("id"))
             }
@@ -167,19 +175,31 @@ class Caster(context: Context) {
         override fun onSessionSuspended(s: CastSession, reason: Int) {}
     }
 
-    /** Starts looking for screens. Looking uses the Wi-Fi and the battery, so it is stopped when the screen is left. */
-    fun start() {
+    private var watching = false
+
+    /**
+     * Listens for a television connecting or going, for as long as the app runs: a cast goes on while the member
+     * looks through the album, so no one screen owns it. A cast begun earlier and still going is picked up where it is.
+     */
+    fun watch() {
         val context = castContext ?: return
-        router?.addCallback(selector, routes, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+        if (watching) return
+        watching = true
         context.sessionManager.addSessionManagerListener(sessions, CastSession::class.java)
-        // A cast begun earlier and still going is picked up where it is.
         context.sessionManager.currentCastSession?.takeIf { it.isConnected }?.let { began(it) }
+    }
+
+    /** Starts looking for screens. Looking uses the Wi-Fi and the battery, so it is stopped when the screen that lists them is left. */
+    fun start() {
+        if (castContext == null) return
+        watch()
+        router?.addCallback(selector, routes, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
         refresh()
     }
 
+    /** Stops looking for screens. A television that is connected stays connected. */
     fun stop() {
         router?.removeCallback(routes)
-        castContext?.sessionManager?.removeSessionManagerListener(sessions, CastSession::class.java)
     }
 
     fun connect(id: String) {
@@ -214,7 +234,7 @@ class Caster(context: Context) {
      * it came from. `card` is the day to announce first, `next` the picture likely to follow (fetched ahead), and
      * `seconds` how long this one will stay.
      */
-    fun show(base: String, slide: Slide, card: String?, showTitle: String, next: String?, seconds: Int) {
+    fun show(base: String, slide: Slide, card: String?, showTitle: String, next: String?, seconds: Int, map: Boolean = false) {
         if (OWN_PAGE) {
             val message = JSONObject()
                 .put("type", "photo")
@@ -227,7 +247,7 @@ class Caster(context: Context) {
                 .put("show", showTitle)
                 .put("thumb", slide.thumb)
                 .put("seconds", seconds)
-            if (slide.lat != null && slide.lng != null) message.put("lat", slide.lat).put("lng", slide.lng)
+            if (map && slide.lat != null && slide.lng != null) message.put("lat", slide.lat).put("lng", slide.lng)
             if (card != null) message.put("card", card)
             if (next != null) message.put("next", next)
             if (slide.video != null) message.put("video", slide.video)

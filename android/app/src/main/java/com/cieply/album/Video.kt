@@ -80,6 +80,7 @@ internal fun ClipPlayer(api: AlbumApi, item: AlbumItem, active: Boolean, modifie
                 if (active) PlayingClip(api, clip, Modifier.fillMaxSize())
             }
             youtube != null -> Button(
+                modifier = Modifier,
                 onClick = {
                     try {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Clips.youtubeLink(youtube))))

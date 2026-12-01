@@ -1204,7 +1204,9 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
         val order = listOf(ItemState.TOO_BIG, ItemState.FAILED, ItemState.SENDING, ItemState.WAITING, ItemState.SENT, ItemState.ALREADY, ItemState.LINKED)
         listItems(lines.sortedBy { order.indexOf(it.state) }, key = { it.id }) { item ->
             Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+              // The words have the row beside the picture to themselves; a button, when there is one, has the row under it.
+              Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.small).background(Pale)) { Thumbnail(Uri.parse(item.uri), Modifier.fillMaxSize()) }
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         val (label, color) = when (item.state) {
@@ -1222,6 +1224,7 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
                         item.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (notOpened == item.id) Text("This phone has no browser to open the album's website.", color = Rust, style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
                     }
+                }
                     val photoId = item.photoId
                     if (item.state == ItemState.TOO_BIG) {
                         OutlinedButton(onClick = { onYouTube(item.id) }) { Text("Use YouTube") }
@@ -1237,7 +1240,7 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
                             },
                         ) { Text("Open on the website") }
                     }
-                }
+              }
             }
         }
     }
@@ -1397,7 +1400,7 @@ private sealed interface GridLine {
 @Composable
 private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit) {
     val context = LocalContext.current
-    val caster = remember { Caster(context) }
+    val caster = remember { Casting.ready(context, baseUrl, show.title) }
     val screens by caster.screens.collectAsState()
     val connected by caster.connected.collectAsState()
     val castProblem by caster.problem.collectAsState()
@@ -1424,15 +1427,11 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     val songs by ShowPlayer.songs.collectAsState()
     val tvMusic by caster.music.collectAsState()
 
-    // Looking for televisions only while this screen is open; leaving it ends the show on the television too.
+    // Looking for televisions only while this screen is open. The show stays on the television when it is left,
+    // so the member can look through the album and send up any photo they open; Stop ends it.
     androidx.compose.runtime.DisposableEffect(caster) {
         caster.start()
-        ShowPlayer.attach(context, caster, baseUrl, show.title)
-        onDispose {
-            ShowPlayer.end()
-            caster.leave()
-            caster.stop()
-        }
+        onDispose { caster.stop() }
     }
 
     val kind = if (everywhere) Helpers.ALL else show.kind
@@ -1524,8 +1523,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(AlbumIcons.Tv, contentDescription = null, tint = Good, modifier = Modifier.size(26.dp))
-                Text("Showing on $connected", color = Good, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                TvStatusLine(connected ?: "the TV", Modifier.weight(1f))
                 OutlinedButton(modifier = Modifier, onClick = { ShowPlayer.stopShow() }) { Text("Stop") }
             }
             if (Caster.OWN_PAGE) {
@@ -1586,9 +1584,10 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedButton(modifier = Modifier, onClick = { ShowPlayer.setSeconds(Helpers.nextPace(seconds)) }) { Text("Change speed") }
             }
+            TvPaceSlider()
             SwitchRow("Shuffle", if (shuffle) "On: Next and Play pick photos in a mixed-up order." else "Mix up the order.", shuffle) { ShowPlayer.setShuffle(it) }
+            if (Caster.OWN_PAGE) TvMapSwitch()
             if (Caster.OWN_PAGE) {
                 SwitchRow("Videos", if (clips) "Included: each plays through, then the slideshow moves on." else "Play the family's videos among the photos.", clips) { clips = it }
             }

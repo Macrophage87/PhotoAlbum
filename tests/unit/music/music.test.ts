@@ -124,6 +124,9 @@ describe("the page a television opens", () => {
     expect(page).not.toContain("__TILES__");
     // Sound JavaScript: a slip in the script would otherwise only show as a blank television.
     expect(() => new Function("cast", "document", receiverScript())).not.toThrow();
+    // It says what is really on the screen, so a phone never claims a photo is showing when it is not.
+    expect(page).toContain('id="status"');
+    expect(receiverScript()).toContain("shown: state.shown, failed: state.failed");
   });
 
   it("will fetch a slide or a song from this album and nothing else", async () => {

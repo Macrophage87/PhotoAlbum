@@ -75,7 +75,8 @@ import org.maplibre.geojson.Point
  */
 
 /** Which map: the whole album's (`kind` "album"), or one trip's or collection's by its slug. */
-data class MapOf(val kind: String, val slug: String = "", val title: String = "")
+/** With `activityId`, a trip's map drawn for one of its activities: that activity's route alone, and the map opened on it. */
+data class MapOf(val kind: String, val slug: String = "", val title: String = "", val activityId: String? = null)
 
 data class MapPin(val id: String, val lng: Double, val lat: Double)
 
@@ -125,6 +126,36 @@ object MapJson {
         )
         .put("layers", JSONArray().put(JSONObject().put("id", "basemap").put("type", "raster").put("source", "basemap")))
         .toString()
+
+    /**
+     * A trip's map narrowed to one activity: only that activity's route is drawn, and the map opens on it. The
+     * trip's photographs stay, since the ones taken on the activity are among them. With no route of its own, the
+     * map is the trip's as it stands.
+     */
+    fun focus(map: AlbumMap, activityId: String?): AlbumMap {
+        if (activityId == null) return map
+        val all = JSONObject(map.tracksJson).optJSONArray("features") ?: JSONArray()
+        val kept = JSONArray()
+        var west = 180.0; var south = 90.0; var east = -180.0; var north = -90.0
+        for (i in 0 until all.length()) {
+            val f = all.optJSONObject(i) ?: continue
+            if (f.optJSONObject("properties")?.optString("activityId") != activityId) continue
+            kept.put(f)
+            val line = f.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+            for (j in 0 until line.length()) {
+                val p = line.optJSONArray(j) ?: continue
+                val lng = p.optDouble(0); val lat = p.optDouble(1)
+                if (lng.isNaN() || lat.isNaN()) continue
+                west = minOf(west, lng); east = maxOf(east, lng); south = minOf(south, lat); north = maxOf(north, lat)
+            }
+        }
+        if (kept.length() == 0 || west > east) return map
+        return map.copy(
+            tracksJson = JSONObject().put("type", "FeatureCollection").put("features", kept).toString(),
+            trackCount = kept.length(),
+            bounds = listOf(west, south, east, north),
+        )
+    }
 
     /** A slug as one part of a path: a space there is %20, not the + a query would take. */
     private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
@@ -360,7 +391,7 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
     var drawn by remember { mutableStateOf<MapLibreMap?>(null) }
     var shown by remember { mutableStateOf(MapPhotos(emptyList(), emptyList(), true)) }
 
-    LaunchedEffect(of, again) { data = askAlbum({ problem = it }) { api.albumMap(of) } ?: data }
+    LaunchedEffect(of, again) { data = askAlbum({ problem = it }) { MapJson.focus(api.albumMap(of), of.activityId) } ?: data }
 
     val mapView = remember {
         // MapLibre must be started before its first map is made; starting it again does nothing.

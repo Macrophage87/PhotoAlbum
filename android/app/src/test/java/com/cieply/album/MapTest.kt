@@ -144,4 +144,23 @@ class MapTest {
         // With no photos there is no such button, so it is not spoken of.
         assertEquals("Map of Coast, showing 1 route · 0 photos. To zoom, use the Zoom in and Zoom out buttons.", MapJson.mapWords("Map of Coast", 1, 0))
     }
+
+    @Test
+    fun `an activity's map draws its own route and opens on it`() {
+        val two = """{"photos":{"points":[],"cells":[],"complete":true},"total":0,
+            "tracks":{"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-68,44],[-68.1,44.2]]},"properties":{"activityId":"a1"}},
+              {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-70,40],[-71,41]]},"properties":{"activityId":"a2"}}
+            ]},"bounds":[[-71,40],[-68,44.2]]}"""
+        val trip = MapJson.map(two)
+        assertEquals(2, trip.trackCount)
+        val one = MapJson.focus(trip, "a1")
+        assertEquals(1, one.trackCount)
+        assertEquals(listOf(-68.1, 44.0, -68.0, 44.2), one.bounds)
+        assertTrue(one.tracksJson.contains("a1"))
+        assertFalse(one.tracksJson.contains("a2"))
+        // An activity with no route of its own, or no activity asked for: the trip's map as it stands.
+        assertEquals(trip, MapJson.focus(trip, "nobody"))
+        assertEquals(trip, MapJson.focus(trip, null))
+    }
 }

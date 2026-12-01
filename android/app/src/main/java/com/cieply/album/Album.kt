@@ -53,6 +53,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -554,7 +555,12 @@ internal fun Viewer(
     }
     // Showing on a television, from the photo that was up when Cast was tapped.
     var casting by remember { mutableStateOf<Int?>(null) }
-    casting?.let { from -> CastPhotos(api, baseUrl, title ?: "Photos", items.map { it.id }, from, onClose = { casting = null }) }
+    // A television that is connected follows the photo being looked at, here and from anywhere else in the album.
+    val caster = remember { Casting.ready(context, baseUrl) }
+    val tv by caster.connected.collectAsState()
+    val tvPlaying by ShowPlayer.playing.collectAsState()
+    val tvSlide by ShowPlayer.current.collectAsState()
+    val ids = remember(items) { items.map { it.id } }
     var heartBusy by remember { mutableStateOf(false) }
     var heartProblem by remember { mutableStateOf<String?>(null) }
     val pager = rememberPagerState(initialPage = first.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
@@ -583,11 +589,39 @@ internal fun Viewer(
             // The heart is drawn empty until the album says otherwise; tapping it still marks the photo.
         }
     }
+    casting?.let { from ->
+        CastPhotos(api, baseUrl, title ?: "Photos", ids, from, onClose = {
+            casting = null
+            // The remote may have moved on: the photo here is brought to the one on the television.
+            val at = ids.indexOf(ShowPlayer.current.value?.id)
+            if (tv != null && at >= 0) scope.launch { pager.scrollToPage(at) }
+        })
+    }
+    val remoteOpen = casting != null
+    LaunchedEffect(tv, settledId, remoteOpen) {
+        if (tv == null || settledId == null || remoteOpen) return@LaunchedEffect
+        // Not every photo swiped past is sent: only the one the member stops on.
+        delay(350)
+        try {
+            val slide = Casting.slideFor(api, ids, ids.indexOf(settledId)) ?: return@LaunchedEffect
+            ShowPlayer.list(Casting.known(ids))
+            ShowPlayer.show(slide)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The album could not be asked: the television keeps what it has.
+        }
+    }
+    // While the photos play by themselves on the television, the one here keeps step with it.
+    LaunchedEffect(tvSlide?.id, tvPlaying) {
+        val at = ids.indexOf(tvSlide?.id)
+        if (tv != null && tvPlaying && !remoteOpen && at >= 0 && at != pager.currentPage) pager.animateScrollToPage(at)
+    }
     BackHandler(onBack = close)
     Column(Modifier.fillMaxSize().background(Color.Black).semantics { paneTitle = "Photo" }) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = close, modifier = Modifier.padding(start = 4.dp).size(56.dp)) { Icon(AlbumIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(28.dp)) }
-            Text("${pager.currentPage + 1} of ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp).announced())
+            Text("${pager.currentPage + 1} of ${items.size}" + (tv?.let { " · on $it" } ?: ""), color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp).announced())
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
@@ -648,7 +682,7 @@ internal fun Viewer(
                     add { cell -> WhoIsInItButton(api, item, cell) }
                     add { cell -> CommentsButton(api, item, cell) }
                     // Its page on the website is in Details, for the few who want it.
-                    add { cell -> ViewerAction(AlbumIcons.Tv, "Cast", says = "Show on a TV", modifier = cell) { casting = pager.currentPage } }
+                    add { cell -> ViewerAction(AlbumIcons.Tv, if (tv != null) "On TV" else "Cast", says = if (tv != null) "Showing on $tv. Open the TV remote." else "Show on a TV", tint = if (tv != null) Color(0xFF8FD6A3) else Color.White, modifier = cell) { casting = pager.currentPage } }
                 }
                 // Equal places to tap, three to a row on a phone and all in one row where there is the width.
                 val perRow = if (LocalConfiguration.current.screenWidthDp >= 600) actions.size else 3
@@ -809,8 +843,6 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             text = {
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Line("Send to another app", "Choose photos here and send them by Messages, WhatsApp or email.", icon = AlbumIcons.Send) { moreOpen = false; startChoosing(true) }
-                    Line("Show on a TV", "Play these photos as a slideshow on a television.", icon = AlbumIcons.Tv) { moreOpen = false; onTv(show) }
-                    Line("Map", "See where these photos were taken.", icon = AlbumIcons.Map) { moreOpen = false; onMap(show) }
                     Line("Move photos", "Choose photos here and put them on another trip, an activity or a collection.") { moreOpen = false; startChoosing(false) }
                     if (isTrip && outings?.canAdd == true) {
                         Line("New activity", "A walk, a ride, a meal: something done on this trip.") { moreOpen = false; makingOuting = true }
@@ -853,8 +885,12 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                         }
                         ButtonRow(
                             Modifier,
+                            share(1f) { m -> OutlinedButton(modifier = m, contentPadding = tight, onClick = { onMap(show) }) { ButtonIcon(AlbumIcons.Map); Text("Map") } },
+                            share(1f) { m -> OutlinedButton(modifier = m.semantics { contentDescription = "Cast: show on a TV" }, contentPadding = tight, onClick = { onTv(show) }) { ButtonIcon(AlbumIcons.Tv); Text("Cast") } },
+                        )
+                        ButtonRow(
+                            Modifier,
                             share(1f) { m -> OutlinedButton(modifier = m, contentPadding = tight, onClick = { sharingOpen = true }) { Text("Share") } },
-                            share(1f) { m -> OutlinedButton(modifier = m.semantics { contentDescription = "Cast: show on a TV" }, contentPadding = tight, onClick = { onTv(show) }) { Text("Cast") } },
                             share(1f) { m -> OutlinedButton(modifier = m, contentPadding = tight, onClick = { moreOpen = true }) { Text("More") } },
                         )
                         outings?.outings?.takeIf { it.isNotEmpty() }?.let { list ->
