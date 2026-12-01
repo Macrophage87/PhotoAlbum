@@ -1,5 +1,6 @@
 package com.cieply.album
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.CircleShape
@@ -437,17 +438,22 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
 @Composable
 internal fun PlaceCard(api: AlbumApi, show: Show, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "open", role = Role.Button, onClick = onClick)) {
-        Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(96.dp).fillMaxHeight().heightIn(min = 96.dp).background(Pale)) {
-                // The name beside it says what this is, so the picture itself is not read out.
-                show.cover?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
+        // The cover is as tall as the words beside it turn out to be, so it always fills its end of the card.
+        Box {
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.width(96.dp).fillMaxHeight().background(Pale)) {
+                    // The name beside it says what this is, so the picture itself is not read out.
+                    show.cover?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
+                }
             }
+        Row(Modifier.heightIn(min = 96.dp).padding(start = 96.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text(show.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (show.detail.isNotEmpty()) Hint(show.detail)
                 Hint(if (show.items == 1) "1 photo or video" else "${show.items} photos and videos")
             }
             Icon(AlbumIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 10.dp).size(24.dp))
+        }
         }
     }
 }
@@ -609,7 +615,7 @@ internal fun Viewer(
                 val actions = buildList<@Composable (Modifier) -> Unit> {
                     add { cell -> ViewerAction(
                         if (mine) AlbumIcons.Heart else AlbumIcons.HeartOutline,
-                        if (mine) "✓ Favorite" else "Favorite",
+                        if (mine) "Favorited" else "Favorite",
                         says = if (mine) "One of my favorites. Tap to take it out." else "Mark as a favorite",
                         tint = if (mine) LocalAlbumColors.current.heartOnBlack else Color.White,
                         enabled = !heartBusy,
@@ -650,7 +656,7 @@ internal fun Viewer(
                     }
                 }
                 // Equal places to tap, three to a row on a phone and all in one row where there is the width.
-                val perRow = if (isWide()) actions.size else 3
+                val perRow = if (LocalConfiguration.current.screenWidthDp >= 600) actions.size else 3
                 Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (row in actions.chunked(perRow)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
