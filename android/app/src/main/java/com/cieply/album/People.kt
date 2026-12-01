@@ -187,9 +187,15 @@ object PeopleJson {
         return "/api/v1/album/people/$id" + if (from == null) "" else "?from=${java.net.URLEncoder.encode(from, "UTF-8")}"
     }
 
-    /** What a screen reader says for a photo in a grid: "Photo, Tue, Aug 12, 2025, Lunch at the harbor". */
-    fun tileWords(item: AlbumItem): String =
-        listOfNotNull(if (item.video) "Video" else "Photo", item.day?.let { Helpers.dayLabel(it, true) }, item.caption ?: item.title).joinToString(", ")
+    /**
+     * What a screen reader says for a photo in a grid: "Photo 3 of 30, Tue, Aug 12, 2025, Wellfleet, Lunch at the
+     * harbor". Where it is in the grid (`at`, counted from 0, of `of`) and its place tell apart the many photos of one
+     * day that have no words on them, so one can be found again.
+     */
+    fun tileWords(item: AlbumItem, at: Int = -1, of: Int = 0): String {
+        val what = (if (item.video) "Video" else "Photo") + if (at >= 0 && of > 1) " ${at + 1} of $of" else ""
+        return listOfNotNull(what, item.day?.let { Helpers.dayLabel(it, true) }, item.place, item.caption ?: item.title).joinToString(", ")
+    }
 
     /** What to call how many photos somebody is in. */
     fun photoCount(n: Int): String = if (n == 1) "1 photo" else "$n photos"
@@ -345,6 +351,9 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
         Viewer(
             api, baseUrl, all, at, person.name,
             onClose = { viewing = null },
+            // Swiping on past the photos fetched so far fetches the next ones, as scrolling the grid does.
+            more = next != null,
+            onNearEnd = { if (next != null) loadMore() },
             // What was changed while looking (words, the trash) is shown in the grid without fetching it all again.
             onChanged = { changed ->
                 val kept = all.filterNot { changed[it.id]?.trashed == true }
@@ -379,7 +388,7 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
                 } else if (all.isEmpty()) {
                     Text("No photos of ${person.name} yet.")
                 } else {
-                    Box(Modifier.fillMaxWidth()) { CastButton(api, baseUrl, person.name, Modifier.widthIn(max = ReadingWidth).fillMaxWidth()) { all.map { it.id } } }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { CastButton(api, baseUrl, person.name, Modifier.widthIn(max = ReadingWidth).fillMaxWidth()) { all.map { it.id } } }
                 }
             }
         }
@@ -388,7 +397,8 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
                 Modifier.photoTile()
                     .clickable(onClickLabel = "open", role = Role.Button) { viewing = all.indexOfFirst { it.id == entry.id }.coerceAtLeast(0) },
             ) {
-                AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(entry))
+                val at = remember(all, entry.id) { all.indexOfFirst { it.id == entry.id } }
+                AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(entry, at, all.size))
                 if (entry.video) TileMark("Video", Modifier.align(Alignment.BottomStart))
             }
         }
@@ -539,10 +549,10 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
                                 }
                             }
                             if (now.canEdit) {
-                                Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PERSON }) { Text("＋ Tag somebody") }
-                                OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PET }) { Text("＋ Tag a pet") }
+                                Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PERSON }) { ButtonIcon(AlbumIcons.Add); Text("Tag somebody") }
+                                OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PET }) { ButtonIcon(AlbumIcons.Add); Text("Tag a pet") }
                             } else {
-                                Hint("Only the family member who added this photo, or an admin, can change who is tagged on it.")
+                                Hint("Only the family member who added this photo, or ${AlbumAdmin.called("an admin")}, can change who is tagged on it.")
                             }
                         }
                         Tagging.PERSON -> {

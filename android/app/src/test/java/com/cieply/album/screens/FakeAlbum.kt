@@ -79,6 +79,21 @@ class FakeAlbum : AutoCloseable {
                         .put("pets", JSONArray(PEOPLE.mapIndexedNotNull { i, p -> if (p.second) card(i, p) else null })),
                 )
             }
+            path.startsWith("/api/v1/album/photos/") && path.endsWith("/comments") -> json(
+                JSONObject().put("photoId", path.split('/')[5]).put("canAdd", true).put(
+                    "comments",
+                    JSONArray(
+                        listOf(
+                            JSONObject().put("id", "c1").put("body", "That's Grandpa Joe's old kite, the red one.").put("author", "Ben").put("mine", false).put("canChange", false).put("createdAt", "2026-08-22T10:00:00.000Z").put("editedAt", JSONObject.NULL),
+                            JSONObject().put("id", "c2").put("body", "Best day of the whole trip.").put("author", "Anna").put("mine", true).put("canChange", true).put("createdAt", "2026-08-23T18:30:00.000Z").put("editedAt", JSONObject.NULL),
+                        ),
+                    ),
+                ),
+            )
+            path == "/api/v1/album/share" -> json(
+                JSONObject().put("kind", "trip").put("title", "Cape Cod, summer 2026").put("visibility", "PRIVATE").put("link", JSONObject.NULL).put("canChange", false)
+                    .put("choices", JSONArray()).put("stillExposed", JSONArray()),
+            )
             path.startsWith("/api/v1/album/photos/") -> json(
                 JSONObject().put(
                     "photo",

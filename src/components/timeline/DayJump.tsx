@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState }
 import { createPortal, flushSync } from "react-dom";
 import { trapTab } from "@/components/ui/focus-trap";
 import { formatDay } from "@/lib/time/format";
+import { scrollBehaviour } from "@/lib/motion";
 import { monthsOf, type NavDay } from "./TimelineNav";
 
 /**
@@ -75,7 +76,7 @@ export function DayJump({ days, current, label }: { days: NavDay[]; current: str
     if (to && to === target && !to.hasAttribute("tabindex")) to.setAttribute("tabindex", "-1");
     if (!to) to = trigger.current;
     close(to);
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    target?.scrollIntoView({ behavior: scrollBehaviour(), block: "start" });
   };
 
   return (

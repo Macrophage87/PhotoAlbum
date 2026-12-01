@@ -44,6 +44,8 @@ const schema = z.object({
   // Short clips only: longer videos go to YouTube. Phone video runs 65 to 400 MB per minute, hence the separate byte cap.
   MAX_CLIP_SECONDS: z.coerce.number().int().positive().default(90),
   MAX_VIDEO_UPLOAD_BYTES: z.coerce.number().int().positive().default(1024 * 1024 * 1024),
+  // The oldest Android app (its version code) the album still answers; older ones are told to update. Blank: no minimum.
+  MIN_APP_VERSION: z.string().optional().transform((v) => (v ? Number(v) : undefined)).pipe(z.number().int().positive().optional()),
   // 3D scans: a gaussian-splat .ply from a phone scanner is often several hundred MB, so scans get their own cap.
   MAX_SCAN_UPLOAD_BYTES: z.coerce.number().int().positive().default(1024 * 1024 * 1024),
   RUN_WORKER: boolish.transform((v) => v ?? true),

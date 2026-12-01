@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The library, and on Android 14+ the "only the photos I choose" answer to it. -->
@@ -22,6 +23,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Adding photos runs in front while it sends (see UploadWorker), so Android does not stop a long video after ten
+         minutes as it does ordinary background work. "Data sync" is the kind for sending files to a server. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!-- Recording an outing's route (see RecordingService): the phone's GPS while recording, asked for when a
          recording is started, and kept going in front with the screen off. -->
@@ -154,6 +158,13 @@
             android:name=".ShowService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- WorkManager's own service, which the photo sender runs in front through: told what kind of work it does,
+             as Android 14 and later require. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
         <service
             android:name=".RecordingService"

@@ -10,7 +10,11 @@ export type ThemePalette = {
   primaryFg: string;
   accent: string;
   accentFg: string;
+  /** Decorative edges only: cards, dividers. Too pale to mark where a control is. */
   border: string;
+  /** The edge of a text field, select or outlined button: at least 3:1 on every surface, so the box can be seen. */
+  controlBorder: string;
+  /** The keyboard focus ring: at least 3:1 on every surface (tests/unit/themes/contrast.test.ts). */
   ring: string;
 };
 

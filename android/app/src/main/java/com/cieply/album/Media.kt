@@ -117,8 +117,15 @@ object Media {
         return items
     }
 
+    /**
+     * The most of the library the picker shows. Far beyond any family phone's camera roll, and still only a few MB of
+     * descriptions (the pictures themselves are fetched only as they scroll into view): the picker used to stop at
+     * the newest 3,000, which cut off a few years of photos with nothing to say so.
+     */
+    const val LIBRARY_LIMIT = 100_000
+
     /** The library, newest first, for picking from. */
-    fun library(context: Context, limit: Int = 3000): List<GridItem> {
+    fun library(context: Context, limit: Int = LIBRARY_LIMIT): List<GridItem> {
         val items = ArrayList<GridItem>()
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val columns = arrayOf(

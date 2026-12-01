@@ -36,6 +36,10 @@ export default async function ConnectPhonePage({ searchParams }: PageProps<"/acc
                 address that is not a web page is something browsers and this site's own policy both refuse. */}
             <a href={`${app}://connect?code=${code}`} className={buttonClasses("primary", "lg")}>Back to the Family Album app</a>
             <p className="text-sm text-muted">This works for ten minutes, once, and only in the app that asked.</p>
+            <p className="text-sm text-muted">
+              Nothing happens when you tap it? Then this page is open on a different device from the phone with the app. On
+              that phone, open the app, tap &ldquo;Open the sign-in page again&rdquo;, and finish signing in there.
+            </p>
           </Card>
         ) : isChallenge(challenge) ? (
           <Card className="p-5 space-y-4">

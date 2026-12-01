@@ -14,7 +14,8 @@ export function TripTabs({ tabs }: { tabs: Tab[] }) {
           const active = t.exact ? pathname === t.href : pathname === t.href || pathname.startsWith(t.href + "/");
           return (
             <li key={t.href}>
-              <Link href={t.href} className={`inline-block px-3 py-2.5 text-sm border-b-2 transition-colors ${active ? "border-primary text-primary font-medium" : "border-transparent text-muted hover:text-text"}`}>
+              {/* The tab you are on is told by its bar and bold words as well as colour, and to a screen reader by aria-current. */}
+              <Link href={t.href} aria-current={active ? "page" : undefined} className={`inline-block px-3 py-2.5 text-sm border-b-4 no-underline transition-colors ${active ? "border-primary text-primary font-bold" : "border-transparent text-muted hover:text-text"}`}>
                 {t.label}
               </Link>
             </li>

@@ -13,13 +13,23 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
 import com.cieply.album.AlbumApi
+import com.cieply.album.AlbumAdmin
+import com.cieply.album.Contact
+import com.cieply.album.HelpScreen
+import com.cieply.album.Kept
 import com.cieply.album.AlbumItem
 import com.cieply.album.AlbumTheme
 import com.cieply.album.BrowseScreen
+import com.cieply.album.CommentsDialog
+import com.cieply.album.NewOutingDialog
+import com.cieply.album.NewTripDialog
+import com.cieply.album.OutingKind
+import com.cieply.album.Trip
 import com.cieply.album.ExploreKind
 import com.cieply.album.ExploreScreen
 import com.cieply.album.HomeScreen
@@ -36,6 +46,7 @@ import com.cieply.album.SetupScreen
 import com.cieply.album.Show
 import com.cieply.album.ShowsScreen
 import com.cieply.album.TokenStore
+import com.cieply.album.UpdateScreen
 import com.cieply.album.Viewer
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.After
@@ -73,6 +84,8 @@ class ScreenshotsTest {
         api = AlbumApi(album.url, "pretend")
         AlbumApi.current = "pretend"
         AlbumApi.signedOut.value = false
+        // Lists kept from one screen for the next (Navigation.kt) are not carried from one test to the next.
+        Kept.clear()
         // The app's spinners never stop turning, so the clock is moved by hand.
         rule.mainClock.autoAdvance = false
     }
@@ -280,6 +293,45 @@ class ScreenshotsTest {
     }
 
     @Test
+    fun photoHugeText() {
+        show(fontScale = 2f) { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("photo-huge-text")
+    }
+
+    @Test
+    fun photoBigger() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        rule.onNodeWithContentDescription("Make the photo bigger").performClick()
+        settle()
+        capture("photo-bigger")
+    }
+
+    @Test
+    fun photoFullScreen() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        rule.onNodeWithContentDescription("Full screen", substring = true).performClick()
+        settle()
+        capture("photo-full-screen")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun photoLandscapeFullScreen() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        rule.onNodeWithContentDescription("Full screen", substring = true).performClick()
+        settle()
+        capture("landscape-photo-full-screen")
+    }
+
+    /** A photo the album will not give: what is said instead of a black page, with Try again. */
+    @Test
+    fun photoNotFetched() {
+        val missing = photos.mapIndexed { i, p -> if (i == 3) p.copy(thumb = "/gone/3/thumb.jpg", medium = "/gone/3/medium.jpg") else p }
+        show { Viewer(api, album.url, missing, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("photo-not-fetched")
+    }
+
+    @Test
     @Config(qualifiers = "w840dp-h1200dp-xhdpi")
     fun photoTablet() {
         show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
@@ -294,13 +346,13 @@ class ScreenshotsTest {
 
     @Test
     fun settings() {
-        show { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
+        show { MoreScreen(api, onBack = {}, onSignOut = {}) }
         capture("settings")
     }
 
     @Test
     fun settingsDark() {
-        show(dark = true) { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
+        show(dark = true) { MoreScreen(api, onBack = {}, onSignOut = {}) }
         capture("settings-dark")
     }
 
@@ -345,9 +397,134 @@ class ScreenshotsTest {
     }
 
     @Test
+    fun updateTheApp() {
+        show { UpdateScreen() }
+        capture("update-the-app")
+    }
+
+    @Test
     fun signIn() {
 
         show { SetupScreen(TokenStore(rule.activity), handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
         capture("sign-in")
+    }
+
+    // Large font and tablet cases for the screens the large-text and tablet fixes touched.
+
+    private val capeCodTrip = Trip("t0", "Cape Cod, summer 2026", "2026-08-08", "2026-08-21", "America/New_York")
+    private val nineKinds = listOf("WALK" to "Walk", "HIKE" to "Hike", "RIDE" to "Ride", "RUN" to "Run", "SWIM" to "Swim", "BOAT" to "Boat", "MEAL" to "Meal", "VISIT" to "Visit", "OTHER" to "Other").map { OutingKind(it.first, it.second) }
+
+    @Test
+    fun tripLargeText() {
+        show(fontScale = 1.5f) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("trip-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun tripWideTablet() {
+        show { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("tablet-wide-trip")
+    }
+
+    @Test
+    fun tripShare() {
+        show { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        tap("Share")
+        capture("trip-share")
+    }
+
+    @Test
+    fun tripShareHugeText() {
+        show(fontScale = 2f) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        tap("Share")
+        capture("trip-share-huge-text")
+    }
+
+    @Test
+    fun newActivityHugeText() {
+        show(fontScale = 2f) { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
+        capture("new-activity-huge-text")
+    }
+
+    @Test
+    fun newActivity() {
+        show { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
+        capture("new-activity")
+    }
+
+    @Test
+    fun newTripHugeText() {
+        show(fontScale = 2f) { NewTripDialog(api, null, onMade = {}, onClose = {}) }
+        capture("new-trip-huge-text")
+    }
+
+    @Test
+    fun timelineLookingHugeText() {
+        show(fontScale = 2f) { ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}, words = "beach") }
+        capture("timeline-looking-huge-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun timelineWideTablet() {
+        show { Photos() }
+        capture("tablet-wide-timeline")
+    }
+
+    @Test
+    fun commentsLargeText() {
+        show(fontScale = 1.5f) { CommentsDialog(api, photos[0], onClose = {}) }
+        capture("comments-large-text")
+    }
+
+    @Test
+    fun peopleLargeText() {
+        show(fontScale = 1.5f) { PeopleScreen(api, album.url, onBack = {}) }
+        capture("people-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun peopleTablet() {
+        show { PeopleScreen(api, album.url, onBack = {}) }
+        capture("tablet-people")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun browseWideTablet() {
+        show { Trips() }
+        capture("tablet-wide-browse")
+    }
+
+    @Test
+    fun signInWaitingForTheEmail() {
+        val store = TokenStore(rule.activity)
+        store.savePending(TokenStore.Pending(album.url, "pretend-secret", System.currentTimeMillis()))
+        try {
+            show { SetupScreen(store, handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
+            capture("sign-in-waiting")
+        } finally {
+            store.clearPending()
+        }
+    }
+
+    @Test
+    fun help() {
+        AlbumAdmin.who.value = Contact("Stephen Smith", "stephen@example.com")
+        try {
+            show { HelpScreen(api, album.url, onBack = {}) }
+            capture("help")
+        } finally {
+            AlbumAdmin.who.value = null
+        }
+    }
+
+    @Test
+    fun helpDarkAndLargeText() {
+        show(fontScale = 1.6f, dark = true) { HelpScreen(api, album.url, onBack = {}) }
+        capture("help-dark-large")
+        AlbumAdmin.who.value = null
     }
 }
