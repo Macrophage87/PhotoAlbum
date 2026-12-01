@@ -11,6 +11,8 @@ import { uploaderLabel } from "@/components/photos/toGrid";
 import { filterIsActive, filterQuery, parseGalleryFilter } from "@/lib/photos/filters";
 import { peopleInPhotos } from "@/lib/people/in-photos";
 
+export const metadata = { title: "Map" };
+
 export default async function TripMapPage({ params, searchParams }: PageProps<"/trips/[slug]/map">) {
   const { slug } = await params;
   const sp = await searchParams;

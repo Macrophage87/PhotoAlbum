@@ -8,6 +8,8 @@ import { ButtonLink, Card } from "@/components/ui";
 import { dateColumnToDay } from "@/lib/time/local-day";
 import { ShowAnother } from "@/components/photos/ShowAnother";
 
+export const metadata = { title: "Overview" };
+
 export default async function TripOverviewPage({ params }: PageProps<"/trips/[slug]/overview">) {
   const { slug } = await params;
   const { viewer, trip, editable } = await loadViewableTrip(slug);

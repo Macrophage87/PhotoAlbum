@@ -3,6 +3,8 @@ import { getViewer } from "@/lib/auth/viewer";
 import { loadViewableCollection } from "@/lib/collections/access";
 import { FavouritesView, parseWho } from "@/components/favourites/FavouritesView";
 
+export const metadata = { title: "Favorites" };
+
 /** This collection's favourites. Members only: somebody holding a share link has no favourites to show. */
 export default async function CollectionFavouritesPage({ params, searchParams }: PageProps<"/collections/[slug]/favorites">) {
   const { slug } = await params;

@@ -25,7 +25,7 @@ export async function generateMetadata({ params }: LayoutProps<"/collections/[sl
   const isPublic = collection.visibility === "PUBLIC";
   const card = isPublic ? await collectionCard(collection, new URL(`/collections/${slug}`, env().APP_URL).toString()) : null;
   return {
-    title: collection.title,
+    title: { default: collection.title, template: `%s · ${collection.title} · Family Album` },
     robots: isPublic ? undefined : { index: false, follow: false },
     openGraph: card?.openGraph,
     twitter: card?.twitter,

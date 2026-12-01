@@ -6,6 +6,8 @@ import { TrackImporter } from "@/components/tracks/TrackImporter";
 import { Card, ConfirmSubmitButton } from "@/components/ui";
 import { deleteLooseTrack } from "./actions";
 
+export const metadata = { title: "Import tracks" };
+
 export default async function ImportPage({ params }: PageProps<"/trips/[slug]/import">) {
   const { slug } = await params;
   const { trip } = await requireTripOwnerPage(slug, `/trips/${slug}/import`);

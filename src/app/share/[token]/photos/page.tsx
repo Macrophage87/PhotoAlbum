@@ -4,6 +4,8 @@ import { tripPhotoPage } from "@/lib/photos/page";
 import { SharedGallery } from "@/components/photos/SharedGallery";
 import { toGridPhoto } from "@/components/photos/toGrid";
 
+export const metadata = { title: "Photos" };
+
 export default async function SharedPhotosPage({ params }: PageProps<"/share/[token]/photos">) {
   const { token } = await params;
   const trip = await getSharedTrip(token);

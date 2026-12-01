@@ -3180,6 +3180,13 @@ test("a trip opens on its timeline, which can be asked for one photograph and st
   expect(labels.indexOf("Photos")).toBeGreaterThan(labels.indexOf("Map"));
   expect(labels.indexOf("Overview")).toBeGreaterThan(labels.indexOf("Photos"));
   expect(labels[labels.length - 1]).toBe("Settings");
+  // Each tab has its own page title, and on a phone the tabs wrap rather than running off the side.
+  await page.goto("/trips/acadia/map");
+  await expect(page).toHaveTitle(/^Map · .*Acadia/);
+  await page.setViewportSize({ width: 360, height: 740 });
+  const box = await page.getByTestId("trip-tabs").getByRole("link", { name: "Overview" }).boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // The address it used to live at still works, so a link somebody kept goes on working.
   await page.goto("/trips/acadia/timeline");

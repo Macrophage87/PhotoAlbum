@@ -9,6 +9,8 @@ import { env } from "@/lib/env";
 import { annotationGates } from "@/lib/annotation/eligibility";
 import { uploadByteLimits } from "@/lib/media/upload-limits";
 
+export const metadata = { title: "Overview" };
+
 export default async function CollectionOverviewPage({ params }: PageProps<"/collections/[slug]/overview">) {
   const { slug } = await params;
   const { viewer, collection, editable } = await loadViewableCollection(slug);

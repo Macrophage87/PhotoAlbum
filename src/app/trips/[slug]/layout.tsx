@@ -29,7 +29,9 @@ export async function generateMetadata({ params }: LayoutProps<"/trips/[slug]">)
   // Only public trips get a preview card: a private URL would leak the cover photo to link scrapers.
   const card = isPublic ? await tripCard(trip, new URL(`/trips/${slug}`, env().APP_URL).toString()) : null;
   return {
-    title: trip.title,
+    // Each tab adds its own name in front ("Map · Scotland 2019"), so a screen reader, the history and a bookmark
+    // can tell the trip's pages apart.
+    title: { default: trip.title, template: `%s · ${trip.title} · Family Album` },
     robots: isPublic ? undefined : { index: false, follow: false },
     openGraph: card?.openGraph,
     twitter: card?.twitter,

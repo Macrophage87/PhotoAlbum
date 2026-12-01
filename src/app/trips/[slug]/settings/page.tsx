@@ -21,6 +21,8 @@ import { formatDateTime } from "@/lib/time/format";
 import { db } from "@/lib/db";
 import { REPLACE_LINK_CONFIRM } from "@/lib/share/confirm-words";
 
+export const metadata = { title: "Settings" };
+
 const VISIBILITY = [
   { value: "PRIVATE", label: "Private", help: "Only signed-in family members can see this trip." },
   { value: "LINK", label: "Anyone with the link", help: "A secret link lets relatives without accounts view everything on this trip: photos, activities and routes." },

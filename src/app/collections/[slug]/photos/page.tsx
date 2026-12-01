@@ -9,6 +9,8 @@ import { ButtonLink } from "@/components/ui";
 import { collectionSortChoice, SORT_COOKIES, type CollectionSort } from "@/lib/sort-choice";
 import { SortToggle } from "@/components/ui/SortToggle";
 
+export const metadata = { title: "Photos" };
+
 export default async function CollectionPhotosPage({ params, searchParams }: PageProps<"/collections/[slug]/photos">) {
   const { slug } = await params;
   const sp = await searchParams;
