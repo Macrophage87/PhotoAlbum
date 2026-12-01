@@ -414,6 +414,18 @@
         },
         {
           "kind": "h3",
+          "text": "A day on the wrong trip"
+        },
+        {
+          "kind": "p",
+          "text": "If a day of one trip ends up on another — a day of Italy on the Scotland trip, say — the album notices: the dates are not that trip's, or the photographs were taken a long way from the rest of it, and another trip fits them better. Whoever made the trip (and an admin) then sees a note at the top of its timeline, for example _34 photos from August 3, 2025 look like they are from Italy 2025, not this trip._"
+        },
+        {
+          "kind": "p",
+          "text": "Press **Move them to Italy 2025** and the photographs go there, with that day's outings and routes. The album asks first and says who will be able to see them there. Straight afterwards, **Undo** puts everything back. If they really do belong, press **They belong here** and the album will not ask about them again. **Choose another trip** lets you pick a different trip, or no trip. When you move photographs onto a trip by hand and they look like another trip's, the album asks before moving them too. A road trip or a trip through several countries is not mistaken for this."
+        },
+        {
+          "kind": "h3",
           "text": "Saying what it was"
         },
         {

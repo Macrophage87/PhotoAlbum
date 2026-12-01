@@ -1126,6 +1126,8 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                         Text(words, maxLines = if (whole) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!whole) cut = it.hasVisualOverflow })
                         if (cut || whole) TextButton(onClick = { whole = !whole }) { Text(if (whole) "Show less of this" else "Read all of this") }
                     }
+                    // A day that looks like another trip's, asked only of whoever arranges this one (see WrongTrip.kt).
+                    if (isTrip && !selecting) WrongTripNotes(api, show.id, show.slug, again, onChanged = { again++ })
                     if (selecting) {
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { stopChoosing(); said = null }) { Text("Stop choosing photos") }
                     } else {
