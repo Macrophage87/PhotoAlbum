@@ -385,7 +385,7 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
                 when {
                     now == null && wrong != null -> TryAgain(wrong) { again++ }
                     now == null -> Progress("Asking the album…")
-                    else -> Text("Only whoever made this, or an admin, can change its settings.")
+                    else -> Text("Only whoever made this, or ${AlbumAdmin.called("an admin")}, can change its settings.")
                 }
             },
             confirmButton = { OutlinedButton(onClick = { explaining = false }) { Text("Close") } },
@@ -654,7 +654,7 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
                 )
                 Button(modifier = Modifier.fillMaxWidth(), enabled = !busy, colors = ButtonDefaults.buttonColors(containerColor = Rust), onClick = { confirmDelete = true }) { Text("Delete this $what") }
             } else {
-                Hint("Only an admin can delete a $what. Photos are never deleted with it.")
+                Hint("Only ${AlbumAdmin.called("an admin")} can delete a $what. Photos are never deleted with it.")
             }
         }
     }

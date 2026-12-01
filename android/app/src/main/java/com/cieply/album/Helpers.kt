@@ -183,8 +183,8 @@ object Helpers {
         }
         val left = when (filed.notYours) {
             0 -> null
-            1 -> "1 was added by someone else, so only they or an admin can move it."
-            else -> "${filed.notYours} were added by someone else, so only they or an admin can move them."
+            1 -> "1 was added by someone else, so only they or ${AlbumAdmin.called("an admin")} can move it."
+            else -> "${filed.notYours} were added by someone else, so only they or ${AlbumAdmin.called("an admin")} can move them."
         }
         return listOfNotNull(put, left).joinToString(" ")
     }

@@ -393,7 +393,7 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
                         // For a route, the trips this member may add one to come first; the others say why not.
                         else listItems(if (tripOnly) list.sortedByDescending { it.canAddRoute } else list, key = { it.id }) { t ->
                             val days = Helpers.tripDays(t.startDate, t.endDate)
-                            Line(t.title, if (tripOnly && !t.canAddRoute) "$days · Only whoever made this trip, or an admin, can add a route." else days, trip?.id == t.id) {
+                            Line(t.title, if (tripOnly && !t.canAddRoute) "$days · Only whoever made this trip, or ${AlbumAdmin.called("an admin")}, can add a route." else days, trip?.id == t.id) {
                                 onChange(if (trip?.id == t.id) filing else filing.copy(trip = t, outing = null))
                                 at = Choosing.WHERE
                             }
@@ -405,7 +405,7 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
                         when {
                             found == null -> item { Text("Fetching the trip's activities…", modifier = Modifier.padding(vertical = 8.dp)) }
                             found.canAdd -> item { Line("New activity", icon = AlbumIcons.Add) { at = Choosing.NEW_OUTING } }
-                            else -> item { Text("Only whoever made this trip, or an admin, can add an activity to it.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp)) }
+                            else -> item { Text("Only whoever made this trip, or ${AlbumAdmin.called("an admin")}, can add an activity to it.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp)) }
                         }
                         if (found != null) listItems(found.outings, key = { it.id }) { o ->
                             Line(o.title, listOf(o.label, whenText(o.start)).filter { it.isNotBlank() }.joinToString(" · "), filing.outing?.id == o.id) { onChange(filing.copy(outing = o)); at = Choosing.WHERE }
@@ -648,7 +648,7 @@ internal fun Viewer(
                 (item.caption ?: item.title)?.let { Text(it, color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 4.dp)) }
                 val where = listOfNotNull(item.day?.let { Helpers.dayLabel(it, true) }, item.place).joinToString(" · ")
                 if (where.isNotEmpty()) Text(where, color = Color(0xFFD5DAE2), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
-                if (changed[item.id]?.trashed == true) Text("In the trash: an admin can put it back.", color = Color(0xFFFFB4A0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+                if (changed[item.id]?.trashed == true) Text("In the trash: ${AlbumAdmin.called("an admin")} can put it back.", color = Color(0xFFFFB4A0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
                 heartProblem?.let { Text(it, color = Color(0xFFFFB4A0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp).announced()) }
                 // The heart, sending and the details are what most people want; they wrap onto as many rows as they
                 // need, so nothing is ever off the side of the screen.

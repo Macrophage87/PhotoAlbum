@@ -517,9 +517,9 @@ private fun TripChooser(api: AlbumApi, title: String, day: String?, sending: Boo
         title = { Text("Add $title to a trip") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("It becomes an activity on the trip, with its route on the map. Only whoever made the trip, or an admin, can add one.")
+                Text("It becomes an activity on the trip, with its route on the map. Only whoever made the trip, or ${AlbumAdmin.called("an admin")}, can add one.")
                 Line("Trip", trip?.title ?: "Choose a trip") { choosing = true }
-                if (!mayAdd) Problem("Only whoever made this trip, or an admin, can add a route. Choose another trip.")
+                if (!mayAdd) Problem("Only whoever made this trip, or ${AlbumAdmin.called("an admin")}, can add a route. Choose another trip.")
                 // Only the suggestion failed to load: the trip can still be chosen by hand, or the suggestion asked for again.
                 problem?.let { TryAgain(it) { again++ } }
             }
