@@ -67,19 +67,26 @@ export async function Nav({ viewer }: { viewer: Viewer }) {
   const inMore: NavLink[] = signedIn ? [...noTrip, ...occasional(mlConfigured()), ...adminLink, ...privacy] : [];
   // The phone's menu has everything else; Help, and Search for a member, are in the bar beside it.
   const all: NavLink[] = [...inBar, ...inMore, ...(signedIn ? [] : [search])];
-  const note = !signedIn && (
-    <Link href="/note" prefetch={false} className="inline-flex items-center min-h-10 pointer-coarse:min-h-11 px-2.5 py-1.5 rounded-theme border border-border hover:bg-surface-alt whitespace-nowrap" data-testid="nav-note">
-      Send a note
-    </Link>
-  );
+  const note = (tight = "") =>
+    !signedIn && (
+      <Link href="/note" prefetch={false} className={`inline-flex items-center min-h-10 pointer-coarse:min-h-11 px-2.5 py-1.5 rounded-theme border border-border hover:bg-surface-alt whitespace-nowrap ${tight}`} data-testid="nav-note">
+        Send a note
+      </Link>
+    );
   const barLink = "inline-flex items-center min-h-10 pointer-coarse:min-h-11 px-2.5 py-1.5 rounded-theme hover:bg-surface-alt whitespace-nowrap";
+  // On a phone with "Bigger text" on, the bar's words take all the room there is: their padding is trimmed so that
+  // Menu stays on the screen, and on the narrowest phones the icons beside Search and Menu give way to the words.
+  const phoneTight = "[.large-text_&]:px-1.5";
+  const narrowNoIcon = "max-[340px]:hidden max-[380px]:[.large-text_&]:hidden";
 
   return (
-    <header className="border-b border-border bg-surface/80 backdrop-blur sticky top-0 z-40">
-      <div className="relative mx-auto max-w-6xl px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+    // Clipped sideways as a last resort: a bar that is still too wide must never make the whole page (and the photo
+    // viewer over it) wider than the screen. Up and down it is not clipped, so the phone's menu can open below it.
+    <header className="border-b border-border bg-surface/80 backdrop-blur sticky top-0 z-40 overflow-x-clip">
+      <div className="relative mx-auto max-w-6xl px-4 max-sm:[.large-text_&]:px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4">
         <Link href="/" className="font-display font-semibold text-lg tracking-tight whitespace-nowrap">
-          {/* A narrow phone needs the room for Search, Help and Menu. */}
-          <span className="hidden min-[420px]:inline">Family </span>Album
+          {/* A narrow phone needs the room for Search, Help and Menu; with "Bigger text" on, so does a wider one. */}
+          <span className="hidden min-[420px]:inline max-xl:[.large-text_&]:hidden">Family </span>Album
         </Link>
         <nav className="hidden lg:flex items-center gap-0.5 text-sm min-w-0" aria-label="Main">
           <SearchBox className="w-36 xl:w-44 mr-1" />
@@ -88,25 +95,25 @@ export async function Nav({ viewer }: { viewer: Viewer }) {
               {l.label}
             </BarLink>
           ))}
-          {note}
+          {note()}
           {signedIn && <MoreMenu links={inMore} signOut account={{ label: viewer.user.name ?? viewer.user.email, title: `${viewer.user.email} · your account` }} />}
           <UserMenu viewer={viewer} />
         </nav>
         <div className="flex items-center gap-1 lg:hidden text-sm">
-          {note}
+          {note(phoneTight)}
           {signedIn && (
-            <BarLink href="/search" className={`${barLink} inline-flex items-center gap-1 min-h-12`} testId="nav-search">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <BarLink href="/search" className={`${barLink} ${phoneTight} inline-flex items-center gap-1 min-h-12`} testId="nav-search">
+              <svg className={narrowNoIcon} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                 <circle cx="11" cy="11" r="7" />
                 <path d="M20 20l-3.5-3.5" />
               </svg>
               Search
             </BarLink>
           )}
-          <BarLink href="/guide" className={`${barLink} inline-flex items-center min-h-12`} testId="nav-help">
+          <BarLink href="/guide" className={`${barLink} ${phoneTight} inline-flex items-center min-h-12`} testId="nav-help">
             Help
           </BarLink>
-          <MobileNav links={all} signedIn={signedIn} name={signedIn ? (viewer.user.name ?? viewer.user.email) : null} />
+          <MobileNav iconClassName={narrowNoIcon} links={all} signedIn={signedIn} name={signedIn ? (viewer.user.name ?? viewer.user.email) : null} />
         </div>
       </div>
       {signedIn && <RejudgeNotice />}
