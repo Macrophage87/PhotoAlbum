@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Slide } from "@/lib/photos/slideshow";
-import { prefersReducedMotion } from "@/lib/motion";
+import { prefersReducedMotion, subscribeReducedMotion } from "@/lib/motion";
 
 /** Seconds a picture stays up. "Slow" is the default: there is time to read the caption and to talk about it. */
 export const SPEEDS = [
@@ -13,6 +13,17 @@ export const SPEEDS = [
 ] as const;
 
 const SPEED_KEY = "slideshow-speed";
+
+/** The speed chosen on this device before, if it is one of SPEEDS; else "Slow". */
+function savedSpeed(): number {
+  try {
+    const saved = Number(localStorage.getItem(SPEED_KEY));
+    return SPEEDS.some((s) => s.seconds === saved) ? saved : SPEEDS[0].seconds;
+  } catch {
+    return SPEEDS[0].seconds;
+  }
+}
+const noSubscription = () => () => {};
 
 /** Which slide comes next, going round again at the end so it can be left playing on a television. */
 export function step(index: number, by: number, count: number): number {
@@ -30,16 +41,16 @@ type WakeLock = { release: () => Promise<void> };
 export function Slideshow({ title, slides, closeHref }: { title: string; slides: Slide[]; closeHref: string }) {
   const [index, setIndex] = useState(0);
   // It waits for Play for whoever asked their device for less motion: pictures changing by themselves are motion too.
-  const [playing, setPlaying] = useState(() => slides.length > 1 && !prefersReducedMotion());
+  // The server cannot know either of these, so the page is first drawn as for everybody (playing, slow) and then
+  // switched to this device's settings; working them out in the first draw made it differ from the server's.
+  const calm = useSyncExternalStore(subscribeReducedMotion, prefersReducedMotion, () => false);
+  const [playChoice, setPlayChoice] = useState<boolean | null>(null);
+  const playing = slides.length > 1 && (playChoice ?? !calm);
+  const togglePlaying = useCallback(() => setPlayChoice((c) => !(c ?? (slides.length > 1 && !calm))), [slides.length, calm]);
   // The speed someone chose is kept on this device: whoever turned it down will want it down next time too.
-  const [speed, setSpeed] = useState<number>(() => {
-    try {
-      const saved = typeof window === "undefined" ? NaN : Number(localStorage.getItem(SPEED_KEY));
-      return SPEEDS.some((s) => s.seconds === saved) ? saved : SPEEDS[0].seconds;
-    } catch {
-      return SPEEDS[0].seconds;
-    }
-  });
+  const saved = useSyncExternalStore(noSubscription, savedSpeed, () => SPEEDS[0].seconds);
+  const [chosenSpeed, setSpeed] = useState<number | null>(null);
+  const speed = chosenSpeed ?? saved;
   const [loaded, setLoaded] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -104,7 +115,7 @@ export function Slideshow({ title, slides, closeHref }: { title: string; slides:
       if ((e.key === " " || e.key === "Enter") && (e.target as HTMLElement | null)?.closest("button, a, select")) return;
       if (e.key === "ArrowRight" || e.key === "PageDown") go(1);
       else if (e.key === "ArrowLeft" || e.key === "PageUp") go(-1);
-      else if (e.key === " ") setPlaying((p) => !p);
+      else if (e.key === " ") togglePlaying();
       else if (e.key === "f" || e.key === "F") toggleFull();
       else if (e.key === "Escape" && !document.fullscreenElement) window.location.assign(closeHref);
       else return;
@@ -112,7 +123,7 @@ export function Slideshow({ title, slides, closeHref }: { title: string; slides:
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go, toggleFull, closeHref]);
+  }, [go, toggleFull, closeHref, togglePlaying]);
 
   const button = "min-h-12 rounded-theme bg-white/15 px-4 py-2 text-lg font-semibold text-white hover:bg-white/25 focus:outline-none focus:ring-4 focus:ring-white/70 disabled:opacity-40";
 
@@ -157,7 +168,7 @@ export function Slideshow({ title, slides, closeHref }: { title: string; slides:
           <button type="button" className={button} onClick={() => go(-1)} disabled={count < 2} aria-label="Previous photo">
             ← Previous
           </button>
-          <button type="button" className={`${button} min-w-28`} onClick={() => setPlaying((p) => !p)} disabled={count < 2} data-testid="slideshow-play">
+          <button type="button" className={`${button} min-w-28`} onClick={togglePlaying} disabled={count < 2} data-testid="slideshow-play">
             {playing ? "Pause" : "Play"}
           </button>
           <button type="button" className={button} onClick={() => go(1)} disabled={count < 2} aria-label="Next photo" data-testid="slideshow-next">
