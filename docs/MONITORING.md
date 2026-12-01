@@ -15,7 +15,8 @@ The safety copy reports to its own healthchecks.io check too ([SAFETY-COPY.md](S
 
 Nothing to install. Two things to know about GitHub's scheduled workflows:
 
-- The failure email goes to whoever **last changed the `cron:` line** in `uptime.yml`, and only if their GitHub
+- The failure email goes to whoever **last changed the `cron:` line** in `uptime.yml` (so change it yourself once:
+  [OWNER-CHECKLIST.md](OWNER-CHECKLIST.md), step 12), and only if their GitHub
   notification settings send Actions emails (Settings → Notifications → Actions: "Notify me for failed workflows only").
   For a second person to be told as well, they change that line once in a pull request of their own (any harmless
   change to the minutes), or use the healthchecks.io check below, which can email several people.
@@ -62,7 +63,7 @@ the same lines.
 | Line | FAIL means | First thing to do |
 |---|---|---|
 | `site` | the public address does not answer | `docker compose ps` in the live folder; `sudo systemctl status nginx`; DEPLOY.md, Troubleshooting |
-| `ready` | the album answers but says it is unwell: `worker` (no background job has finished in 45 minutes: photos stay on the spinner), `queue`, `disk` (under 2 GB free where the photos are), `storage` or `database` | `curl -s localhost:3004/api/health?ready=1`, then `docker compose logs --tail 100 app`; for `worker`, `docker compose restart app` |
+| `ready` | the album answers but says it is unwell: `worker` (no background job has finished in 45 minutes: photos stay on the spinner), `queue`, `disk` (less free where the photos are than `MIN_FREE_DISK_MB`: unset, 2 GB or 5% of that disk, whichever is more; uploads are refused too), `storage` or `database` | `curl -s localhost:3004/api/health?ready=1`, then `docker compose logs --tail 100 app`; for `worker`, `docker compose restart app` |
 | `containers` | a container stopped or Docker marks it unhealthy | `docker compose ps`, `docker compose logs --tail 100 <name>`, `docker compose up -d` |
 | `certificate` | under 7 days left (WARN under 14; certbot renews at 30) | `sudo certbot renew`, then `sudo certbot renew --dry-run` to see why the timer failed; `sudo systemctl status certbot.timer` |
 | `safety copy` | no run went through in 30 hours | `sudo tail -n 40 /var/log/photoalbum-safety-copy.log`; SAFETY-COPY.md, "Checking on it" |

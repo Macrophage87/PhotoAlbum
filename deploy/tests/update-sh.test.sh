@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs deploy/update.sh against a pretend server: a real git checkout of a throwaway repository, with `docker`, `curl`
 # and `sudo` replaced by stand-ins that keep their state in files. Checks the paths that matter when something goes
-# wrong: a failed build, a failed migration, a new version that never gets healthy (rolled back), and a good deploy.
+# wrong: a failed build, a database image that cannot be fetched, a failed migration, a swap that fails part-way and a
+# new version that never gets healthy (both rolled back), and a good deploy.
 #
 #   bash deploy/tests/update-sh.test.sh
 #
@@ -40,7 +41,11 @@ if [ "$1" = compose ]; then
     run)
       [ "${FAKE_MIGRATE_RC:-0}" = 0 ] || exit "$FAKE_MIGRATE_RC"
       echo "migrated with $(tag_of "photoalbum-live-app:${APP_IMAGE_TAG:-current}")" >> "$FAKE/migrations" ;;
+    pull)
+      [ "${FAKE_PULL_RC:-0}" = 0 ] || exit "$FAKE_PULL_RC" ;;
     up)
+      # A swap that fails part-way: the old containers are gone and the new ones never started.
+      if [ "${FAKE_UP_FAILS_NEW:-}" = 1 ] && [ "$(tag_of photoalbum-live-app:current)" = sha256:new ]; then : > "$FAKE/running"; exit 1; fi
       tag_of photoalbum-live-app:current > "$FAKE/running" ;;
     port) echo "127.0.0.1:3004" ;;
     stop) echo stopped >> "$FAKE/stops" ;;
@@ -62,7 +67,8 @@ exit 0
 EOF
 cat > "$FAKE/bin/curl" <<'EOF'
 #!/usr/bin/env bash
-# Healthy unless the app runs the new image and the test says the new image is broken.
+# Healthy unless nothing runs, or the app runs the new image and the test says the new image is broken.
+[ -s "$FAKE/running" ] || exit 7
 if [ "$(cat "$FAKE/running" 2>/dev/null)" = sha256:new ] && [ "${FAKE_NEW_BROKEN:-}" = 1 ]; then exit 7; fi
 exit 0
 EOF
@@ -97,7 +103,7 @@ run_case() { # $1: name; the rest: env for the deploy. Sets OUT and RC.
   git clone -q "$WORK/origin.git" "$WORK/sites/PhotoAlbum-live"
   git -C "$WORK/sites/PhotoAlbum-live" reset -q --hard "$OLD"
   printf 'APP_URL=http://localhost:3004\nFORGET_KEY=abc\n' > "$WORK/sites/PhotoAlbum-live/.env"
-  printf 'photoalbum-live-app:current=sha256:old\n' > "$FAKE/tags"
+  printf 'photoalbum-live-app:current=sha256:old\nphotoalbum:local=sha256:old\n' > "$FAKE/tags"
   echo sha256:old > "$FAKE/running"
   CASE=$name
   set +e
@@ -123,7 +129,9 @@ check "one dump, in the instance's own folder" [ "$(dumps)" = 1 ]
 check "migrated with the new image before the swap" grep -q 'migrated with sha256:new' "$FAKE/migrations"
 check "old version not stopped for a compatible migration" [ ! -f "$FAKE/stops" ]
 check "keeps the old image as previous" grep -q '^photoalbum-live-app:previous=sha256:old$' "$FAKE/tags"
+check "removes the old shared image name once unused" bash -c "! grep -q '^photoalbum:local=' '$FAKE/tags'"
 check "the dump comes after the build" awk '/compose build/ {b = NR} /pg_dump/ {d = NR} END {exit !(b && d && b < d)}' "$FAKE/calls"
+check "the database image is fetched before the dump" awk '/compose pull/ {p = NR} /pg_dump/ {d = NR} END {exit !(p && d && p < d)}' "$FAKE/calls"
 
 run_case "build fails" FAKE_BUILD_RC=1
 check "fails" [ "$RC" != 0 ]
@@ -137,6 +145,22 @@ check "old version still running" running_is sha256:old
 check "checkout back at the old commit" head_is "$OLD"
 check "says how to clear it" grep -q 'migrate resolve' <<< "$OUT"
 check "never swapped" bash -c "! grep -q 'compose up' '$FAKE/calls'"
+
+run_case "database image cannot be fetched" FAKE_PULL_RC=1
+check "fails" [ "$RC" != 0 ]
+check "old version still running" running_is sha256:old
+check "checkout back at the old commit" head_is "$OLD"
+check "no dump taken" [ "$(dumps)" = 0 ]
+check "never migrated" [ ! -f "$FAKE/migrations" ]
+check "never swapped" bash -c "! grep -q 'compose up' '$FAKE/calls'"
+check "says why" grep -q 'could not fetch the database image' <<< "$OUT"
+
+run_case "the swap itself fails" FAKE_UP_FAILS_NEW=1
+check "fails" [ "$RC" != 0 ]
+check "says the swap failed" grep -q "'docker compose up' failed" <<< "$OUT"
+check "rolled back to the old image" running_is sha256:old
+check "checkout back at the old commit" head_is "$OLD"
+check "says it rolled back" grep -q 'Rolled back' <<< "$OUT"
 
 run_case "new version never healthy" FAKE_NEW_BROKEN=1
 check "fails" [ "$RC" != 0 ]
