@@ -6,6 +6,7 @@ import { PhotoGrid, type GridPhoto } from "./PhotoGrid";
 import { LoadMoreSentinel, useLoadMore } from "./LoadMore";
 import { Button, Select } from "@/components/ui";
 import { bulkAssignActivity, bulkAutoColour, bulkMoveToTrip, bulkTrash, undoAutoColour } from "@/app/photos/bulk-actions";
+import { describeBulk } from "@/lib/photos/bulk-words";
 import { describeAutoColour, describeUndoColour } from "@/lib/photos/auto-colour";
 import { removeFromTrip } from "@/app/trips/[slug]/actions";
 import { BulkTrashControl } from "./TrashButton";
@@ -35,11 +36,14 @@ export function TripGallery({ photos: initialPhotos, activities, editable, empty
   const search = useSearchParams();
   const ids = [...selected];
 
-  const run = (fn: () => Promise<unknown>) =>
+  // Whatever the bar did is said once it is done (a sentence from the action), so a press that changed nothing, or
+  // only some of them, is not mistaken for one that worked.
+  const run = (fn: () => Promise<string | void>) =>
     start(async () => {
-      await fn();
+      const said = await fn();
       setSelected(new Set());
       setSelecting(false);
+      if (said) setNotice(said);
     });
   const autoColour = () =>
     start(async () => {
@@ -100,7 +104,7 @@ export function TripGallery({ photos: initialPhotos, activities, editable, empty
                   ))}
                 </Select>
               </div>
-              <Button size="sm" variant="secondary" disabled={!ids.length || !activityId || pending} onClick={() => run(async () => { if (activityId === "__auto") await bulkFollowTime(ids); else await bulkAssignActivity(ids, activityId === "__none" ? null : activityId); })}>
+              <Button size="sm" variant="secondary" disabled={!ids.length || !activityId || pending} onClick={() => run(async () => { if (activityId === "__auto") { await bulkFollowTime(ids); return; } return describeBulk(await bulkAssignActivity(ids, activityId === "__none" ? null : activityId), { done: "changed", doing: "change" }); })}>
                 Assign
               </Button>
               <div className="w-48">
@@ -113,7 +117,7 @@ export function TripGallery({ photos: initialPhotos, activities, editable, empty
                 onClick={() =>
                   run(async () => {
                     const target = trip?.id ?? null;
-                    if (await confirmExposure(await previewMoveToTrip(ids, target))) await bulkMoveToTrip(ids, target);
+                    if (await confirmExposure(await previewMoveToTrip(ids, target))) return describeBulk(await bulkMoveToTrip(ids, target), { done: "moved", doing: "move" });
                   })
                 }
               >
@@ -131,7 +135,9 @@ export function TripGallery({ photos: initialPhotos, activities, editable, empty
                     onClick={() =>
                       run(async () => {
                         if (!collection) return;
-                        if (await confirmExposure(await previewAddToCollection(ids, collection.id))) await addToCollection(collection.id, ids);
+                        if (!(await confirmExposure(await previewAddToCollection(ids, collection.id)))) return;
+                        const n = await addToCollection(collection.id, ids);
+                        return `${n} photo${n === 1 ? "" : "s"} added to ${collection.title}.${ids.length > n ? ` ${ids.length - n === 1 ? "1 was" : `${ids.length - n} were`} already in it.` : ""}`;
                       })
                     }
                   >

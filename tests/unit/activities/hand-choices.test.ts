@@ -396,4 +396,22 @@ describe("filing photographs on activities", () => {
       expect(await row(p.id)).toMatchObject({ uploaderId: admin, activityId: null, activitySetById: admin, placeSetById: admin, dateSetById: admin });
     });
   });
+
+  describe("saying what a bulk move did (#255)", () => {
+    it("counts what moved, what was already there, and whose the rest are", async () => {
+      await db.user.update({ where: { id: cousin }, data: { name: "Tom" } });
+      const other = (await db.trip.create({ data: { slug: "maine", title: "Maine", startDate: new Date("2025-07-01"), endDate: new Date("2025-07-05"), createdById: me } })).id;
+      const mine = await photo(at(10));
+      const there = await photo(at(11), { tripId: other });
+      const toms = await photo(at(12), { uploaderId: cousin });
+      const r = await bulkMoveToTrip([mine.id, there.id, toms.id], other);
+      expect(r).toEqual({ changed: 1, already: 1, notYours: 1, owners: ["Tom"] });
+      expect((await row(toms.id)).tripId).toBe(tripId);
+      const { describeBulk } = await import("@/lib/photos/bulk-words");
+      expect(describeBulk(r, { done: "moved", doing: "move" })).toBe("1 photo moved. 1 was already there. 1 is Tom's, so only Tom or an admin can move it.");
+      const none = await bulkMoveToTrip([toms.id], other);
+      expect(describeBulk(none, { done: "moved", doing: "move" })).toBe("Nothing was changed. 1 is Tom's, so only Tom or an admin can move it.");
+      expect(await bulkAssignActivity([mine.id, toms.id], null)).toEqual({ changed: 1, already: 0, notYours: 1, owners: ["Tom"] });
+    });
+  });
 });
