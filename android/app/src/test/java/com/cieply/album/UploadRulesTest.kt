@@ -46,6 +46,21 @@ class UploadRulesTest {
     }
 
     @Test
+    fun `reads a photo the album folded into the same picture, and says what it added`() {
+        val body = """{"photos":[{"id":"new","status":"READY","error":null,"trashed":false,"trip":null,"merged":{"into":"old","outcome":"details-added","details":["date","place"]}},{"id":"plain","status":"READY","error":null,"trashed":false,"trip":null}]}"""
+        val read = UploadRules.statuses(body)
+        assertEquals("old", read["new"]!!.mergedInto)
+        assertEquals(listOf("date", "place"), read["new"]!!.mergedDetails)
+        assertNull(read["plain"]!!.mergedInto)
+        assertNull(read["plain"]!!.mergedDetails)
+        assertEquals("Added its date and place.", UploadRules.mergedLine(listOf("date", "place", "camera")))
+        assertEquals("Added its date.", UploadRules.mergedLine(listOf("date")))
+        assertEquals("Added its place.", UploadRules.mergedLine(listOf("place")))
+        assertEquals("Added its details.", UploadRules.mergedLine(listOf("name")))
+        assertEquals("It already had its date and place.", UploadRules.mergedLine(emptyList()))
+    }
+
+    @Test
     fun `a file whose collection has gone keeps its trip`() {
         val item = QueueItem("i", "content://x", false, "a.jpg", "k", 1, 1, tripId = "t", tripTitle = "Cornwall", collectionId = "c", collectionTitle = "Best")
         val after = UploadRules.withoutMissing(item, "collection-missing")!!

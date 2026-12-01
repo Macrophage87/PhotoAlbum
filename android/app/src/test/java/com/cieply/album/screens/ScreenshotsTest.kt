@@ -18,6 +18,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
 import com.cieply.album.AlbumApi
+import com.cieply.album.FillInCandidate
+import com.cieply.album.FillInContent
+import com.cieply.album.FillInRules
+import com.cieply.album.FillInTally
+import com.cieply.album.FillStage
+import com.cieply.album.MissingDetails
+import com.cieply.album.PhoneShot
 import com.cieply.album.AlbumAdmin
 import com.cieply.album.Contact
 import com.cieply.album.HelpScreen
@@ -365,6 +372,38 @@ class ScreenshotsTest {
     fun updateTheApp() {
         show { UpdateScreen() }
         capture("update-the-app")
+    }
+
+    private val fillInFound = FillStage.Found(
+        listOf(
+            FillInCandidate(MissingDetails("p1", 4032, 3024, "PXL_20250812_133000.jpg", 2_000_000, true, true, null), PhoneShot("content://media/1", "PXL_20250812_133000.jpg", 4032, 3024, 3_100_000, null), true),
+            FillInCandidate(MissingDetails("p2", 4032, 3024, "image.jpg", 1_500_000, true, true, null), PhoneShot("content://media/2", "PXL_20250813_101500.jpg", 3024, 4032, 2_900_000, null), false),
+        ),
+        missing = 23,
+    )
+
+    @Test
+    fun fillInMissingDetails() {
+        show { FillInContent(fillInFound, notice = null, wifiOnly = true, placesAllowed = true, onBack = {}, onLook = {}, onSend = {}, onStop = {}) }
+        capture("fill-in-found")
+    }
+
+    @Test
+    fun fillInSending() {
+        show { FillInContent(FillStage.Sending(9, 14, FillInTally(filled = 6, filledBoth = 6, notSame = 2)), notice = null, wifiOnly = true, placesAllowed = true, onBack = {}, onLook = {}, onSend = {}, onStop = {}) }
+        capture("fill-in-sending")
+    }
+
+    @Test
+    fun fillInDone() {
+        show { FillInContent(FillStage.Done(FillInRules.report(FillInTally(filled = 14, filledBoth = 14, notSame = 3), stopped = false)), notice = null, wifiOnly = true, placesAllowed = true, onBack = {}, onLook = {}, onSend = {}, onStop = {}) }
+        capture("fill-in-done")
+    }
+
+    @Test
+    fun fillInLargeText() {
+        show(fontScale = 2f) { FillInContent(fillInFound, notice = "This phone is set to add photos on Wi-Fi only. Connect to Wi-Fi, then try again.", wifiOnly = true, placesAllowed = false, onBack = {}, onLook = {}, onSend = {}, onStop = {}) }
+        capture("fill-in-large-text")
     }
 
     @Test

@@ -18,6 +18,12 @@ data class AlbumState(
     val tripTitle: String?,
     val tripSlug: String?,
     val tripId: String? = null,
+    /**
+     * The album found it was a picture it already had, in another file, and folded it into that one: its id, and which
+     * details this file added to it ("date", "place", …; empty when it had them all). Null for any other photo.
+     */
+    val mergedInto: String? = null,
+    val mergedDetails: List<String>? = null,
 )
 
 /** Why what is waiting has not gone yet, as the screen says it. */
@@ -94,6 +100,22 @@ object UploadRules {
             " Tap \"Try again\" to send it once more. If it still fails, the file may be damaged."
     }
 
+    /**
+     * What a line says once the album has folded the photo into the same picture it already had, in the website's words:
+     * which of the details it was missing this file gave it.
+     */
+    fun mergedLine(details: List<String>): String {
+        val date = "date" in details
+        val place = "place" in details
+        return when {
+            date && place -> "Added its date and place."
+            date -> "Added its date."
+            place -> "Added its place."
+            details.isNotEmpty() -> "Added its details."
+            else -> "It already had its date and place."
+        }
+    }
+
     /** The album's answer to `/api/photos/status?ids=`, by photo id. */
     fun statuses(body: String): Map<String, AlbumState> {
         val photos = JSONObject(body).getJSONArray("photos")
@@ -110,6 +132,11 @@ object UploadRules {
                 tripTitle = trip?.optString("title")?.takeIf { it.isNotBlank() },
                 tripSlug = trip?.optString("slug")?.takeIf { it.isNotBlank() },
                 tripId = trip?.optString("id")?.takeIf { it.isNotBlank() },
+                mergedInto = p.optJSONObject("merged")?.optString("into")?.takeIf { it.isNotBlank() },
+                mergedDetails = p.optJSONObject("merged")?.let { m ->
+                    val d = m.optJSONArray("details")
+                    (0 until (d?.length() ?: 0)).map { d!!.getString(it) }
+                },
             )
         }
         return out

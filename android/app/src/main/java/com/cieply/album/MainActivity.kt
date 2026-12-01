@@ -146,6 +146,9 @@ internal sealed interface Screen {
     /** Trying one file, for whoever is checking the app (Testing.kt): one step back from Settings. */
     data object Testing : Screen
 
+    /** Filling in the album's missing dates and places from this phone's own photos (FillIn.kt): one step back from More. */
+    data object FillIn : Screen
+
     /** Choosing a trip or a collection to show on a television. */
     data object Shows : Screen
 
@@ -471,6 +474,10 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             BackHandler { screen = hub }
             HelpScreen(api, current.baseUrl, onBack = { screen = hub })
         }
+        Screen.FillIn -> {
+            BackHandler { screen = hub }
+            FillInScreen(api, onBack = { screen = hub })
+        }
         Screen.Testing -> {
             BackHandler { screen = Screen.More }
             TestingScreen(onBack = { screen = Screen.More }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) })
@@ -556,6 +563,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
                 onMap = { screen = Screen.OnMap(MapOf("album"), hub) },
                 onUpload = { screen = Screen.Pick(back = hub) },
                 onQueue = { screen = Screen.Queue(hub) },
+                onFillIn = { screen = Screen.FillIn },
                 onRecord = { screen = Screen.Record },
                 onOutings = { screen = Screen.Outings },
                 onSlideshow = { screen = Screen.Shows },
@@ -915,6 +923,7 @@ internal fun MenuScreen(
     onMap: () -> Unit,
     onUpload: () -> Unit,
     onQueue: () -> Unit,
+    onFillIn: () -> Unit = {},
     onRecord: () -> Unit,
     onOutings: () -> Unit,
     onSlideshow: () -> Unit,
@@ -938,6 +947,7 @@ internal fun MenuScreen(
             SectionTitle("Add to the album", Modifier.padding(top = 10.dp, bottom = 4.dp))
             Line("Add photos and videos", "Choose from this phone, and say where they go.", icon = AlbumIcons.Add, onClick = onUpload)
             if (waiting != null) Line("Waiting to be added", waiting, icon = AlbumIcons.Upload, onClick = onQueue)
+            Line("Fill in missing dates and places", "From the photos on this phone. Nothing new is added.", icon = AlbumIcons.Today, onClick = onFillIn)
 
             SectionTitle("More to do", Modifier.padding(top = 10.dp, bottom = 4.dp))
             Line("Show on TV", "A trip's photos on the television, with this phone as the remote control.", icon = AlbumIcons.Tv, onClick = onSlideshow)
@@ -1485,7 +1495,8 @@ private fun QueueScreen(
                         val (label, color) = when (item.state) {
                             ItemState.WAITING -> "Waiting" to MaterialTheme.colorScheme.onSurface
                             ItemState.SENDING -> "Adding…" to Navy
-                            ItemState.SENT -> (if (item.settled) "✓ In the album" else "Sent: the album is reading it") to Good
+                            // A picture the album already had, in another file: its own mark and words, not the usual tick.
+                            ItemState.SENT -> (if (item.merged != null) "✓ Matched a photo already in the album" else if (item.settled) "✓ In the album" else "Sent: the album is reading it") to Good
                             ItemState.ALREADY -> "✓ Already in the album" to Good
                             ItemState.FAILED -> "Not added" to Rust
                             ItemState.TOO_BIG -> "Too big for the album" to Rust
@@ -1499,6 +1510,7 @@ private fun QueueScreen(
                         } else {
                             Helpers.filingLine(Filing(item.tripTitle?.let { t -> Trip("", t, "", "") }, item.outingTitle?.let { t -> Outing("", t, "", "", "") }, item.collectionTitle?.let { t -> CollectionName("", t) }), byDate = false).takeIf { item.tripTitle != null || item.outingTitle != null || item.collectionTitle != null }?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                         }
+                        item.merged?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         item.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (notOpened == item.id) Text("This phone has no browser to open the album's website.", color = Rust, style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
