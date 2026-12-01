@@ -44,7 +44,7 @@ export function SortToggle<V extends string>({ value, options, cookie, label, te
           onClick={() => o.remember !== false && remember(cookie, o.value)}
           aria-current={value === o.value ? "true" : undefined}
           data-testid={`${testId}-${o.value}`}
-          className={`px-2.5 py-1 rounded-theme whitespace-nowrap ${value === o.value ? "bg-primary text-primary-fg" : "text-muted hover:text-text hover:bg-surface-alt"}`}
+          className={`inline-flex items-center min-h-10 pointer-coarse:min-h-11 px-3 py-1 rounded-theme whitespace-nowrap ${value === o.value ? "bg-primary text-primary-fg" : "text-muted hover:text-text hover:bg-surface-alt"}`}
         >
           {o.label}
         </Link>

@@ -15,7 +15,7 @@ export function LargeTextToggle({ on }: { on: boolean }) {
       onClick={() => start(() => setLargeText(!on))}
       disabled={pending}
       aria-pressed={on}
-      className="inline-flex min-h-11 items-center gap-2 rounded-theme border border-border bg-surface px-4 py-2 font-medium text-text hover:bg-surface-alt focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
+      className="inline-flex min-h-11 items-center gap-2 rounded-theme border border-control bg-surface px-4 py-2 font-medium text-text hover:bg-surface-alt disabled:opacity-60"
       data-testid="large-text-toggle"
     >
       <span aria-hidden="true" className="font-display font-bold">
