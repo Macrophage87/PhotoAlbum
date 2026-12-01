@@ -54,6 +54,25 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
         ],
       },
+      {
+        // A secret link's pages: kept off every search engine by a header any crawler that reaches one reads (robots.txt
+        // lets them in to read it, see src/app/robots.ts), and opening one tells no other site even which album it was
+        // on. Last, so it wins over the album-wide Referrer-Policy above (the last match sets a header).
+        source: "/share/:path*",
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
+      {
+        // An invitation's link signs somebody in; the visitor's note form is nobody's to list either.
+        source: "/invite/:path*",
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
+      { source: "/note", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] },
     ];
   },
 };
