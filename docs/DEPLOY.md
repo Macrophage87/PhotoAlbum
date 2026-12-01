@@ -10,7 +10,7 @@ Rough time: 30 minutes. You will need:
 - SSH access as root or a sudo user.
 - A domain name you control, for example `album.example.com`.
 - An SMTP account for sign-in emails (Gmail with an app password, Fastmail, Postmark, Mailgun, your ISP). Optional at first; links can be read from the log.
-- Access to this GitHub repository. It is private, so the server needs a deploy key or a personal access token to clone it.
+- This GitHub repository. It is public, so anyone can clone it; the server only needs a key of its own if you keep a private copy.
 
 ---
 
@@ -65,7 +65,8 @@ docker compose version
 
 ## 4. Get the code
 
-The repository is private. The simplest server-side method is a read-only deploy key.
+The repository is public, so `git clone https://github.com/Macrophage87/PhotoAlbum.git` works with no key at all. The
+server's checkout here uses a read-only deploy key anyway, so the same steps work for a private copy (a fork):
 
 ```bash
 ssh-keygen -t ed25519 -C "album-server" -f ~/.ssh/photoalbum_deploy -N ""
@@ -236,7 +237,8 @@ The basics (`APP_URL`, `ADMIN_EMAIL`, `SMTP_*`, `POSTGRES_*`, `APP_PORT`, `MAX_U
 | `MAX_CLIP_SECONDS` | `90` | Longest clip accepted for upload; longer videos go on YouTube. |
 | `MAX_VIDEO_UPLOAD_BYTES` | `1073741824` (1 GB) | Largest clip file accepted. |
 | `MAX_SCAN_UPLOAD_BYTES` | `1073741824` (1 GB) | Largest 3D scan (GLB, USDZ, PLY, SPZ) accepted. |
-| `MIN_APP_VERSION` | blank (no minimum) | Oldest Android app version code the album still answers. A phone with an older app (or one too old to say its version) gets HTTP 426 and an "Update the app" screen. Raise it only after the new app is live on Google Play. |
+| `MIN_APP_VERSION` | blank (no minimum) | Oldest Android app version code the album still answers. A phone with an older app (or one too old to say its version) gets HTTP 426 and an "Update the app" screen. Raise it only after the new app is live on Google Play. The number to use is the `versionCode` printed in the "Test and bundle" step of that app's "Android release" run in GitHub Actions (a whole number, about 3,600,000), not the version name with dots. Blank or `0` is no minimum; any other value that is not a whole number is ignored and the log says so. |
+| `MIN_FREE_DISK_MB` | not set: 2 GB, or 5% of the disk if more | Free space kept on the disk holding the photos. Below it uploads are refused ("The album's storage is full") and `/api/health?ready=1` reports `disk`, so the monitors fail. Set, that many MB is the floor exactly, with no 5%: on a large disk that is nearly full, set `MIN_FREE_DISK_MB=2048` rather than have every upload refused. `0` turns the floor off (not advised: a full disk stops the database). |
 | `YOUTUBE_API_KEY` | empty | Optional Data API key so embedded videos show their length. |
 | `ANNOTATION_ENABLED` | `false` | Operator half of the AI-description switch; the admin opt-in is the other half. |
 | `ANTHROPIC_API_KEY` | empty | Required for descriptions. |
@@ -254,7 +256,7 @@ The basics (`APP_URL`, `ADMIN_EMAIL`, `SMTP_*`, `POSTGRES_*`, `APP_PORT`, `MAX_U
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | empty | OAuth client for the Google Photos picker (see below). |
 | `TOKEN_ENCRYPTION_KEY` | empty | 32 random bytes, base64; encrypts members' Google refresh tokens at rest. Required with the client id. |
 | `FORGET_KEY` | empty | Exactly 32 random bytes, base64 — make it with `openssl rand -base64 32`; with a random salt kept in the database, it makes the key forgotten people's names are hashed under, so neither a database copy nor the secret alone is enough. In production nobody can be forgotten for good without it, and a value that is not 32 bytes of base64 counts as none (the server logs an error at start): "Forget face data" then switches the person off at once and finishes once a valid key is set. `deploy/update.sh` makes one in `.env` if there is none, and says so — unless the database already keeps names forgotten under a key, when it stops for that key to be put back — but an older checkout's first deploy of the release that brought it runs the older script, which makes none: see [Upgrading from before the forget key](#upgrading-from-before-the-forget-key). The script dumps only the database (to `$BACKUP_DIR`), so back `FORGET_KEY` up separately with the rest of `.env`, and never change it: once a name has been forgotten under it, running without it or with another pauses forgetting and the AI helper, in any environment, until it is put back. Names forgotten before it was set (under a key made from the database alone) are still recognized; the Admin page says how many. |
-| `LINK_SIGNING_KEY`, `LINK_SIGNING_KEY_PREVIOUS` | empty | The secret television (cast) links and the weekly email's unsubscribe links are signed with: at least 32 characters, `openssl rand -base64 32`, one per instance, backed up with `.env`. A cast link opens a private photo for six hours without signing in, so the key belongs here rather than in the database, whose copies go to backups and staging. Empty, the album uses the random key it keeps in the database (as releases before it did) and the Admin page asks for one. Setting it ends any slideshow already on a television (start it again); old unsubscribe links keep working. To rotate: move the current value to `LINK_SIGNING_KEY_PREVIOUS`, set a new `LINK_SIGNING_KEY`, restart, and clear the previous one a day later. |
+| `LINK_SIGNING_KEY`, `LINK_SIGNING_KEY_PREVIOUS` | empty | The secret television (cast) links and the weekly email's unsubscribe links are signed with: at least 32 characters, `openssl rand -base64 32`, one per instance, backed up with `.env`. A cast link opens a private photo without signing in, for an hour (six hours for an app from before cast links were renewed), so the key belongs here rather than in the database, whose copies go to backups and staging. Empty, the album uses the random key it keeps in the database (as releases before it did) and the Admin page asks for one. Setting it ends any slideshow already on a television (start it again); old unsubscribe links keep working. To rotate: move the current value to `LINK_SIGNING_KEY_PREVIOUS`, set a new `LINK_SIGNING_KEY`, restart, and clear the previous one a day later. |
 | `GEOCODER_ENABLED` | `true` | Address lookup in "Set a place"; the typed words go to `GEOCODER_URL` from the server. |
 | `GEOCODER_URL` | Nominatim's public search | A Nominatim-compatible endpoint; point it at your own for heavy use. |
 | `VISITOR_STATS_ENABLED` | `true` | Count pages opened, for the Admin page's "Who has been looking". Nothing leaves the server. |
@@ -619,8 +621,7 @@ either branch replaces a waiting one of the other, and that CI run shows
 as cancelled. The next push to the branch, or re-running its deploy job,
 brings it up to date.
 
-To arm it (a private repo needs two keys: one for the runner to reach the
-server, one for the server to read GitHub):
+To arm it (two keys: one for the runner to reach the server, and one for the server to read GitHub over SSH):
 
 1. **Runner → server.** On the server, `ssh-keygen -t ed25519 -f
    photoalbum-actions -N ''`, put the `.pub` half in the deploy user's
@@ -631,10 +632,11 @@ server, one for the server to read GitHub):
    server's host key fingerprint from `ssh-keygen -l -f
    /etc/ssh/ssh_host_ed25519_key.pub | cut -d ' ' -f2` on the server (it
    starts `SHA256:`); the deploy does not run without it. If the deploy then fails on the fingerprint, the server
-   offered another key type: use that key's `.pub` file instead.
-2. **Server → GitHub.** The checkout's owner needs a key that can read the
-   repo: a read-only deploy key in their `~/.ssh` (step 4 above) or a
-   personal key that already has access.
+   offered another key type: use that key's `.pub` file instead (`/etc/ssh/ssh_host_ecdsa_key.pub`).
+2. **Server → GitHub.** A checkout cloned over SSH (`git@github.com:…`, as
+   step 4 does) needs a key GitHub accepts, even for a public repository: a
+   read-only deploy key in the checkout owner's `~/.ssh` (step 4 above) or a
+   personal key. A checkout cloned over `https://` needs none.
 3. Push a commit to `staging` and watch the CI run under the repo's
    **Actions** tab; the deploy job runs after the tests. To redeploy
    without a commit, re-run that deploy job, or use **Run workflow** on CI
