@@ -24,6 +24,8 @@ export async function GET(request: Request) {
         width: p.width,
         height: p.height,
         thumb: photoUrl(p, "thumb"),
+        // For the full-screen viewer the row opens, as every other row of thumbnails does.
+        medium: photoUrl(p, "medium"),
       })),
     },
     // What it says depends on who is asking, and changes when a photo is added or hearted.
