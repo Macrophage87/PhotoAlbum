@@ -89,6 +89,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.text.style.TextAlign
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 /*
  * The album itself in the app: its trips and collections, what is in each, one photo at a time, and the making of a
@@ -516,6 +530,9 @@ internal fun BrowseScreen(api: AlbumApi, onOpen: (Show) -> Unit, frame: @Composa
  * One photo at a time, swiped through, with what is written on it. When something about a photo was changed while
  * looking (its words, the trash, a favorite), `onChanged` is told as the viewer closes, with the album's new account
  * of each photo whose words or trash changed, so the grid behind can show it.
+ *
+ * `more` says the album has more photos than `items` so far; `onNearEnd` is asked for them when the photo being looked
+ * at comes near the end of those, and `items` then grows under the viewer, which stays on the same photo.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -527,6 +544,8 @@ internal fun Viewer(
     title: String?,
     onClose: () -> Unit,
     onChanged: (Map<String, PhotoDetails>) -> Unit = {},
+    more: Boolean = false,
+    onNearEnd: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -617,34 +636,95 @@ internal fun Viewer(
         val at = ids.indexOf(tvSlide?.id)
         if (tv != null && tvPlaying && !remoteOpen && at >= 0 && at != pager.currentPage) pager.animateScrollToPage(at)
     }
-    BackHandler(onBack = close)
-    Column(Modifier.fillMaxSize().background(Color.Black).semantics { paneTitle = "Photo" }) {
+    // The photos after these are asked for a few before the end, so Next never seems to be the last. Not once one
+    // has gone to the trash here: the album would count the next ones from a list that is now shorter.
+    val askForMore by rememberUpdatedState(onNearEnd)
+    val trashedHere = changed.values.any { it.trashed }
+    LaunchedEffect(pager.currentPage, items.size, more, trashedHere) {
+        if (more && !trashedHere && pager.currentPage >= items.size - 6) askForMore?.invoke()
+    }
+    // Should the list grow anywhere but at its end, the viewer stays on the photo it was showing.
+    val lookingAt = remember { arrayOf<String?>(null) }
+    LaunchedEffect(pager.currentPage) { lookingAt[0] = items.getOrNull(pager.currentPage)?.id }
+    LaunchedEffect(items) {
+        val id = lookingAt[0] ?: return@LaunchedEffect
+        val at = items.indexOfFirst { it.id == id }
+        if (at >= 0 && at != pager.currentPage) pager.scrollToPage(at)
+    }
+
+    // Full screen: the bars step aside and the photo has the whole screen. A tap on the photo, the button in its
+    // corner, or Back brings them again.
+    var bars by rememberSaveable { mutableStateOf(true) }
+    val zoom = remember { Zoom() }
+    LaunchedEffect(pager.currentPage) { zoom.reset() }
+    FullScreenWindow(!bars)
+    BackHandler { if (!bars) bars = true else close() }
+
+    val config = LocalConfiguration.current
+    // A phone on its side: the photo takes the width, and what is said and done about it goes in a column beside it.
+    val sideways = config.screenWidthDp > config.screenHeightDp && config.screenHeightDp < 480
+    val item = items.getOrNull(pager.currentPage)?.let { withDetails(it, changed[it.id]) }
+    val counter = "${pager.currentPage + 1} of ${items.size}" + (if (more) " so far" else "") + (tv?.let { " · on $it" } ?: "")
+
+    val topRow: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = close, modifier = Modifier.padding(start = 4.dp).size(56.dp)) { Icon(AlbumIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(28.dp)) }
-            Text("${pager.currentPage + 1} of ${items.size}" + (tv?.let { " · on $it" } ?: ""), color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp).announced())
+            Text(counter, color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp).announced())
+            ViewerAction(ViewerIcons.FullScreen, "Full screen", says = "Full screen: show only the photo", modifier = Modifier.widthIn(min = 88.dp)) { bars = false }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-            val item = items[page]
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                AlbumPicture(api, item.medium, Modifier.fillMaxSize(), ContentScale.Fit, description = tileDescription(item))
-                if (item.video) ClipPlayer(api, item, active = page == pager.currentPage, modifier = Modifier.fillMaxSize())
+    }
+
+    val photoArea: @Composable (Modifier) -> Unit = { area ->
+        Box(area.clipToBounds()) {
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = !zoom.zoomed) { page ->
+                val one = items[page]
+                val here = page == pager.currentPage
+                val gestures = if (one.video) Modifier.pointerInput(Unit) { detectTapGestures(onTap = { bars = !bars }) } else Modifier.zoomable(zoom) { bars = !bars }
+                Box(Modifier.fillMaxSize().then(gestures), contentAlignment = Alignment.Center) {
+                    val sized = if (here && !one.video) Modifier.graphicsLayer {
+                        scaleX = zoom.scale
+                        scaleY = zoom.scale
+                        translationX = zoom.offset.x
+                        translationY = zoom.offset.y
+                    } else Modifier
+                    Box(Modifier.fillMaxSize().then(sized), contentAlignment = Alignment.Center) {
+                        AlbumPicture(api, one.medium, Modifier.fillMaxSize(), ContentScale.Fit, description = tileDescription(one), under = one.thumb, alone = true)
+                        // Made bigger, the full-size copy is fetched and laid over the medium one once it has come.
+                        val full = one.full
+                        if (here && full != null && zoom.scale > Zooming.SHARPER) AlbumPicture(api, full, Modifier.fillMaxSize(), ContentScale.Fit, quiet = true)
+                    }
+                    if (one.video) ClipPlayer(api, one, active = here, modifier = Modifier.fillMaxSize())
+                }
+            }
+            val onVideo = items.getOrNull(pager.currentPage)?.video == true
+            if (bars) {
+                // Swiping is not something every hand can do: an arrow at each side goes a photo at a time.
+                // Beside a video they sit at the top, clear of its own Play button and slider along the bottom.
+                if (pager.currentPage > 0) ViewerArrow(AlbumIcons.ChevronLeft, "Previous photo", Modifier.align(if (onVideo) Alignment.TopStart else Alignment.CenterStart)) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
+                if (pager.currentPage < items.size - 1) ViewerArrow(AlbumIcons.ChevronRight, "Next photo", Modifier.align(if (onVideo) Alignment.TopEnd else Alignment.CenterEnd)) { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }
+                // Pinching is not something every hand can do either: these make the photo bigger and smaller.
+                if (!onVideo) {
+                    Row(Modifier.align(Alignment.BottomCenter).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ZoomButton(ViewerIcons.ZoomOut, "Smaller", "Make the photo smaller", enabled = zoom.zoomed) { zoom.smaller() }
+                        ZoomButton(ViewerIcons.ZoomIn, "Bigger", "Make the photo bigger", enabled = zoom.scale < Zooming.MOST) { zoom.bigger() }
+                    }
+                }
+            } else {
+                // The way back from full screen, there to be seen and for TalkBack to find, small in its corner.
+                ViewerArrow(ViewerIcons.FullScreenExit, "Show the buttons", Modifier.align(Alignment.TopEnd).statusBarsPadding()) { bars = true }
             }
         }
-        // Swiping is not something every hand can do: an arrow at each side goes a photo at a time.
-        // Beside a video they sit at the top, clear of its own Play button and slider along the bottom.
-        val onVideo = items.getOrNull(pager.currentPage)?.video == true
-        if (pager.currentPage > 0) ViewerArrow(AlbumIcons.ChevronLeft, "Previous photo", Modifier.align(if (onVideo) Alignment.TopStart else Alignment.CenterStart)) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
-        if (pager.currentPage < items.size - 1) ViewerArrow(AlbumIcons.ChevronRight, "Next photo", Modifier.align(if (onVideo) Alignment.TopEnd else Alignment.CenterEnd)) { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }
-        }
-        val item = items.getOrNull(pager.currentPage)?.let { withDetails(it, changed[it.id]) }
+    }
+
+    val about: @Composable (Int) -> Unit = { perRow ->
         if (item != null) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                (item.caption ?: item.title)?.let { Text(it, color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 4.dp)) }
+                // A long caption is cut at three lines, so the photo keeps its room; Details has all of it.
+                (item.caption ?: item.title)?.let { Text(it, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp)) }
                 val where = listOfNotNull(item.day?.let { Helpers.dayLabel(it, true) }, item.place).joinToString(" · ")
-                if (where.isNotEmpty()) Text(where, color = Color(0xFFD5DAE2), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
-                if (changed[item.id]?.trashed == true) Text("In the trash: an admin can put it back.", color = Color(0xFFFFB4A0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
-                heartProblem?.let { Text(it, color = Color(0xFFFFB4A0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp).announced()) }
+                if (where.isNotEmpty()) Text(where, color = LocalAlbumColors.current.softOnBlack, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+                if (changed[item.id]?.trashed == true) Text("In the trash: an admin can put it back.", color = LocalAlbumColors.current.warnOnBlack, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+                heartProblem?.let { Text(it, color = LocalAlbumColors.current.warnOnBlack, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp).announced()) }
                 // The heart, sending and the details are what most people want; they wrap onto as many rows as they
                 // need, so nothing is ever off the side of the screen.
                 val mine = hearts[item.id]?.mine == true
@@ -682,20 +762,80 @@ internal fun Viewer(
                     add { cell -> WhoIsInItButton(api, item, cell) }
                     add { cell -> CommentsButton(api, item, cell) }
                     // Its page on the website is in Details, for the few who want it.
-                    add { cell -> ViewerAction(AlbumIcons.Tv, if (tv != null) "On TV" else "Cast", says = if (tv != null) "Showing on $tv. Open the TV remote." else "Show on a TV", tint = if (tv != null) Color(0xFF8FD6A3) else Color.White, modifier = cell) { casting = pager.currentPage } }
+                    add { cell -> ViewerAction(AlbumIcons.Tv, if (tv != null) "On TV" else "Cast", says = if (tv != null) "Showing on $tv. Open the TV remote." else "Show on a TV", tint = if (tv != null) LocalAlbumColors.current.goodOnBlack else Color.White, modifier = cell) { casting = pager.currentPage } }
                 }
-                // Equal places to tap, three to a row on a phone and all in one row where there is the width.
-                val perRow = if (LocalConfiguration.current.screenWidthDp >= 600) actions.size else 3
+                val across = if (perRow <= 0) actions.size else perRow
                 Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    for (row in actions.chunked(perRow)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            for (action in row) action(Modifier.weight(1f))
-                            repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+                    for (row in actions.chunked(across)) {
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (action in row) action(Modifier.weight(1f).fillMaxHeight())
+                            repeat(across - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
         }
+    }
+
+    val big = bigText()
+    Box(Modifier.fillMaxSize().background(Color.Black).semantics { paneTitle = "Photo" }) {
+        if (sideways) {
+            Row(Modifier.fillMaxSize()) {
+                photoArea(Modifier.weight(1f).fillMaxHeight())
+                if (bars) {
+                    Column(Modifier.width(if (big) 300.dp else 248.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                        topRow()
+                        about(2)
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                if (bars) topRow()
+                photoArea(Modifier.weight(1f).fillMaxWidth())
+                if (bars) {
+                    // Never more than about half the screen, whatever the words' size: past that it scrolls, and the
+                    // photo keeps the rest. Equal places to tap, three to a row on a phone (two with large letters)
+                    // and all in one row where there is the width.
+                    Column(Modifier.fillMaxWidth().heightIn(max = (config.screenHeightDp * 0.5f).dp).verticalScroll(rememberScrollState())) {
+                        about(if (config.screenWidthDp >= 600 && !big) 0 else if (big) 2 else 3)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full screen hides the phone's own bars at the top and bottom as well; a swipe in from an edge shows them for a
+ * moment. They come back when the viewer closes.
+ */
+@Composable
+private fun FullScreenWindow(on: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(on) {
+        val window = (view.context as? android.app.Activity)?.window
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (on && bars != null) {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+/** Bigger or Smaller, over the bottom of the photo: a picture and its word, on a dark pill that shows on any photo. */
+@Composable
+private fun ZoomButton(icon: ImageVector, label: String, says: String, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(CircleShape).background(Color(0xCC000000)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp).clearAndSetSemantics { contentDescription = says; if (!enabled) disabled() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val shade = if (enabled) Color.White else Color.White.copy(alpha = 0.5f)
+        Icon(icon, contentDescription = null, tint = shade, modifier = Modifier.size(26.dp))
+        Text(label, color = shade, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
@@ -710,7 +850,7 @@ private fun ViewerArrow(icon: ImageVector, says: String, modifier: Modifier, onC
 /**
  * One of the things that can be done with the photo being looked at: a picture with its word under it, white on the
  * viewer's black, and a place to tap big enough for any thumb. `says` is what a screen reader calls it when the word
- * alone would not be enough.
+ * alone would not be enough. With the phone's letters large the word takes a second line rather than being cut.
  */
 @Composable
 internal fun ViewerAction(icon: ImageVector, label: String, says: String = label, tint: Color = Color.White, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -722,7 +862,7 @@ internal fun ViewerAction(icon: ImageVector, label: String, says: String = label
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
         Icon(icon, contentDescription = null, tint = if (enabled) tint else tint.copy(alpha = 0.5f), modifier = Modifier.size(28.dp))
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 

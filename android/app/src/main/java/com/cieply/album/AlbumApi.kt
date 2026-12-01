@@ -1,6 +1,12 @@
 package com.cieply.album
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import okhttp3.Cache
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -74,6 +80,8 @@ data class AlbumItem(
     val send: String? = null,
     val clip: String? = null,
     val youtubeId: String? = null,
+    /** The photo at full size, fetched only when it is made bigger in the viewer; null for a clip, and until it is ready. */
+    val full: String? = null,
 )
 
 /** One answer to "who can see this?": the album's word for it, what to call it, and what choosing it would open up. */
@@ -283,6 +291,7 @@ object AlbumJson {
                     send = text(o, "send") ?: if (o.optString("kind") == "PHOTO") text(o, "medium") else null,
                     clip = text(o, "video"),
                     youtubeId = text(o, "youtubeId"),
+                    full = text(o, "full"),
                 )
             },
             if (root.isNull("next")) null else root.get("next").toString(),
@@ -626,6 +635,34 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
             }
             return body
         }
+    }
+
+    /**
+     * As [bytes], for a picture on a screen: it waits its turn without holding a thread (a few at a time, as OkHttp
+     * allows one host), and is given up, download and all, as soon as nobody wants it any more: a tile scrolled away.
+     */
+    suspend fun picture(path: String): ByteArray = suspendCancellableCoroutine { waiting ->
+        val call = pictures().newCall(request(path).get().build())
+        waiting.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                waiting.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val got = runCatching {
+                    response.use {
+                        val body = if (it.isSuccessful) it.body?.bytes() else null
+                        if (body == null) {
+                            refused(it.code)
+                            throw AlbumException(if (it.code == 401) SIGNED_OUT else "The album would not give that picture (${it.code}).", it.code)
+                        }
+                        body
+                    }
+                }
+                got.fold({ waiting.resume(it) }, { waiting.resumeWithException(it) })
+            }
+        })
     }
 
     /** A file from one of the album's own paths, as this member, written to `to` as it comes: a clip may be large. */

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
@@ -276,6 +277,45 @@ class ScreenshotsTest {
     fun photoLargeText() {
         show(fontScale = 1.5f) { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
         capture("photo-large-text")
+    }
+
+    @Test
+    fun photoHugeText() {
+        show(fontScale = 2f) { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("photo-huge-text")
+    }
+
+    @Test
+    fun photoBigger() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        rule.onNodeWithContentDescription("Make the photo bigger").performClick()
+        settle()
+        capture("photo-bigger")
+    }
+
+    @Test
+    fun photoFullScreen() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        rule.onNodeWithContentDescription("Full screen", substring = true).performClick()
+        settle()
+        capture("photo-full-screen")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun photoLandscapeFullScreen() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        rule.onNodeWithContentDescription("Full screen", substring = true).performClick()
+        settle()
+        capture("landscape-photo-full-screen")
+    }
+
+    /** A photo the album will not give: what is said instead of a black page, with Try again. */
+    @Test
+    fun photoNotFetched() {
+        val missing = photos.mapIndexed { i, p -> if (i == 3) p.copy(thumb = "/gone/3/thumb.jpg", medium = "/gone/3/medium.jpg") else p }
+        show { Viewer(api, album.url, missing, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("photo-not-fetched")
     }
 
     @Test
