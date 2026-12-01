@@ -7,6 +7,7 @@ import { narrowedWhere, timelineIds } from "@/lib/timeline/queries";
 import type { TimelineOrder } from "@/lib/timeline/order";
 import { searchParamsObject } from "@/lib/search-params";
 import { APP_PAGE } from "./album";
+import { afterCursor, decodeCursor, encodeCursor, type KeyColumn } from "@/lib/photos/keyset";
 
 /**
  * The app's ways of looking through the whole album at once, as the website's Timeline, Search, Favorites and
@@ -24,17 +25,36 @@ export function appFilter(url: URL): GalleryFilter {
  * website's Timeline narrows it, newest or oldest first. The website shows it a trip at a time; the phone shows it
  * as one run of days, so it is asked of all those trips at once, with the same id lists and the same plain columns.
  * Undated ones come last whichever way it runs, as on the website.
+ *
+ * Paged by position (the last photograph's date and id, see lib/photos/keyset), so a page far back costs what the
+ * first does, and an index in that order (see the photo_timeline_order_index migration) serves it. The whole count
+ * is made once, for the first page, and carried in the cursor after it. A plain number from an older app is still
+ * read as an offset.
  */
-export async function albumTimelinePage(viewer: Viewer, filter: GalleryFilter, order: TimelineOrder, from: number): Promise<{ photos: PhotoCard[]; total: number; next: number | null }> {
+export async function albumTimelinePage(viewer: Viewer, filter: GalleryFilter, order: TimelineOrder, from: number | string | null): Promise<{ photos: PhotoCard[]; total: number; next: string | null }> {
   const restrict = filterIsActive(filter) ? await timelineIds(filter, null) : null;
   if (restrict && restrict.length === 0) return { photos: [], total: 0, next: null };
   const where = { tripId: { not: null }, trip: visibleTripsWhere(viewer), ...narrowedWhere(filter, restrict) };
   const sort = order === "oldest" ? "asc" : "desc";
+  const columns: KeyColumn[] = [{ field: "takenAt", dir: sort, nullsLast: true }];
+  const orderBy = [{ takenAt: { sort, nulls: "last" as const } }, { id: sort }];
+  const offset = typeof from === "number" ? from : from && /^\d+$/.test(from) ? Math.min(Number(from), 2 ** 31 - 1) : null;
+  const cursor = offset === null && typeof from === "string" ? readCursor(from, columns) : null;
   const [photos, total] = await Promise.all([
-    db.photo.findMany({ where, orderBy: [{ takenAt: { sort, nulls: "last" } }, { id: sort }], skip: from, take: APP_PAGE, select: photoCardSelect }),
-    db.photo.count({ where }),
+    db.photo.findMany({ where: cursor ? { AND: [where, afterCursor(cursor.pos, columns)] } : where, orderBy, skip: offset ?? 0, take: APP_PAGE + 1, select: photoCardSelect }),
+    cursor ? Promise.resolve(cursor.total) : db.photo.count({ where }),
   ]);
-  return { photos, total, next: from + photos.length < total ? from + photos.length : null };
+  const more = photos.length > APP_PAGE;
+  const page = more ? photos.slice(0, APP_PAGE) : photos;
+  return { photos: page, total, next: more ? `${encodeCursor(page.at(-1)!, columns)}~${total}` : null };
+}
+
+/** A cursor this wrote: a position, then "~" and the count made for the first page. Null for anything else. */
+function readCursor(raw: string, columns: KeyColumn[]): { pos: { values: (Date | null)[]; id: string }; total: number } | null {
+  const [key, count] = raw.split("~");
+  const pos = key ? decodeCursor(key, columns) : null;
+  const total = Number(count);
+  return pos && Number.isSafeInteger(total) && total >= 0 ? { pos, total } : null;
 }
 
 /** Photo cards for a list of ids, in the list's own order; any that are gone are left out. */
