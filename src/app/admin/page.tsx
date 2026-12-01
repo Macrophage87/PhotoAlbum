@@ -32,6 +32,8 @@ import { OrphanFoldersAdmin } from "@/components/admin/OrphanFoldersAdmin";
 import { StorageIdentityNotice } from "@/components/admin/StorageIdentityNotice";
 import { HEARTBEAT_STALE_MS, installIdentity, rebindBlockedUntil, utcStamp } from "@/lib/storage/identity";
 import { QUARANTINE_KEEP_MS, quarantineContents } from "@/lib/storage/sweep";
+import { systemStatus } from "@/lib/health/status";
+import { SystemStatusPanel } from "@/components/admin/SystemStatusPanel";
 
 export const metadata = { title: "Admin" };
 
@@ -109,6 +111,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   return (
     <AppShell viewer={viewer}>
       <Container className="py-10 max-w-4xl space-y-10">
+        <SystemStatusPanel status={await systemStatus({ fresh: true })} />
         <section className="space-y-4">
           <div>
             <h1 className="font-display text-3xl font-semibold">Family members</h1>

@@ -117,12 +117,12 @@ async function checkMl(): Promise<SystemStatus["ml"]> {
 let cached: { at: number; status: SystemStatus } | null = null;
 
 /** Every check, at most once per CACHE_MS. */
-export async function systemStatus(opts: { fresh?: boolean; now?: Date } = {}): Promise<SystemStatus> {
+export async function systemStatus(opts: { fresh?: boolean; now?: Date; uptimeMs?: number } = {}): Promise<SystemStatus> {
   const now = opts.now ?? new Date();
   if (!opts.fresh && cached && now.getTime() - cached.at < CACHE_MS) return cached.status;
   const database = await checkDatabase();
   const [worker, queue, space, storageState, ml] = await Promise.all([
-    database ? checkWorker(now, process.uptime() * 1000) : Promise.resolve({ ok: false, lastBeatAt: null, lastBeatAgeSeconds: null, starting: false }),
+    database ? checkWorker(now, opts.uptimeMs ?? process.uptime() * 1000) : Promise.resolve({ ok: false, lastBeatAt: null, lastBeatAgeSeconds: null, starting: false }),
     database ? checkQueue(now) : Promise.resolve({ ok: false, waiting: 0, running: 0, failedLastDay: 0, oldestWaitingMinutes: null, byQueue: [] }),
     diskSpace(),
     checkStorage(),
