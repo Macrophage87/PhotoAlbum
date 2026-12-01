@@ -1,4 +1,8 @@
 <resources>
+    <!-- The window behind the app, seen for a moment at launch before the app draws: the colour of the app's own
+         page (Theme.kt), so opening it does not flash. The night version (values-night) is the dark page. -->
     <style name="Theme.FamilyAlbum" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/album_page</item>
+        <item name="android:colorBackground">@color/album_page</item>
     </style>
 </resources>

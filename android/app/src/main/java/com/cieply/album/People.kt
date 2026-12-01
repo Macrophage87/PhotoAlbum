@@ -552,7 +552,7 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
                                 Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PERSON }) { ButtonIcon(AlbumIcons.Add); Text("Tag somebody") }
                                 OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PET }) { ButtonIcon(AlbumIcons.Add); Text("Tag a pet") }
                             } else {
-                                Hint("Only the family member who added this photo, or an admin, can change who is tagged on it.")
+                                Hint("Only the family member who added this photo, or ${AlbumAdmin.called("an admin")}, can change who is tagged on it.")
                             }
                         }
                         Tagging.PERSON -> {

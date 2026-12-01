@@ -446,7 +446,7 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
                         }
                     } else {
                         Text(Helpers.visibilityLabel(now.visibility))
-                        Hint("Only whoever made this $what, or an admin, can change who sees it." + if (onSendPhotos != null && now.link == null) " To show some photos to somebody else, use Send some photos above." else "")
+                        Hint("Only whoever made this $what, or ${AlbumAdmin.called("an admin")}, can change who sees it." + if (onSendPhotos != null && now.link == null) " To show some photos to somebody else, use Send some photos above." else "")
                     }
                     for (line in now.stillExposed) Text(line, color = Rust, style = MaterialTheme.typography.bodySmall)
                     val link = now.link

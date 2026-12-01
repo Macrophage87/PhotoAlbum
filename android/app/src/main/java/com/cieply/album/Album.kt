@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -438,7 +439,7 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
                         // For a route, the trips this member may add one to come first; the others say why not.
                         else listItems(if (tripOnly) list.sortedByDescending { it.canAddRoute } else list, key = { it.id }) { t ->
                             val days = Helpers.tripDays(t.startDate, t.endDate)
-                            Line(t.title, if (tripOnly && !t.canAddRoute) "$days · Only whoever made this trip, or an admin, can add a route." else days, trip?.id == t.id) {
+                            Line(t.title, if (tripOnly && !t.canAddRoute) "$days · Only whoever made this trip, or ${AlbumAdmin.called("an admin")}, can add a route." else days, trip?.id == t.id) {
                                 onChange(if (trip?.id == t.id) filing else filing.copy(trip = t, outing = null))
                                 at = Choosing.WHERE
                             }
@@ -450,7 +451,7 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
                         when {
                             found == null -> item { Text("Fetching the trip's activities…", modifier = Modifier.padding(vertical = 8.dp)) }
                             found.canAdd -> item { Line("New activity", icon = AlbumIcons.Add) { at = Choosing.NEW_OUTING } }
-                            else -> item { Text("Only whoever made this trip, or an admin, can add an activity to it.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp)) }
+                            else -> item { Text("Only whoever made this trip, or ${AlbumAdmin.called("an admin")}, can add an activity to it.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp)) }
                         }
                         if (found != null) listItems(found.outings, key = { it.id }) { o ->
                             Line(o.title, listOf(o.label, whenText(o.start)).filter { it.isNotBlank() }.joinToString(" · "), filing.outing?.id == o.id) { onChange(filing.copy(outing = o)); at = Choosing.WHERE }
@@ -510,15 +511,18 @@ internal fun PlaceCard(api: AlbumApi, show: Show, onClick: () -> Unit) {
 @Composable
 internal fun BrowseScreen(api: AlbumApi, onOpen: (Show) -> Unit, frame: @Composable (@Composable () -> Unit) -> Unit = { it() }) {
     // Which of the two lists is in view. Collections had to be scrolled to past every trip; now they are one tap away.
-    var collections by remember { mutableStateOf(false) }
+    // It, and the place in the list, are kept when a trip is opened and Back pressed (Navigation.kt).
+    var collections by rememberSaveable { mutableStateOf(false) }
+    val grid = rememberLazyGridState()
     var problem by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     var again by remember { mutableIntStateOf(0) }
-    var shows by remember { mutableStateOf<List<Show>?>(null) }
+    // The list as last fetched is drawn at once (so the list opens where it was left), and asked for again meanwhile.
+    var shows by remember { mutableStateOf(Kept.shows) }
     var making by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(api, again) {
         problem = null
-        shows = asking({ problem = it }) { api.shows("trip") + api.shows("collection") } ?: shows ?: emptyList()
+        shows = asking({ problem = it }) { api.shows("trip") + api.shows("collection") }?.also { Kept.shows = it } ?: shows ?: emptyList()
     }
     when (making) {
         "trip" -> NewTripDialog(api, null, onMade = { making = null; said = "Made the trip ${it.title}."; again++ }, onClose = { making = null })
@@ -528,11 +532,12 @@ internal fun BrowseScreen(api: AlbumApi, onOpen: (Show) -> Unit, frame: @Composa
     val kind = if (collections) "collection" else "trip"
     val ofKind = (list ?: emptyList()).filter { it.kind == kind }
     frame {
-        Page("Trips and collections", onBack = null, wide = true) {
+        Page("Trips", onBack = null, wide = true) {
             Segmented(listOf("Trips", "Collections"), if (collections) 1 else 0, Modifier.align(Alignment.CenterHorizontally).padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth)) { collections = it == 1 }
             // As many to a row as fit comfortably: one on a phone, two or three on a tablet.
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 340.dp),
+                state = grid,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ScreenEdge),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -757,7 +762,7 @@ internal fun Viewer(
                 (item.caption ?: item.title)?.let { Text(it, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp)) }
                 val where = listOfNotNull(item.day?.let { Helpers.dayLabel(it, true) }, item.place).joinToString(" · ")
                 if (where.isNotEmpty()) Text(where, color = LocalAlbumColors.current.softOnBlack, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
-                if (changed[item.id]?.trashed == true) Text("In the trash: an admin can put it back.", color = LocalAlbumColors.current.warnOnBlack, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+                if (changed[item.id]?.trashed == true) Text("In the trash: ${AlbumAdmin.called("an admin")} can put it back.", color = LocalAlbumColors.current.warnOnBlack, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
                 heartProblem?.let { Text(it, color = LocalAlbumColors.current.warnOnBlack, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp).announced()) }
                 // The heart, sending and the details are what most people want; they wrap onto as many rows as they
                 // need, so nothing is ever off the side of the screen.
@@ -914,8 +919,11 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     var loadProblem by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     var again by remember { mutableIntStateOf(0) }
-    var items by remember { mutableStateOf<List<AlbumItem>?>(null) }
-    var outings by remember { mutableStateOf<TripOutings?>(null) }
+    // What was fetched last time this trip was open is drawn at once, so going back to it finds it where it was left;
+    // it is asked for again meanwhile (Navigation.kt).
+    val keptKey = "place:${show.kind}:${show.slug}"
+    var items by remember(keptKey) { mutableStateOf(Kept.get<List<AlbumItem>>(keptKey)) }
+    var outings by remember(keptKey) { mutableStateOf(Kept.get<TripOutings>("$keptKey:outings")) }
     var viewing by remember { mutableStateOf<Int?>(null) }
     var selecting by remember { mutableStateOf(false) }
     // Choosing to send on, rather than to move: anybody's photo can be sent, only your own moved.
@@ -971,6 +979,10 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             loadingRest = false
         }
     }
+    LaunchedEffect(keptKey, items, outings) {
+        items?.let { Kept.put(keptKey, it) }
+        outings?.let { Kept.put("$keptKey:outings", it) }
+    }
 
     fun startChoosing(toSend: Boolean) {
         selecting = true
@@ -1008,8 +1020,8 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     val all = items ?: emptyList()
     // Looking for something within this trip or collection: the album says which photos match the words (captions,
     // notes, who is in them), and what is written on the photos here is matched as well.
-    var typed by remember { mutableStateOf("") }
-    var words by remember { mutableStateOf("") }
+    var typed by rememberSaveable { mutableStateOf("") }
+    var words by rememberSaveable { mutableStateOf("") }
     var matching by remember { mutableStateOf<Set<String>?>(null) }
     var finding by remember { mutableStateOf(false) }
     LaunchedEffect(api, show, words) {

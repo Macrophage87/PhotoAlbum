@@ -330,7 +330,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                     val photo = shown.photo
                     when (mode) {
                         DetailsMode.LOOK -> {
-                            if (photo.trashed) Problem("In the trash. It is out of every gallery and share link, and an admin can put it back from the trash on the website.")
+                            if (photo.trashed) Problem("In the trash. It is out of every gallery and share link, and ${AlbumAdmin.called("an admin")} can put it back from the trash on the website.")
                             // First, as on the website, so a heart is one tap away.
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 // The heart filled or empty, and the word, say whether it is marked; a screen reader is also
@@ -377,7 +377,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                     mode = DetailsMode.WORDS
                                 }) { Text(if (photo.canEditTitle) "Change the caption or title" else "Change the caption") }
                             } else if (!photo.canEdit) {
-                                Hint("Only the family member who added this, or an admin, can change its words.")
+                                Hint("Only the family member who added this, or ${AlbumAdmin.called("an admin")}, can change its words.")
                             }
                             photo.save?.let { file ->
                                 OutlinedButton(enabled = !busy, onClick = {
@@ -438,7 +438,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                             for (r in shown.reasons) Line(r.label, if (reason == r.value) r.hint ?: "" else "", chosen = reason == r.value) { reason = r.value }
                             val other = reason == "OTHER"
                             OutlinedTextField(value = note, onValueChange = { note = it.take(200) }, label = { Text(if (other) "A few words for whoever looks at the trash" else "Anything to add? (optional)") }, modifier = Modifier.fillMaxWidth())
-                            Hint("It leaves every gallery, the timeline, the map and any share link straight away. Nothing is deleted: an admin can restore it, or delete it for good.")
+                            Hint("It leaves every gallery, the timeline, the map and any share link straight away. Nothing is deleted: ${AlbumAdmin.called("an admin")} can restore it, or delete it for good.")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val chosen = reason
                                 Button(modifier = Modifier.weight(1f), enabled = !busy && chosen != null && (!other || note.isNotBlank()), onClick = {
@@ -447,7 +447,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                         answer = next
                                         onChanged(next.photo)
                                         mode = DetailsMode.LOOK
-                                        said = "Moved to the trash. An admin can put it back from the trash on the website."
+                                        said = "Moved to the trash. ${AlbumAdmin.called("An admin")} can put it back from the trash on the website."
                                     }
                                 }) { Text("Move to trash") }
                                 OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { mode = DetailsMode.LOOK }) { Text("Cancel") }

@@ -630,7 +630,7 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
             TrackShape(shown.line, Modifier.fillMaxWidth().aspectRatio(1.3f))
             Hint("The route, with north at the top. The green dot marked S is where it set off, and the orange dot marked E is where it ended.")
         } else if (!shown.hasTrack) {
-            Hint("This activity has no route. Importing a route file (GPX, FIT or TCX) from a watch or phone app into the trip adds the route and its figures. " + if (shown.canEdit) "On the trip's page, tap More…, then Import a route file." else "Whoever made this trip, or an admin, can import one.")
+            Hint("This activity has no route. Importing a route file (GPX, FIT or TCX) from a watch or phone app into the trip adds the route and its figures. " + if (shown.canEdit) "On the trip's page, tap More…, then Import a route file." else "Whoever made this trip, or ${AlbumAdmin.called("an admin")}, can import one.")
         }
         Text(shown.description ?: if (shown.canEdit) "No description yet. Tap Change to write one." else "No description yet.")
         SectionTitle(if (shown.items.size == 1) "1 photo" else "${shown.items.size} photos")

@@ -201,6 +201,10 @@ object AlbumJson {
                 imageTypes = strings(limits.getJSONArray("imageTypes")),
                 videoTypes = strings(limits.getJSONArray("videoTypes")),
             ),
+            // An album from before it said who looks after it says nothing here.
+            admin = root.optJSONObject("admin")?.let { a ->
+                a.optString("email").takeIf { it.isNotBlank() }?.let { Contact(a.optString("name").takeIf { n -> n.isNotBlank() && !a.isNull("name") }, it) }
+            },
         )
     }
 

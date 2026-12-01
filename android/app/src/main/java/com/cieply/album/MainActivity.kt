@@ -13,8 +13,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -65,6 +67,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,7 +104,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 
 /** Where the app is. A handful of places, and no need of a navigation library. */
-private sealed interface Screen {
+internal sealed interface Screen {
     data object Setup : Screen
     data object Home : Screen
 
@@ -134,6 +138,12 @@ private sealed interface Screen {
 
     /** The phones signed in to the app as this member, to sign one out. */
     data object Phones : Screen
+
+    /** Plain answers, who looks after the album, and the album's guide (Help.kt). */
+    data object Help : Screen
+
+    /** Trying one file, for whoever is checking the app (Testing.kt): one step back from Settings. */
+    data object Testing : Screen
 
     /** Choosing a trip or a collection to show on a television. */
     data object Shows : Screen
@@ -190,9 +200,24 @@ class MainActivity : ComponentActivity() {
             if (IncomingTracks.take(intent, this)) { shared.value = emptyList(); handedBack.value = null }
         }
         setContent {
-            AlbumTheme {
-                Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    App(store, handedBack.value, onHandled = { handedBack.value = null }, shared.value, onShared = { shared.value = emptyList() })
+            // The status bar's and navigation bar's icons follow the phone's dark mode, also when it is switched with
+            // the app open (the activity is not started again for that: see configChanges in the manifest).
+            val dark = isSystemInDarkTheme()
+            DisposableEffect(dark) {
+                val clear = android.graphics.Color.TRANSPARENT
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(clear, clear) { dark },
+                    navigationBarStyle = SystemBarStyle.auto(clear, clear) { dark },
+                )
+                onDispose { }
+            }
+            AlbumTheme(dark) {
+                // The page's colour runs under the status bar and the navigation bar too; only what is on it is kept
+                // clear of them.
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        App(store, handedBack.value, onHandled = { handedBack.value = null }, shared.value, onShared = { shared.value = emptyList() })
+                    }
                 }
             }
         }
@@ -215,10 +240,11 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
     // The website handing the member back to finish a sign-in this phone asked for: the sign-in screen deals with it,
     // also when the phone is signed in already (signing in again after the album signed it out, say).
     val finishing = remember(handedBack) { Helpers.codeFrom(handedBack) != null && store.pending() != null }
-    var screen by remember { mutableStateOf<Screen>(if (signIn == null || finishing) Screen.Setup else Screen.Home) }
+    // Where the member is, kept also when Android ends the app while they are in another one (Navigation.kt).
+    var screen by rememberSaveable(stateSaver = ScreenSaver) { mutableStateOf<Screen>(if (signIn == null || finishing) Screen.Setup else Screen.Home) }
     LaunchedEffect(finishing) { if (finishing) screen = Screen.Setup }
     // The page of the bottom bar that was open last: Back from anything opened from it returns there.
-    var hub by remember { mutableStateOf<Screen>(Screen.Home) }
+    var hub by rememberSaveable(stateSaver = ScreenSaver) { mutableStateOf<Screen>(Screen.Home) }
     val go: (Tab) -> Unit = { tab ->
         val to = when (tab) {
             Tab.HOME -> Screen.Home
@@ -233,8 +259,23 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             screen = to
         }
     }
-    // The album has stopped taking this phone's sign-in (AlbumApi says so on any 401).
+    // The album has stopped taking this phone's sign-in (AlbumApi says so on any 401). Said again after a restart
+    // from what the phone kept, so a phone signed out from the website does not open on the album while offline.
+    remember {
+        if (signIn != null && store.refused()) AlbumApi.signedOut.value = true
+        true
+    }
     val refused by AlbumApi.signedOut.collectAsState()
+    // Once refused, the album's pictures kept on the phone go: nobody signed in may see them any more. What is waiting
+    // to be added stays, for the member signing in again.
+    LaunchedEffect(refused) {
+        if (!refused) return@LaunchedEffect
+        store.markRefused(true)
+        pictures.evictAll()
+        largePictures.evictAll()
+        Kept.clear()
+        withContext(Dispatchers.IO) { AlbumApi.forgetPictures() }
+    }
     // Asking "are you sure?" before signing out of this phone.
     var confirmingSignOut by remember { mutableStateOf(false) }
     var signingOut by remember { mutableStateOf(false) }
@@ -254,6 +295,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         Recorder.discard(context)
         pictures.evictAll()
         largePictures.evictAll()
+        Kept.clear()
         store.forgetMember()
         // "Sign in again to keep adding photos" has nothing left to say.
         Notifier.signedIn(context)
@@ -308,6 +350,28 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         )
     }
 
+    // A sign-in is kept but the phone's keystore could not open it just now (it can be busy just after the phone
+    // starts): it is tried again for a few seconds before the sign-in screen is shown, which would be untrue.
+    var unlocking by remember { mutableStateOf(signIn == null && store.hasSignIn()) }
+    LaunchedEffect(unlocking) {
+        if (!unlocking) return@LaunchedEffect
+        repeat(UNLOCK_TRIES) {
+            delay(UNLOCK_WAIT_MS)
+            val kept = withContext(Dispatchers.IO) { store.read() }
+            if (kept != null) {
+                signIn = kept
+                if (!finishing) screen = Screen.Home
+                unlocking = false
+                return@LaunchedEffect
+            }
+        }
+        unlocking = false
+    }
+    if (unlocking) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { Progress("Opening the album…") }
+        return
+    }
+
     val current = signIn
     if (current == null || screen == Screen.Setup) {
         // Signing in again after the album signed this phone out: Back returns to saying so.
@@ -326,7 +390,8 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
                 val same = if (known == null) current?.baseUrl == saved.baseUrl else known == TokenStore.memberKey(saved.baseUrl, who.email)
                 if (!same) forgetMember()
                 Notifier.signedIn(context)
-                store.save(saved)
+                // The sign-in screen has kept the sign-in already (it says so if the phone could not).
+                store.markRefused(false)
                 store.saveMember(saved.baseUrl, who.email)
                 store.clearPending()
                 AlbumApi.current = saved.token
@@ -346,6 +411,8 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         return
     }
     val api = remember(current) { AlbumApi(current.baseUrl, current.token) }
+    // Who looks after the album, for any screen to name (Help.kt).
+    LaunchedEffect(member) { member?.admin?.let { AlbumAdmin.who.value = it } }
     // Something shared from another app opens straight onto adding it, once signed in.
     LaunchedEffect(shared) {
         if (shared.isNotEmpty()) {
@@ -377,10 +444,29 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         if (permission != null && !Notifier.allowed(context)) notifications.launch(permission)
     }
 
+    // Each screen's own saved state (its place in a list, the tab chosen, a filter) is kept under its name while
+    // another is shown, so Back finds it as it was left. What belongs to one task only (choosing photos, the list of
+    // what is waiting, a file being tried) starts afresh the next time.
+    val kept = rememberSaveableStateHolder()
+    val here = keyOf(screen)
+    val before = remember { arrayOf(here) }
+    if (before[0] != here) {
+        if (before[0].substringBefore(':') in OneTask) kept.removeState(before[0])
+        before[0] = here
+    }
+    kept.SaveableStateProvider(here) {
     when (val at = screen) {
         is Screen.Item -> {
+            BackHandler { screen = Screen.Testing }
+            ItemScreen(api, current.baseUrl, member, at, onBack = { screen = Screen.Testing })
+        }
+        Screen.Help -> {
+            BackHandler { screen = hub }
+            HelpScreen(api, current.baseUrl, onBack = { screen = hub })
+        }
+        Screen.Testing -> {
             BackHandler { screen = Screen.More }
-            ItemScreen(api, current.baseUrl, member, at, onBack = { screen = Screen.More })
+            TestingScreen(onBack = { screen = Screen.More }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) })
         }
         is Screen.Pick -> {
             BackHandler { screen = at.back }
@@ -419,7 +505,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         }
         Screen.More -> {
             BackHandler { screen = hub }
-            MoreScreen(api, onBack = { screen = hub }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = { confirmingSignOut = true }, onPhones = { screen = Screen.Phones })
+            MoreScreen(api, onBack = { screen = hub }, onSignOut = { confirmingSignOut = true }, onPhones = { screen = Screen.Phones }, onTesting = { screen = Screen.Testing })
         }
         Screen.Phones -> {
             BackHandler { screen = Screen.More }
@@ -467,6 +553,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
                 onOutings = { screen = Screen.Outings },
                 onSlideshow = { screen = Screen.Shows },
                 onSettings = { screen = Screen.More },
+                onHelp = { screen = Screen.Help },
                 frame = { TabFrame(Tab.MORE, go, it) },
             )
         }
@@ -489,7 +576,11 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             frame = { TabFrame(Tab.HOME, go, it) },
         )
     }
+    }
 }
+
+/** Screens for one task, whose saved state is let go once they are left (see App). */
+private val OneTask = setOf("pick", "queue", "youtube", "item", "incoming", "tracks", "Testing", "Setup")
 
 /**
  * The album no longer takes this phone's sign-in: it was signed out from the website or another phone, or not used
@@ -497,8 +588,10 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
  */
 @Composable
 private fun SignedOutScreen(onSignIn: () -> Unit, onSignOut: () -> Unit) {
+    // On a tablet the words and buttons keep to a comfortable width in the middle.
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+        Modifier.widthIn(max = ReadingWidth).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         AlbumMark()
@@ -508,6 +601,7 @@ private fun SignedOutScreen(onSignIn: () -> Unit, onSignOut: () -> Unit) {
         Button(modifier = Modifier.fillMaxWidth(), onClick = onSignIn) { Text("Sign in again") }
         Hint("Or, if this phone is to be used by someone else:")
         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onSignOut) { Text("Sign out of this phone") }
+    }
     }
 }
 
@@ -532,7 +626,8 @@ internal fun SetupScreen(
     val builtIn = remember { Helpers.normalizeBaseUrl(BuildConfig.ALBUM_URL) }
     var address by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var waiting by remember { mutableStateOf(store.pending() != null) }
+    // Waiting for the email of a round still under way; one left from long ago is not waited for.
+    var waiting by remember { mutableStateOf(store.pending()?.let { TokenStore.reusable(it, it.baseUrl, System.currentTimeMillis()) } == true) }
     var problem by remember { mutableStateOf<String?>(null) }
 
     // The website has handed the member back with a one-time code: trade it, with our secret, for this phone's token.
@@ -556,8 +651,19 @@ internal fun SetupScreen(
                 token to AlbumApi(pending.baseUrl, token).me()
             }
             store.clearPending()
+            val saved = TokenStore.SignIn(pending.baseUrl, token)
+            try {
+                store.save(saved)
+            } catch (e: Exception) {
+                // The album said yes, but the phone's keystore would not lock the sign-in away. Not the album's fault.
+                problem = "This phone could not keep the sign-in. Tap Sign in to try again."
+                busy = false
+                waiting = false
+                onHandled()
+                return@LaunchedEffect
+            }
             onHandled()
-            onSignedIn(TokenStore.SignIn(pending.baseUrl, token), who)
+            onSignedIn(saved, who)
         } catch (e: CancellationException) {
             throw e // the screen went away (say, the phone was turned); not a failure to report
         } catch (e: Exception) {
@@ -569,15 +675,37 @@ internal fun SetupScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    // Opens the album's sign-in page in the phone's browser. Every time it is opened in one round it asks with the
+    // same secret (TokenStore.pendingFor), so any email from this round finishes the sign-in, whichever arrives.
+    val openSignIn: () -> Unit = {
+        val baseUrl = builtIn ?: Helpers.normalizeBaseUrl(address)
+        if (baseUrl == null) {
+            problem = "That does not look like the album's address. It should be like album.example.com (https only)."
+        } else {
+            problem = null
+            val pending = store.pendingFor(baseUrl)
+            val url = Helpers.connectUrl(baseUrl, Helpers.challengeOf(pending.verifier), PhoneName.ofThisPhone(context), BuildConfig.APP_SCHEME)
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                waiting = true
+            } catch (e: Exception) {
+                problem = "This phone has no browser to open the album's sign-in page."
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
       if (onBack != null) TopBar("Sign in", onBack)
+      // On a tablet the words and buttons keep to a comfortable width in the middle, as on every other page.
       Column(
-        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+        Modifier.weight(1f).widthIn(max = ReadingWidth).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         AlbumMark()
         Heading("Family Album")
-        Text("Sign in the same way you do on the album's website. Your browser will open, and then bring you back here.")
+        if (!waiting) {
+            Text("Sign in the same way you do on the album's website. This phone's browser will open, and then bring you back here.")
+        }
         if (builtIn == null) {
             OutlinedTextField(
                 value = address,
@@ -592,30 +720,17 @@ internal fun SetupScreen(
         problem?.let { Problem(it) }
         if (busy) {
             Progress("Finishing sign-in…")
+        } else if (waiting) {
+            // Waiting for the email. Asking again is a step back, not the one big button: the member is told what to
+            // do next, and the email already on its way still works if they do open the page again.
+            SectionTitle("Check your email on this phone")
+            Text("We sent you an email. Open it on this phone and tap the link in it. The page that opens will bring you back here.")
+            Text("Reading your email on a computer or tablet instead? The email also has a short code. Type that code into the sign-in page in this phone's browser.")
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = openSignIn) { Text("Open the sign-in page again") }
+            Hint("No email after a few minutes? Look in your spam folder, then open the sign-in page again.")
         } else {
-            Button(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    val baseUrl = builtIn ?: Helpers.normalizeBaseUrl(address)
-                    if (baseUrl == null) {
-                        problem = "That does not look like the album's address. It should be like album.example.com (https only)."
-                    } else {
-                        problem = null
-                        val verifier = Helpers.newVerifier()
-                        store.savePending(TokenStore.Pending(baseUrl, verifier))
-                        val url = Helpers.connectUrl(baseUrl, Helpers.challengeOf(verifier), android.os.Build.MODEL ?: "Phone", BuildConfig.APP_SCHEME)
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            waiting = true
-                        } catch (e: Exception) {
-                            problem = "This phone has no browser to open the album's sign-in page."
-                        }
-                    }
-                },
-            ) { Text(if (waiting) "Sign in again" else "Sign in") }
-            if (waiting) {
-                Hint("Waiting for you to finish in the browser. When the page says so, tap \"Back to the Family Album app\".")
-            }
+            Button(modifier = Modifier.fillMaxWidth(), onClick = openSignIn) { Text("Sign in") }
+            Hint("If your browser asks for your email, the album sends you a sign-in email. Open it on this phone.")
         }
       }
     }
@@ -636,6 +751,10 @@ private fun TripCard(api: AlbumApi, show: Show, modifier: Modifier = Modifier, o
 
 /** Whether what was left waiting has been taken up again since the app was started (HomeScreen). */
 private var queueTakenUp = false
+
+/** How often, and how far apart, a sign-in the keystore could not open is tried again when the app starts. */
+private const val UNLOCK_TRIES = 5
+private const val UNLOCK_WAIT_MS = 700L
 
 /** How long signing out waits for the album to be told, before the phone is cleared anyway. */
 private const val SIGN_OUT_WAIT_MS = 8_000L
@@ -705,15 +824,17 @@ internal fun HomeScreen(
     }
 
     frame {
-        Column(Modifier.fillMaxSize().semantics { paneTitle = "Home" }.verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // On a tablet the words, the search and the buttons keep to a comfortable width in the middle, as on every page
+        // built on Page; the row of trips uses the whole width.
+        Column(Modifier.fillMaxSize().semantics { paneTitle = "Home" }.verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Family Album", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.semantics { heading() })
                 Text(
                     if (member != null) "Hello, ${member.name ?: member.email}." else "Signed in to ${baseUrl.removePrefix("https://")}.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            problem?.let { Column(Modifier.padding(horizontal = ScreenEdge)) { TryAgain(it) { asked++ } } }
+            problem?.let { Column(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth).fillMaxWidth()) { TryAgain(it) { asked++ } } }
 
             // Finding a photo comes first: it is what most of the family open the app for.
             // With nothing typed it opens the search page, where the words can be typed: never a button that does nothing.
@@ -730,19 +851,19 @@ internal fun HomeScreen(
             }
 
             if (latest.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(start = ScreenEdge, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = ScreenEdge, end = 4.dp).widthIn(max = ReadingWidth).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Latest trips", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
                     TextButton(onClick = onBrowse) {
                         Text("See all trips")
                         Icon(AlbumIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(22.dp))
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = ScreenEdge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = ScreenEdge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for (show in latest) TripCard(api, show, Modifier.width(232.dp)) { onOpen(show) }
                 }
             }
 
-            Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("Look through the album")
                 // The simple ways of looking. Recording a route, Garmin and the television are under "More".
                 val tiles = listOf<@Composable (Modifier) -> Unit>(
@@ -779,13 +900,16 @@ internal fun MenuScreen(
     onOutings: () -> Unit,
     onSlideshow: () -> Unit,
     onSettings: () -> Unit,
+    onHelp: () -> Unit = {},
     frame: @Composable (@Composable () -> Unit) -> Unit,
 ) {
     frame {
       Page("More", onBack = null) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = ScreenEdge, end = ScreenEdge, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // First, for whoever is stuck: plain answers, and who to ask.
+            Line("Help", "How to find, add and show photos, and who to ask.", icon = AlbumIcons.Info, onClick = onHelp)
             SectionTitle("Look through the album", Modifier.padding(bottom = 4.dp))
-            Line("Find photos", "Look for a place, a food, a year or somebody's name.", icon = AlbumIcons.Search) { onExplore(ExploreKind.SEARCH) }
+            Line("Find a photo", "Look for a place, a food, a year or somebody's name.", icon = AlbumIcons.Search) { onExplore(ExploreKind.SEARCH) }
             Line("Favorites", "Photos you or the family marked with a heart.", icon = AlbumIcons.Heart) { onExplore(ExploreKind.FAVOURITES) }
             Line("On this day", "Photos taken on this day in earlier years.", icon = AlbumIcons.Today) { onExplore(ExploreKind.ON_THIS_DAY) }
             Line("People and pets", "Everybody named on the album's photos.", icon = AlbumIcons.People, onClick = onPeople)
@@ -797,7 +921,7 @@ internal fun MenuScreen(
             if (waiting != null) Line("Waiting to be added", waiting, icon = AlbumIcons.Upload, onClick = onQueue)
 
             SectionTitle("More to do", Modifier.padding(top = 10.dp, bottom = 4.dp))
-            Line("Show a slideshow on a TV", "Pictures on the television, with this phone as the remote control.", icon = AlbumIcons.Tv, onClick = onSlideshow)
+            Line("Show on TV", "A trip's photos on the television, with this phone as the remote control.", icon = AlbumIcons.Tv, onClick = onSlideshow)
             Line("Record a route", "A walk, a ride or a drive, then add it to a trip.", icon = AlbumIcons.Walk, onClick = onRecord)
             OutingsButton(onOutings)
 
@@ -810,36 +934,20 @@ internal fun MenuScreen(
 
 /**
  * The settings, in the order they matter to most people: adding photos, the weekly email, the account. What few will
- * want (Garmin, and trying one file) comes last, under "Advanced".
+ * want (Garmin) comes last, under "Advanced"; trying one file is a step further back, on its own page ("For testing").
  */
 @Composable
-internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit, onPhones: () -> Unit = {}) {
+internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onSignOut: () -> Unit, onPhones: () -> Unit = {}, onTesting: () -> Unit = {}) {
     val context = LocalContext.current
     // Bumped whenever a permission answer comes back, so everything below is read again.
     var asked by remember { mutableIntStateOf(0) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked++ }
-    val systemPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPick(uri, Origin.SYSTEM_PICKER)
-    }
-    val fileChooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) onPick(uri, Origin.FILE_CHOOSER)
-    }
 
     val access = remember(asked) { Media.libraryAccess(context) }
     val location = remember(asked) { Media.mediaLocationGranted(context) }
-    val library by produceState(initialValue = emptyList<LibraryItem>(), asked) {
-        value = withContext(Dispatchers.IO) { Media.recent(context) }
-    }
 
     Page("Settings", onBack) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 104.dp),
-        modifier = Modifier.fillMaxSize().padding(horizontal = ScreenEdge),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = ScreenEdge, end = ScreenEdge, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("Adding photos")
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -850,7 +958,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                 }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("What Android allows this app", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+                        Text("What this phone lets the app see", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                         Text(
                             when (access) {
                                 LibraryAccess.ALL -> "Photos and videos: all of them."
@@ -858,7 +966,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                                 LibraryAccess.NONE -> "Photos and videos: none yet."
                             },
                         )
-                        if (location) Said("Location inside photos: allowed.") else Problem("Location inside photos: not allowed, so Android will blank it out.")
+                        if (location) Said("Where each photo was taken: allowed.") else Problem("Where each photo was taken: not allowed. Photos are added without their place.")
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) {
                             Text(if (access == LibraryAccess.NONE) "Allow access" else "Change what is allowed")
                         }
@@ -875,29 +983,8 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                 SectionTitle("Advanced")
                 Hint("Most people never need anything below here.")
                 GarminSettings()
-                Text("Testing one file", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-                Hint("Pick one thing to see what Android hands over and what the album makes of it. Each way of picking is tested separately, because Android treats them differently.")
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { systemPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-                ) { Text("Pick with Android's photo picker") }
-                OutlinedButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { fileChooser.launch(arrayOf("image/*", "video/*")) },
-                ) { Text("Pick with Android's file chooser") }
-                Text("Or tap one from this phone's library:", style = MaterialTheme.typography.titleSmall)
-                if (library.isEmpty()) {
-                    Hint(if (access == LibraryAccess.NONE) "Allow access above to see the library here." else "Nothing to show yet.")
-                }
-            }
+                Line("For testing", "Check how the app treats one photo or video. Not for adding photos.", icon = AlbumIcons.Settings, onClick = onTesting)
         }
-        items(library, key = { it.uri.toString() }) { entry ->
-            Box(Modifier.photoTile().clickable(onClickLabel = "try this one", role = Role.Button) { onPick(entry.uri, Origin.LIBRARY) }) {
-                Thumbnail(entry.uri, Modifier.fillMaxSize(), description = if (entry.video) "Video" else "Photo")
-                if (entry.video) TileMark("Video", Modifier.align(Alignment.BottomStart))
-            }
-        }
-    }
     }
 }
 
@@ -1255,7 +1342,7 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val queue by UploadQueue.get(context).state.collectAsState()
     val item = queue.items.firstOrNull { it.id == itemId }
-    var link by remember { mutableStateOf("") }
+    var link by rememberSaveable(itemId) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
 
@@ -1359,7 +1446,7 @@ internal fun ShowsScreen(api: AlbumApi, onBack: () -> Unit, onChoose: (Show) -> 
         }
     }
     val list = shows
-    Page("Slideshow on a TV", onBack) {
+    Page("Show on TV", onBack) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1826,7 +1913,7 @@ private fun loadThumbnail(context: Context, uri: Uri): Bitmap? = try {
  * is passed over, which is right only where words beside it say what it is.
  */
 @Composable
-private fun Thumbnail(uri: Uri, modifier: Modifier = Modifier, description: String? = null) {
+internal fun Thumbnail(uri: Uri, modifier: Modifier = Modifier, description: String? = null) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(initialValue = phoneThumbnails.get(uri), uri) {
         value = phoneThumbnails.get(uri) ?: withContext(Dispatchers.IO) { loadThumbnail(context, uri) }?.also { phoneThumbnails.put(uri, it) }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -211,6 +212,9 @@ internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            // A dialog is a window of its own, drawn under the status bar and the gesture bar on newer phones: what is on it
+            // is kept clear of them here.
+            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             Page("Show on a TV", onBack = onClose) {
                 Column(
                     Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = ScreenEdge, vertical = 8.dp),
@@ -281,6 +285,7 @@ internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List
                     }
                 }
             }
+        }
         }
     }
 }

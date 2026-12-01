@@ -19,6 +19,24 @@ class AlbumJsonTest {
     }
 
     @Test
+    fun `the album says who looks after it, when it does`() {
+        val limits = """"limits":{"photoBytes":1,"videoBytes":1,"clipSeconds":1,"imageTypes":[],"videoTypes":[]}"""
+        val user = """"user":{"id":"u1","email":"a@example.com","name":"Ann","role":"MEMBER"}"""
+        assertEquals(Contact("Stephen Smith", "s@example.com"), AlbumJson.member("""{$user,$limits,"admin":{"name":"Stephen Smith","email":"s@example.com"}}""").admin)
+        assertEquals(Contact(null, "s@example.com"), AlbumJson.member("""{$user,$limits,"admin":{"name":null,"email":"s@example.com"}}""").admin)
+        assertNull(AlbumJson.member("""{$user,$limits,"admin":null}""").admin)
+        assertNull(AlbumJson.member("""{$user,$limits}""").admin)
+    }
+
+    @Test
+    fun `the admin is called by their first name, or by what they do`() {
+        assertEquals("Stephen", Helpers.adminCalled(Contact("Stephen Smith", "s@example.com"), "an admin"))
+        assertEquals("an admin", Helpers.adminCalled(Contact(null, "s@example.com"), "an admin"))
+        assertEquals("an admin", Helpers.adminCalled(Contact("  ", "s@example.com"), "an admin"))
+        assertEquals("an admin", Helpers.adminCalled(null, "an admin"))
+    }
+
+    @Test
     fun `an upload answer says which item and whether the album had it`() {
         assertEquals(UploadResult("p1", false), AlbumJson.upload("""{"photoId":"p1"}"""))
         assertEquals(UploadResult("p2", true), AlbumJson.upload("""{"photoId":"p2","duplicate":true,"status":"READY"}"""))

@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,8 +77,8 @@ import androidx.compose.foundation.layout.size
 
 /** Which of the album-wide pages is open. */
 enum class ExploreKind(val title: String) {
-    TIMELINE("Timeline"),
-    SEARCH("Find photos"),
+    TIMELINE("Photos"),
+    SEARCH("Find a photo"),
     FAVOURITES("Favorites"),
     UNASSIGNED("Photos without a trip"),
     ON_THIS_DAY("On this day"),
@@ -191,7 +192,7 @@ private fun <T> reading(what: String, ask: () -> T): T = try {
 }
 
 /** One page of an album-wide list. `from` is the `next` the page before gave; null for the first. */
-fun AlbumApi.explorePage(kind: ExploreKind, filter: BrowseFilter, newestFirst: Boolean, family: Boolean, from: String?): ItemPage = reading(kind.title.lowercase(Locale.US)) {
+fun AlbumApi.explorePage(kind: ExploreKind, filter: BrowseFilter, newestFirst: Boolean, family: Boolean, from: String?): ItemPage = reading("photos") {
     when (kind) {
         ExploreKind.TIMELINE -> AlbumJson.items(getJson("/api/v1/album/timeline?" + Exploring.query(filter, "order" to (if (newestFirst) "newest" else "oldest"), "from" to from)))
         ExploreKind.UNASSIGNED -> AlbumJson.items(getJson("/api/v1/album/unassigned?" + Exploring.query(filter, "cursor" to from)))
@@ -285,18 +286,28 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
     val grid = rememberLazyGridState()
     val ranked = kind == ExploreKind.SEARCH || kind == ExploreKind.FAVOURITES
     val canNarrow = kind == ExploreKind.TIMELINE || kind == ExploreKind.SEARCH || kind == ExploreKind.UNASSIGNED
-    var filter by remember { mutableStateOf(BrowseFilter(words = words.trim())) }
-    var typed by remember { mutableStateOf(words) }
+    // What is asked for, how it is ordered and where the grid is are kept when the member goes elsewhere and back
+    // (Navigation.kt), and also when Android ends the app meanwhile.
+    var filter by rememberSaveable(stateSaver = BrowseFilterSaver) { mutableStateOf(BrowseFilter(words = words.trim())) }
+    var typed by rememberSaveable { mutableStateOf(words) }
     var choices by remember { mutableStateOf<FilterChoices?>(null) }
     var choicesProblem by remember { mutableStateOf<String?>(null) }
     var choicesAgain by remember { mutableIntStateOf(0) }
     var narrowing by remember { mutableStateOf(false) }
     var ordering by remember { mutableStateOf(false) }
-    var grouping by remember { mutableStateOf(if (kind == ExploreKind.ON_THIS_DAY) Grouping.YEAR else if (ranked) Grouping.IN_ORDER else Grouping.DAY) }
-    var newest by remember { mutableStateOf(true) }
-    var family by remember { mutableStateOf(false) }
-    var items by remember { mutableStateOf<List<AlbumItem>?>(null) }
-    var next by remember { mutableStateOf<String?>(null) }
+    var grouping by rememberSaveable { mutableStateOf(if (kind == ExploreKind.ON_THIS_DAY) Grouping.YEAR else if (ranked) Grouping.IN_ORDER else Grouping.DAY) }
+    var newest by rememberSaveable { mutableStateOf(true) }
+    var family by rememberSaveable { mutableStateOf(false) }
+    // The list as it was left a moment ago, when there is one: drawn at once, so the grid opens where it was.
+    val kept = remember { Kept.get<ExploreKept>(ExploreKept.key(kind, filter, newest, family))?.takeIf { it.fresh() } }
+    var items by remember { mutableStateOf(kept?.items) }
+    var next by remember { mutableStateOf(kept?.next) }
+    var reusing by remember { mutableStateOf(kept != null) }
+    var fetchedAt by remember { mutableStateOf(kept?.at ?: 0L) }
+    // Whatever changes the list (a page more, a photo moved or put in the trash) is kept as it now is.
+    LaunchedEffect(items, next) {
+        items?.let { Kept.put(ExploreKept.key(kind, filter, newest, family), ExploreKept(it, next, fetchedAt)) }
+    }
     var loadingMore by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
     var again by remember { mutableIntStateOf(0) }
@@ -314,6 +325,10 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
     var busy by remember { mutableStateOf(false) }
 
     LaunchedEffect(api, kind, filter, newest, family, again) {
+        if (reusing) {
+            reusing = false
+            return@LaunchedEffect
+        }
         generation++
         items = null
         next = null
@@ -323,6 +338,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
         val order = newest
         val whose = family
         val page = fetched({ loadProblem = it }) { api.explorePage(kind, asked, order, whose, null) }
+        fetchedAt = if (page != null) System.currentTimeMillis() else 0L
         // The grid tells its tiles apart by id, so one the album gave twice is shown once.
         items = page?.items?.distinctBy { it.id } ?: emptyList()
         next = if (page == null || page.items.isEmpty()) null else page.next

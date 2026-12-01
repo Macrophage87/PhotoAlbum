@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -390,7 +391,7 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
                 when {
                     now == null && wrong != null -> TryAgain(wrong) { again++ }
                     now == null -> Progress("Asking the album…")
-                    else -> Text("Only whoever made this, or an admin, can change its settings.")
+                    else -> Text("Only whoever made this, or ${AlbumAdmin.called("an admin")}, can change its settings.")
                 }
             },
             confirmButton = { OutlinedButton(onClick = { explaining = false }) { Text("Close") } },
@@ -449,7 +450,11 @@ private fun arrangeDay(s: String): LocalDate = try {
 private fun FullScreen(title: String, onDismiss: () -> Unit, wide: Boolean = false, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            // A dialog is a window of its own, drawn under the status bar and the gesture bar on newer phones: what is on it
+            // is kept clear of them here.
+            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             Page(title, onBack = onDismiss, wide = wide) { Box(Modifier.weight(1f).fillMaxWidth()) { content() } }
+        }
         }
     }
 }
@@ -655,7 +660,7 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
                 )
                 Button(modifier = Modifier.fillMaxWidth(), enabled = !busy, colors = ButtonDefaults.buttonColors(containerColor = Rust), onClick = { confirmDelete = true }) { Text("Delete this $what") }
             } else {
-                Hint("Only an admin can delete a $what. Photos are never deleted with it.")
+                Hint("Only ${AlbumAdmin.called("an admin")} can delete a $what. Photos are never deleted with it.")
             }
         }
     }

@@ -1,0 +1,4 @@
+<resources>
+    <!-- The app's dark page colour (Theme.kt: the dark background), for the window behind it. -->
+    <color name="album_page">#121416</color>
+</resources>
