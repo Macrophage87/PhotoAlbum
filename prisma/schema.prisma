@@ -1215,3 +1215,17 @@ model OriginalCopy {
   storageClass String
   storedAt     DateTime @default(now())
 }
+
+/// A place the album keeps off what visitors are sent, set by an admin on the Admin page ("Hide the area around home
+/// from visitors"): track points and photographs' places inside it reach signed-in members only (src/lib/privacy).
+model PrivatePlace {
+  id          String   @id @default(cuid())
+  /// What the admin calls it ("Home"), shown on the Admin page only.
+  label       String
+  lat         Float
+  lng         Float
+  radiusM     Int      @default(500)
+  createdAt   DateTime @default(now())
+  /// The admin who added it; kept as a plain id so removing that member leaves the place standing.
+  createdById String?
+}

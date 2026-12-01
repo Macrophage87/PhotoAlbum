@@ -32,6 +32,8 @@ import { OrphanFoldersAdmin } from "@/components/admin/OrphanFoldersAdmin";
 import { StorageIdentityNotice } from "@/components/admin/StorageIdentityNotice";
 import { HEARTBEAT_STALE_MS, installIdentity, rebindBlockedUntil, utcStamp } from "@/lib/storage/identity";
 import { QUARANTINE_KEEP_MS, quarantineContents } from "@/lib/storage/sweep";
+import { PrivatePlacesAdmin } from "@/components/admin/PrivatePlacesAdmin";
+import { listPrivatePlaces } from "@/lib/privacy/manage";
 
 export const metadata = { title: "Admin" };
 
@@ -143,6 +145,11 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
 
         <section id="visitors" className="scroll-mt-4">
           <VisitorStats stats={visits} enabled={env().VISITOR_STATS_ENABLED} retentionDays={env().VISITOR_STATS_RETENTION_DAYS} />
+        </section>
+
+        <section id="private-places" className="scroll-mt-4">
+          <h2 className="font-display text-xl font-semibold mb-1">Hide the area around home from visitors</h2>
+          <PrivatePlacesAdmin places={await listPrivatePlaces()} />
         </section>
 
         <section>

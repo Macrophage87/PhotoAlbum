@@ -8,13 +8,15 @@ import { CollectionUploader } from "@/components/collections/CollectionUploader"
 import { env } from "@/lib/env";
 import { annotationGates } from "@/lib/annotation/eligibility";
 import { uploadByteLimits } from "@/lib/media/upload-limits";
+import { placesForViewer } from "@/lib/privacy/places";
 
 export default async function CollectionOverviewPage({ params }: PageProps<"/collections/[slug]/overview">) {
   const { slug } = await params;
   const { viewer, collection, editable } = await loadViewableCollection(slug);
   const [items, gates] = await Promise.all([listCollectionItems(collection.id, { viewerId: viewer.kind === "user" ? viewer.user.id : null, order: defaultCollectionOrder(collection, editable) }), editable ? annotationGates() : Promise.resolve(null)]);
   const upload = editable ? <CollectionUploader collectionId={collection.id} slug={slug} maxClipSeconds={env().MAX_CLIP_SECONDS} maxBytes={uploadByteLimits()} annotationActive={Boolean(gates?.active)} /> : null;
-  const ready = items.filter((i) => i.status === "READY");
+  // Anybody outside the family is not told where a photograph inside a private place was taken (lib/privacy).
+  const ready = await placesForViewer(items.filter((i) => i.status === "READY"), editable);
   const span = takenYearSpan(ready);
   const stats: [string, string][] = [
     ["Photos", String(ready.length)],
