@@ -301,4 +301,30 @@ class UploadQueueTest {
         // The new fields are kept across a restart.
         assertEquals(queue.state.value, QueueJson.read(QueueJson.write(queue.state.value)))
     }
+
+    @Test
+    fun `a photo the album folded into the same picture it had stays in the album, under that photo, with its own words`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1), item(2)))
+        for (n in 1..2) queue.finish(queue.claimNext()!!.id, ItemState.SENT, photoId = "p$n", albumStatus = "PENDING")
+        // While it is on its way and being read, nothing says it was matched.
+        assertTrue(queue.state.value.items.all { it.merged == null })
+        queue.noteAlbum(
+            mapOf(
+                "p1" to AlbumState("p1", "READY", null, false, null, null, mergedInto = "old", mergedDetails = listOf("date", "place", "original")),
+                "p2" to AlbumState("p2", "READY", null, false, null, null, mergedInto = "old", mergedDetails = emptyList()),
+            ),
+            setOf("p1", "p2"),
+        )
+        val lines = queue.state.value.items.associateBy { it.name }
+        val first = lines[item(1).name]!!
+        assertEquals("old", first.photoId)
+        assertEquals("Added its date and place.", first.merged)
+        assertTrue(first.settled)
+        assertEquals(ItemState.SENT, first.state)
+        assertEquals("It already had its date and place.", lines[item(2).name]!!.merged)
+        // The phone's own tick: both files are in the album, so neither is offered as new again.
+        assertEquals(setOf(item(1).key, item(2).key), queue.state.value.sent)
+        assertEquals(queue.state.value, QueueJson.read(QueueJson.write(queue.state.value)))
+    }
 }

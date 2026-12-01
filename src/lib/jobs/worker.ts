@@ -192,6 +192,9 @@ export async function startWorker(): Promise<void> {
   // Option 2 storage (STORAGE_DRIVER=tiered): originals to S3, and the disk's copies freed. Does nothing otherwise.
   const { offloadOriginals } = await import("@/lib/storage/offload");
   await boss.work(QUEUES.offloadOriginals, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60, heartbeatRefreshSeconds: HEAVY_HEARTBEAT_REFRESH_SECONDS }, async () => void (await offloadOriginals()));
+  // The pixel fingerprint for photographs from before the album kept one (src/lib/media/pixel-hash.ts), a few at a time.
+  const { pixelHashSweep } = await import("./handlers/pixel-hash-sweep");
+  await boss.work(QUEUES.pixelHashSweep, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async ([job]) => void (await pixelHashSweep(job.signal)));
   // Schedules (idempotent): weekly video re-check, the annotation quiet-period sweep, batch polling, raw-response purge,
   // and the stale-photo reconciliation.
   await boss.schedule(QUEUES.checkExternalVideos, "0 4 * * 1", {}, { retryLimit: 1 });
@@ -218,6 +221,7 @@ export async function startWorker(): Promise<void> {
   // folders with no row are only counted, for an admin to move to the quarantine.
   await boss.schedule(QUEUES.sweepOrphanFiles, "25 * * * *", {}, { retryLimit: 0 });
   await boss.schedule(QUEUES.offloadOriginals, "35 * * * *", {}, { retryLimit: 0 });
+  await boss.schedule(QUEUES.pixelHashSweep, "3-59/10 * * * *", {}, { retryLimit: 0 });
   console.log("[worker] pg-boss handlers registered");
   // Before anything sweeps the storage root: which album it belongs to (see src/lib/storage/identity.ts).
   await (await import("@/lib/storage/identity")).ensureInstallIdentity().catch((err) => console.error("[worker] could not check the storage's install marker", err));

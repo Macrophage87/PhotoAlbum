@@ -597,6 +597,11 @@ model Photo {
   animalsDetectedAt DateTime?
   /// sha256 of the original file, for duplicate detection on imports.
   contentHash   String?
+  /// sha256 of the decoded pixels after turning the picture upright, ignoring every tag the file carries
+  /// (src/lib/media/pixel-hash.ts): the same picture sent again with its details stripped, or with them put back,
+  /// has the same value. Only an exact match counts; a resized or re-saved copy does not. Null for videos and
+  /// until the background job has worked it out.
+  pixelHash     String?
   /// The source system's own id (a Google media item id), so re-importing the same item is detected.
   sourceId      String?
   createdAt     DateTime       @default(now())
@@ -618,6 +623,7 @@ model Photo {
   visitorNotes      VisitorNote[]
   comments          PhotoComment[]
   originalCopy      OriginalCopy?
+  mergedFrom        PhotoMerge[]
 
   @@index([takenAt])
   @@index([uploaderId])
@@ -627,10 +633,27 @@ model Photo {
   @@index([status])
   @@index([kind])
   @@index([contentHash])
+  @@index([pixelHash])
   @@index([sourceKind, sourceId])
   @@index([provider, externalId])
   @@index([reviewedAt])
   @@index([trashedAt])
+}
+
+/// An upload that turned out to be a picture already in the album (the same pixels, a different file): its row was
+/// removed and any details it carried that the album's copy lacked were added to that copy. Kept so a phone or
+/// browser asking after the upload's id hears where it went (src/lib/media/same-photo.ts).
+model PhotoMerge {
+  /// The id the upload was given, which no longer exists.
+  fromId    String   @id
+  intoId    String
+  into      Photo    @relation(fields: [intoId], references: [id], onDelete: Cascade)
+  /// What it added: "date", "place", "camera", "name", "original". Empty when the album's copy already had them all.
+  details   String[] @default([])
+  byId      String?
+  createdAt DateTime @default(now())
+
+  @@index([intoId])
 }
 
 /// A named, themed, shareable set of media that is independent of trips. A photo may sit in any number of collections.

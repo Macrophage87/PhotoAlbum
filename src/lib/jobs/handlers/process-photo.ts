@@ -24,6 +24,8 @@ import { enqueueFaceDetection } from "./detect-faces";
 import { enqueueAnimalDetection } from "./detect-animals";
 import { workerStopping } from "../shutdown";
 import { forgetFilesIfGone } from "@/lib/storage/sweep";
+import { pixelHashOf } from "@/lib/media/pixel-hash";
+import { mergeSamePicture } from "@/lib/media/same-photo";
 
 /**
  * Turn an uploaded original into a usable photo: EXIF, timezone-correct takenAt, GPS,
@@ -192,6 +194,8 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, o
     signal?.throwIfAborted();
 
     const contentHash = photo.contentHash ?? (await sha256File(localPath));
+    // The picture's own fingerprint, whatever the file says about it (see src/lib/media/pixel-hash.ts).
+    const pixelHash = await pixelHashOf(source, signal);
 
     // 6. Write back. The row was read when the job started, and rendering takes a while: a member may have dated the
     // item, pinned or cleared its place, or filed it on an activity since. So the row is read again, locked, and
@@ -248,6 +252,7 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, o
                 gpsSource: hasGps ? "EXIF" : keptGps ? now.gpsSource : null,
               }),
           contentHash,
+          pixelHash,
           camera: cameraLabel(exif),
           lens: exif.lens,
           exif: {
@@ -275,6 +280,12 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, o
     });
     // Deleted for good while it was being rendered: what was just written has nothing to belong to.
     if (!settled) return void (await forgetFilesIfGone(photo.id));
+
+    // A fresh upload (never processed before) that is a picture the album already has, in another wrapper: what it
+    // knows that the album's copy does not is added there, and it goes (src/lib/media/same-photo.ts).
+    // A fold that cannot be done now leaves the upload as a photograph of its own, which is all it would have been.
+    const merged = pixelHash && photo.renditions === null ? await mergeSamePicture(photo.id).catch((err) => void console.error(`[process-photo] ${photo.id} could not be folded into the same picture`, err)) : null;
+    if (merged) return;
 
     await enqueueEmbedding(photo.id);
     await enqueueFaceDetection(photo.id);

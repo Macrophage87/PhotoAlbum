@@ -50,4 +50,17 @@ describe("the upload status route", () => {
     const byId = Object.fromEntries(body.photos.map((p: { id: string; trashed: boolean }) => [p.id, p.trashed]));
     expect(byId).toEqual({ [kept.id]: false, [gone.id]: true });
   });
+
+  it("answers for an upload folded into the same picture under the id the phone asked about, saying what it added", async () => {
+    const kept = await row({ status: "READY" });
+    await db.photoMerge.create({ data: { fromId: "gone-upload", intoId: kept.id, details: ["date", "place"] } });
+    await db.photoMerge.create({ data: { fromId: "gone-again", intoId: kept.id, details: [] } });
+    const body = await (await ask(`ids=gone-upload,gone-again,${kept.id},never-was`)).json();
+    const byId = Object.fromEntries(body.photos.map((p: { id: string }) => [p.id, p]));
+    expect(Object.keys(byId).sort()).toEqual([kept.id, "gone-again", "gone-upload"].sort());
+    // Read by an app that knows nothing of merges, it is a photo in the album.
+    expect(byId["gone-upload"]).toMatchObject({ status: "READY", trashed: false, merged: { into: kept.id, outcome: "details-added", details: ["date", "place"] } });
+    expect(byId["gone-again"].merged).toEqual({ into: kept.id, outcome: "already-complete", details: [] });
+    expect(byId[kept.id].merged).toBeUndefined();
+  });
 });

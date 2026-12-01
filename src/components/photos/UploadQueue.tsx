@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { backoffMs, isRetryable, MAX_ATTEMPTS, STATUS_NOTICE_AFTER, statusRetryMs } from "@/lib/media/upload-retry";
 import { AttemptError, attemptUpload, statusAfterUpload, type FiledAnswer, type UploadTarget } from "@/lib/media/upload-one";
+import type { MergedAnswer } from "@/lib/media/merge-words";
 
 export type UploadItem = {
   localId: string;
@@ -33,6 +34,8 @@ export type UploadItem = {
   owner?: string | null;
   thumbUrl?: string | null;
   trip?: { slug: string; title: string } | null;
+  /** The same picture as one the album had, in another file: folded into that one (its `photoId` is now that one's). */
+  merged?: MergedAnswer;
   /** Where it was sent and whether it may go to the AI helper, fixed when it was added: choosing another trip part-way
    * through a batch changes where the files added after that go, not the ones already on their way. */
   target: UploadTarget;
@@ -230,11 +233,12 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
       }
       misses = 0;
       setStatusTrouble(null);
-      const { photos } = (await res.json()) as { photos: { id: string; status: string; error: string | null; thumbUrl: string | null; trip: UploadItem["trip"] }[] };
+      const { photos } = (await res.json()) as { photos: { id: string; status: string; error: string | null; thumbUrl: string | null; trip: UploadItem["trip"]; merged?: MergedAnswer }[] };
       setItems((prev) =>
         prev.map((it) => {
           const p = it.status === "processing" ? photos.find((x) => x.id === it.photoId) : undefined;
           if (!p) return it;
+          if (p.merged) return { ...it, status: "ready", photoId: p.merged.into, merged: p.merged, thumbUrl: p.thumbUrl, trip: p.trip };
           if (p.status === "READY") return { ...it, status: "ready", thumbUrl: p.thumbUrl, trip: p.trip };
           if (p.status === "FAILED") return { ...it, status: "failed", error: p.error ?? "Processing failed" };
           return it;

@@ -68,6 +68,11 @@ data class QueueItem(
     val placedIn: String? = null,
     val placedSlug: String? = null,
     val placedTripId: String? = null,
+    /**
+     * Set when the album found this was a picture it already had, in another file, and added this file's details to
+     * that one instead of keeping a second copy: what it added, as shown. Still in the album, so still sent.
+     */
+    val merged: String? = null,
 )
 
 /** Whether the album has finished reading this one, so its line can say where it went. */
@@ -108,7 +113,8 @@ object QueueJson {
                     .put("albumStatus", item.albumStatus ?: JSONObject.NULL)
                     .put("placedIn", item.placedIn ?: JSONObject.NULL)
                     .put("placedSlug", item.placedSlug ?: JSONObject.NULL)
-                    .put("placedTripId", item.placedTripId ?: JSONObject.NULL),
+                    .put("placedTripId", item.placedTripId ?: JSONObject.NULL)
+                    .put("merged", item.merged ?: JSONObject.NULL),
             )
         }
         return JSONObject().put("items", items).put("sent", JSONArray(file.sent.sorted())).toString()
@@ -156,6 +162,7 @@ object QueueJson {
                     placedIn = if (o.isNull("placedIn")) null else o.getString("placedIn"),
                     placedSlug = if (o.isNull("placedSlug")) null else o.getString("placedSlug"),
                     placedTripId = if (o.isNull("placedTripId")) null else o.getString("placedTripId"),
+                    merged = if (o.isNull("merged")) null else o.getString("merged"),
                 ),
             )
         }
@@ -307,7 +314,13 @@ class UploadQueue private constructor(private val file: File) {
                     changed = true
                 }
                 else -> {
-                    val next = item.copy(albumStatus = said.status, placedIn = said.tripTitle, placedSlug = said.tripSlug, placedTripId = said.tripId)
+                    // Folded into the same picture the album already had: in the album all the same (its key stays sent),
+                    // now under that photo's id, and its line says so in its own words.
+                    val next = item.copy(
+                        albumStatus = said.status, placedIn = said.tripTitle, placedSlug = said.tripSlug, placedTripId = said.tripId,
+                        photoId = said.mergedInto ?: item.photoId,
+                        merged = said.mergedDetails?.let { UploadRules.mergedLine(it) } ?: item.merged,
+                    )
                     if (next != item) changed = true
                     items.add(next)
                 }

@@ -35,6 +35,7 @@ export const QUEUES = {
   visitorCopy: "visitor-copy",
   mailVisitorNote: "mail-visitor-note",
   weeklyDigest: "weekly-digest",
+  pixelHashSweep: "pixel-hash-sweep",
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
