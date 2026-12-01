@@ -11,6 +11,9 @@ import { peopleInPhotos } from "@/lib/people/in-photos";
 import { timelineOrderFor } from "@/lib/timeline/order-choice";
 import { OrderToggle } from "@/components/timeline/OrderToggle";
 import { dayWindow } from "@/lib/timeline/day-window";
+import { mismatchesForTrip } from "@/lib/trips/mismatch-facts";
+import { sayOnTrip } from "@/lib/trips/mismatch";
+import { WrongTripNotes } from "@/components/trips/WrongTripNotes";
 
 /**
  * What a trip opens on: the days it was, in order.
@@ -22,7 +25,7 @@ import { dayWindow } from "@/lib/timeline/day-window";
 export default async function TripTimelinePage({ params, searchParams }: PageProps<"/trips/[slug]">) {
   const { slug } = await params;
   const sp = await searchParams;
-  const { trip, editable } = await loadViewableTrip(slug);
+  const { trip, editable, owns } = await loadViewableTrip(slug);
   // Who uploaded what is members-only, so an anonymous visitor never sees the member list nor narrows by it.
   const filter = parseGalleryFilter(sp, { member: editable, inTrip: true });
   // A trip reads from its first morning unless this person has asked for the latest day first.
@@ -33,6 +36,9 @@ export default async function TripTimelinePage({ params, searchParams }: PagePro
     editable ? db.user.findMany({ where: { photos: { some: { tripId: trip.id } } }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }) : Promise.resolve([]),
     editable ? peopleInPhotos({ tripId: trip.id }) : Promise.resolve([]),
   ]);
+  // A day that looks like another trip's is asked about only to whoever arranges this trip: never to a visitor, and
+  // not to a member who could not move it anyway.
+  const wrongTrip = owns ? (await mismatchesForTrip(trip.id)).map((s) => ({ key: s.key, text: sayOnTrip(s), likely: s.likely && { id: s.likely.id, title: s.likely.title } })) : [];
   // A very big trip is shown a stretch of days at a time (see `dayWindow`); any other is whole, as before.
   const stretch = dayWindow(groups, order, sp.from);
   const stretchHref = (from: string) => {
@@ -43,6 +49,7 @@ export default async function TripTimelinePage({ params, searchParams }: PagePro
   };
   const timeline = (
     <div className="space-y-4">
+      {owns && <WrongTripNotes slug={slug} notes={wrongTrip} />}
       {editable && (
         <div className="flex flex-wrap items-center gap-2">
           <ButtonLink href={`/upload?trip=${trip.slug}`} size="sm">Upload photos</ButtonLink>

@@ -173,7 +173,8 @@ object ArrangeJson {
 
     fun takenOut(body: String): TakenOut = JSONObject(body).let { TakenOut(it.optInt("removed", 0), it.optInt("notYours", 0)) }
 
-    fun warnings(body: String): List<String> = strings(JSONObject(body).optJSONArray("warnings"))
+    /** What to confirm before adding: that the photos look like another trip's (`mismatch`) first, then who will see them. */
+    fun warnings(body: String): List<String> = JSONObject(body).let { strings(it.optJSONArray("mismatch")) + strings(it.optJSONArray("warnings")) }
 
     /** A trip's details as saved: `participants` empty means everyone. A collection sends only its words. */
     fun detailsRequest(kind: String, slug: String, title: String, description: String, startDate: String?, endDate: String?, timezone: String?, participants: List<String>?): String {
@@ -1011,7 +1012,7 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
     warnings?.let { lines ->
         AlertDialog(
             onDismissRequest = { warnings = null },
-            title = { Text("More people will see these") },
+            title = { Text("Before you add them") },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (line in lines) Problem(line)

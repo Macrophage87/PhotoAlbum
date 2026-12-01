@@ -372,6 +372,9 @@ model Trip {
   updatedAt    DateTime       @updatedAt
   /// Being deleted: its photographs leave it a batch at a time, then it goes (see src/lib/trips/delete.ts).
   deletingAt   DateTime?
+  /// Days ("day:2025-08-03") and activities ("activity:<id>") a member said do belong here when the album thought
+  /// they looked like another trip's (see src/lib/trips/mismatch.ts), so the same question is not asked again.
+  wrongTripKept String[]      @default([])
 
   activities Activity[]
   photos     Photo[]

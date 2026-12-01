@@ -41,6 +41,7 @@ import { LeaveRequestsAdmin } from "@/components/admin/LeaveRequestsAdmin";
 import { leaveRequests } from "@/lib/account/leave";
 import { systemStatus } from "@/lib/health/status";
 import { SystemStatusPanel } from "@/components/admin/SystemStatusPanel";
+import { mismatchesEverywhere } from "@/lib/trips/mismatch-facts";
 
 export const metadata = { title: "Admin" };
 
@@ -116,6 +117,8 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   const unavailable = await db.photo.findMany({ where: { kind: "EXTERNAL_VIDEO", externalStatus: "UNAVAILABLE" }, orderBy: { externalCheckedAt: "desc" }, select: { id: true, title: true, externalUrl: true, externalCheckedAt: true } });
 
   const leaving = await leaveRequests();
+  // Days filed on a trip that look like another trip's (lib/trips/mismatch): each is asked about on its trip's page.
+  const wrongTrips = await mismatchesEverywhere();
   return (
     <AppShell viewer={viewer}>
       <Container className="py-10 max-w-4xl space-y-10">
@@ -282,6 +285,27 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
                 : `${notesUnread} new note${notesUnread === 1 ? "" : "s"}${notesUnread < notesTotal ? `, ${notesTotal} in all` : ""}.`}
           </p>
           <Link href="/admin/notes" className="text-primary hover:underline text-sm">Read the notes</Link>
+        </section>
+
+        <section id="wrong-trip" className="scroll-mt-4">
+          <h2 className="font-display text-xl font-semibold mb-1">Photos that may be on the wrong trip</h2>
+          {wrongTrips.length === 0 ? (
+            <p className="text-sm text-muted" data-testid="wrong-trip-summary">None. When a day on a trip looks like it is from another trip, it shows here and on that trip&apos;s page.</p>
+          ) : (
+            <>
+              <p className="text-sm text-muted mb-3" data-testid="wrong-trip-summary">
+                {wrongTrips.length === 1 ? "1 trip has" : `${wrongTrips.length} trips have`} photos that look like they are from another trip. Open the trip to move them, or to say they belong there.
+              </p>
+              <ul className="text-sm space-y-1">
+                {wrongTrips.map((t) => (
+                  <li key={t.slug}>
+                    <Link href={`/trips/${t.slug}#wrong-trip`} className="font-medium text-primary hover:underline">{t.title}</Link>
+                    {`: ${t.items} photo${t.items === 1 ? "" : "s"}${t.groups > 1 ? ` on ${t.groups} days` : ""}`}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </section>
 
         <section>
