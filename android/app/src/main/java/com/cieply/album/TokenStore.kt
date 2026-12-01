@@ -29,11 +29,17 @@ class TokenStore(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
             SignIn(baseUrl, String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8))
         } catch (e: Exception) {
-            // The key is gone (a restored phone, a cleared keystore): signing in again is the only way back.
-            clear()
+            // Only when the phone's own key can no longer open it (a restored phone, a cleared keystore) or what was
+            // kept is damaged is the sign-in thrown away: signing in again is then the only way back. A keystore that
+            // is just busy or not ready yet (just after the phone starts, say) gives other errors, and the sign-in is
+            // kept for the next try, as GarminKey.read does.
+            if (isPermanent(e)) clear()
             null
         }
     }
+
+    /** Whether a sign-in is kept at all, whether or not the keystore could open it just now. */
+    fun hasSignIn(): Boolean = prefs.getString(KEY_URL, null) != null && prefs.getString(KEY_TOKEN, null) != null
 
     fun save(signIn: SignIn) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -45,21 +51,35 @@ class TokenStore(context: Context) {
             .apply()
     }
 
-    /** A sign-in that has been asked for and not yet answered: which album, and the secret that proves it was us. */
-    data class Pending(val baseUrl: String, val verifier: String)
+    /**
+     * A sign-in that has been asked for and not yet answered: which album, the secret that proves it was us, and when
+     * it was asked for (0 when not known, from an older version of the app).
+     */
+    data class Pending(val baseUrl: String, val verifier: String, val askedAt: Long = 0L)
 
     fun pending(): Pending? {
         val baseUrl = prefs.getString(KEY_PENDING_URL, null) ?: return null
         val verifier = prefs.getString(KEY_PENDING_VERIFIER, null) ?: return null
-        return Pending(baseUrl, verifier)
+        return Pending(baseUrl, verifier, prefs.getLong(KEY_PENDING_AT, 0L))
     }
 
     fun savePending(pending: Pending) {
-        prefs.edit().putString(KEY_PENDING_URL, pending.baseUrl).putString(KEY_PENDING_VERIFIER, pending.verifier).apply()
+        prefs.edit().putString(KEY_PENDING_URL, pending.baseUrl).putString(KEY_PENDING_VERIFIER, pending.verifier).putLong(KEY_PENDING_AT, pending.askedAt).apply()
     }
 
     fun clearPending() {
-        prefs.edit().remove(KEY_PENDING_URL).remove(KEY_PENDING_VERIFIER).apply()
+        prefs.edit().remove(KEY_PENDING_URL).remove(KEY_PENDING_VERIFIER).remove(KEY_PENDING_AT).apply()
+    }
+
+    /**
+     * The sign-in to ask for when Sign in is tapped: the one still waiting, when it is for the same album and was last
+     * asked for recently enough that an email from it may still work, otherwise a new one. Every email asked for in one round is tied to the same
+     * secret, so tapping Sign in again while an email is on its way does not spoil the link in it.
+     */
+    fun pendingFor(baseUrl: String, now: Long = System.currentTimeMillis()): Pending {
+        val kept = pending()
+        if (kept != null && reusable(kept, baseUrl, now)) return kept.copy(askedAt = now).also { savePending(it) }
+        return Pending(baseUrl, Helpers.newVerifier(), now).also { savePending(it) }
     }
 
     /** Forgets the sign-in. Who it was is kept (see [member]) until [forgetMember]. */
@@ -97,6 +117,20 @@ class TokenStore(context: Context) {
     }
 
     companion object {
+        /** A failed read that will fail the same way every time: the key is gone, or what was kept is damaged. */
+        /**
+         * How long one round of signing in keeps its secret after the sign-in page was last opened: longer than the
+         * album's sign-in email works (15 minutes), so no link the member may still follow is spoilt by a new secret.
+         */
+        const val PENDING_KEPT_MS = 20 * 60 * 1000L
+
+        fun reusable(pending: Pending, baseUrl: String, now: Long): Boolean =
+            pending.baseUrl == baseUrl && pending.askedAt > 0L && now - pending.askedAt in 0 until PENDING_KEPT_MS
+
+        fun isPermanent(e: Exception): Boolean =
+            e is javax.crypto.AEADBadTagException || e is android.security.keystore.KeyPermanentlyInvalidatedException ||
+                e is IllegalArgumentException || e is IndexOutOfBoundsException
+
         /** One member of one album, as [member] keeps it. */
         fun memberKey(baseUrl: String, email: String): String = "$baseUrl|${email.trim().lowercase(java.util.Locale.US)}"
 
@@ -108,5 +142,6 @@ class TokenStore(context: Context) {
         private const val KEY_TOKEN = "token"
         private const val KEY_PENDING_URL = "pendingBaseUrl"
         private const val KEY_PENDING_VERIFIER = "pendingVerifier"
+        private const val KEY_PENDING_AT = "pendingAt"
     }
 }

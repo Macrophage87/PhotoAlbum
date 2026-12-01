@@ -326,7 +326,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
                 val same = if (known == null) current?.baseUrl == saved.baseUrl else known == TokenStore.memberKey(saved.baseUrl, who.email)
                 if (!same) forgetMember()
                 Notifier.signedIn(context)
-                store.save(saved)
+                // The sign-in screen has kept the sign-in already (it says so if the phone could not).
                 store.saveMember(saved.baseUrl, who.email)
                 store.clearPending()
                 AlbumApi.current = saved.token
@@ -556,8 +556,19 @@ internal fun SetupScreen(
                 token to AlbumApi(pending.baseUrl, token).me()
             }
             store.clearPending()
+            val saved = TokenStore.SignIn(pending.baseUrl, token)
+            try {
+                store.save(saved)
+            } catch (e: Exception) {
+                // The album said yes, but the phone's keystore would not lock the sign-in away. Not the album's fault.
+                problem = "This phone could not keep the sign-in. Tap Sign in to try again."
+                busy = false
+                waiting = false
+                onHandled()
+                return@LaunchedEffect
+            }
             onHandled()
-            onSignedIn(TokenStore.SignIn(pending.baseUrl, token), who)
+            onSignedIn(saved, who)
         } catch (e: CancellationException) {
             throw e // the screen went away (say, the phone was turned); not a failure to report
         } catch (e: Exception) {
@@ -569,15 +580,37 @@ internal fun SetupScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    // Opens the album's sign-in page in the phone's browser. Every time it is opened in one round it asks with the
+    // same secret (TokenStore.pendingFor), so any email from this round finishes the sign-in, whichever arrives.
+    val openSignIn: () -> Unit = {
+        val baseUrl = builtIn ?: Helpers.normalizeBaseUrl(address)
+        if (baseUrl == null) {
+            problem = "That does not look like the album's address. It should be like album.example.com (https only)."
+        } else {
+            problem = null
+            val pending = store.pendingFor(baseUrl)
+            val url = Helpers.connectUrl(baseUrl, Helpers.challengeOf(pending.verifier), PhoneName.ofThisPhone(context), BuildConfig.APP_SCHEME)
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                waiting = true
+            } catch (e: Exception) {
+                problem = "This phone has no browser to open the album's sign-in page."
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
       if (onBack != null) TopBar("Sign in", onBack)
+      // On a tablet the words and buttons keep to a comfortable width in the middle, as on every other page.
       Column(
-        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+        Modifier.weight(1f).widthIn(max = ReadingWidth).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         AlbumMark()
         Heading("Family Album")
-        Text("Sign in the same way you do on the album's website. Your browser will open, and then bring you back here.")
+        if (!waiting) {
+            Text("Sign in the same way you do on the album's website. This phone's browser will open, and then bring you back here.")
+        }
         if (builtIn == null) {
             OutlinedTextField(
                 value = address,
@@ -592,30 +625,17 @@ internal fun SetupScreen(
         problem?.let { Problem(it) }
         if (busy) {
             Progress("Finishing sign-in…")
+        } else if (waiting) {
+            // Waiting for the email. Asking again is a step back, not the one big button: the member is told what to
+            // do next, and the email already on its way still works if they do open the page again.
+            SectionTitle("Check your email on this phone")
+            Text("We sent you an email. Open it on this phone and tap the link in it. The page that opens will bring you back here.")
+            Text("Reading your email on a computer or tablet instead? The email also has a short code. Type that code into the sign-in page in this phone's browser.")
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = openSignIn) { Text("Open the sign-in page again") }
+            Hint("No email after a few minutes? Look in your spam folder, then open the sign-in page again.")
         } else {
-            Button(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    val baseUrl = builtIn ?: Helpers.normalizeBaseUrl(address)
-                    if (baseUrl == null) {
-                        problem = "That does not look like the album's address. It should be like album.example.com (https only)."
-                    } else {
-                        problem = null
-                        val verifier = Helpers.newVerifier()
-                        store.savePending(TokenStore.Pending(baseUrl, verifier))
-                        val url = Helpers.connectUrl(baseUrl, Helpers.challengeOf(verifier), android.os.Build.MODEL ?: "Phone", BuildConfig.APP_SCHEME)
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            waiting = true
-                        } catch (e: Exception) {
-                            problem = "This phone has no browser to open the album's sign-in page."
-                        }
-                    }
-                },
-            ) { Text(if (waiting) "Sign in again" else "Sign in") }
-            if (waiting) {
-                Hint("Waiting for you to finish in the browser. When the page says so, tap \"Back to the Family Album app\".")
-            }
+            Button(modifier = Modifier.fillMaxWidth(), onClick = openSignIn) { Text("Sign in") }
+            Hint("If your browser asks for your email, the album sends you a sign-in email. Open it on this phone.")
         }
       }
     }
