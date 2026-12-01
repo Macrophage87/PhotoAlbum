@@ -105,14 +105,14 @@
 
   /*
    * Where you are, and what is switched on, is told by more than colour: the page you are on in any navigation
-   * (`aria-current`) is bold and underlined, and a switched-on button (`aria-pressed`) is bold. `Button`'s `pressed`
+   * (`aria-current`) is bold and underlined (`no-underline` for a tab that has a bar under it already), and a switched-on button (`aria-pressed`) is bold. `Button`'s `pressed`
    * also draws a tick.
    */
   [aria-current]:not([aria-current="false"]),
   [aria-pressed="true"] {
     font-weight: 700;
   }
-  a[aria-current]:not([aria-current="false"]) {
+  a[aria-current]:not([aria-current="false"], .no-underline) {
     text-decoration-line: underline;
     text-decoration-thickness: 2px;
     text-underline-offset: 0.25em;

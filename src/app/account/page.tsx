@@ -22,6 +22,13 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
           <h1 className="font-display text-3xl font-semibold">Your account</h1>
           <p className="text-muted mt-1">Signed in as {me.email}.</p>
         </div>
+        <Card className="p-5 space-y-3">
+          <div>
+            <h2 className="font-display text-xl font-semibold">Easier reading</h2>
+            <p className="text-sm text-muted mt-1">Bigger text and darker grey words on every page, on every computer and phone you sign in on. The same switch, “Bigger text”, is at the top of every page.</p>
+          </div>
+          <LargeTextToggle on={Boolean(viewer.user?.largeText)} />
+        </Card>
         {sp.saved && <p role="status" className="text-sm rounded-theme bg-emerald-50 border border-emerald-200 text-emerald-900 p-3">Saved.</p>}
         <Card className="p-5">
           <form action={async (fd) => { "use server"; await updateMyName(fd); const { redirect } = await import("next/navigation"); redirect("/account?saved=1"); }} className="space-y-3">
@@ -32,13 +39,6 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
             </div>
             <Button type="submit" size="sm">Save</Button>
           </form>
-        </Card>
-        <Card className="p-5 space-y-3">
-          <div>
-            <h2 className="font-display text-xl font-semibold">Easier reading</h2>
-            <p className="text-sm text-muted mt-1">Bigger text and darker grey words on every page, on every computer and phone you sign in on. The same switch is at the foot of every page.</p>
-          </div>
-          <LargeTextToggle on={Boolean(viewer.user?.largeText)} />
         </Card>
         <Card className="p-5 space-y-3">
           <div>

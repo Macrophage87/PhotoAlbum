@@ -6,6 +6,7 @@ import { RegisterServiceWorker } from "@/components/pwa/RegisterServiceWorker";
 import { VisitBeacon } from "@/components/visits/VisitBeacon";
 import { UploadQueueProvider } from "@/components/photos/UploadQueue";
 import { SiteFooter } from "@/components/layout/SiteFooter";
+import { TextSizeBar } from "@/components/layout/TextSizeBar";
 import { env } from "@/lib/env";
 import { getViewer } from "@/lib/auth/viewer";
 import { wantsLargeText } from "@/lib/reading/large-text";
@@ -47,14 +48,16 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${fontVars} h-full antialiased${largeText ? " large-text" : ""}`}>
       <body className="min-h-full flex flex-col">
         {/* The first thing a keyboard reaches: past the navigation to the page itself (every page's <main id="main">). */}
-        <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-theme focus:bg-surface focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-text focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-ring">
+        <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-theme focus:bg-surface focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-text focus:shadow-lg">
           Skip to content
         </a>
+        {/* "Bigger text", above everything else on every page, where whoever needs it will look first. */}
+        <TextSizeBar largeText={largeText} />
         {/* Uploads carry on from page to page, so their queue lives above every page. Always mounted: a layout is not
             rendered again on navigation, so a tab opened before signing in must already have it. Until something is
             added it renders nothing and asks the server nothing. */}
         <UploadQueueProvider>{children}</UploadQueueProvider>
-        <SiteFooter largeText={largeText} />
+        <SiteFooter />
         <RegisterServiceWorker />
         {env().VISITOR_STATS_ENABLED && <VisitBeacon />}
       </body>

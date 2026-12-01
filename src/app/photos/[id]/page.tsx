@@ -9,6 +9,7 @@ import { photoUrl } from "@/lib/photos/urls";
 import { AppShell, Container } from "@/components/layout/AppShell";
 import { ExifPanel } from "@/components/photos/ExifPanel";
 import { Button, Card, Label, Select, Textarea } from "@/components/ui";
+import { PrintButton } from "@/components/ui/PrintButton";
 import { formatBytes, formatDateTime, formatTakenAt } from "@/lib/time/format";
 import { reprocessPhoto, setAsCover, shiftPhotoTimezone, trashPhoto, updatePhoto } from "./actions";
 
@@ -120,7 +121,8 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
             <b>In the trash.</b> Moved {photo.trashedBy ? `by ${uploaderLabel(photo.trashedBy.name, photo.trashedBy.email)} ` : ""}on {formatDateTime(photo.trashedAt, photo.trip?.timezone ?? "UTC", "MMMM d, yyyy")}: {trashReasonLabel(photo.trashReason, photo.trashNote)}. It is out of every gallery, the timeline, the map and any share link. An admin can restore it or delete it for good from <Link href="/admin/trash" className="underline underline-offset-2">the trash</Link>.
           </div>
         )}
-        <div className="text-sm text-muted mb-4">
+        <div className="text-sm text-muted mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
           {photo.trip ? (
             <>
               <Link href={`/trips/${photo.trip.slug}`} className="text-primary hover:underline">{photo.trip.title}</Link>
@@ -130,6 +132,9 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
           ) : (
             <span>Unassigned photo</span>
           )}
+          </div>
+          {/* A photo on paper is a common wish: the page prints as the photo and its words, without the rest. */}
+          <PrintButton />
         </div>
         {/* minmax(0, …) and min-w-0: a wide panorama or a long strip of look-alikes scrolls inside its own box
             instead of stretching the column, and with it the whole page, past the screen. */}
