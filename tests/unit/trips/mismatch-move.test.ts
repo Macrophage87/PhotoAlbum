@@ -94,6 +94,36 @@ describe("photographs on the wrong trip", () => {
     expect((await db.photo.findUniqueOrThrow({ where: { id: wrong[2] } })).tripId).toBe(scotland);
   });
 
+  it("takes somebody else's photographs only somewhere narrower: public to link-shared, not link-shared to another link", async () => {
+    // Public Scotland down to link-shared Italy: allowed for everybody's.
+    await db.trip.update({ where: { id: scotland }, data: { visibility: "PUBLIC" } });
+    await db.trip.update({ where: { id: italy }, data: { visibility: "LINK", shareToken: "italy-link" } });
+    expect((await moveMismatch(user(), "scotland", "day:2025-08-03", italy)).moved).toBe(3);
+  });
+
+  it("does not take somebody else's from one link-shared trip to another, and admins keep the same rule", async () => {
+    who.role = "ADMIN";
+    await db.trip.update({ where: { id: scotland }, data: { visibility: "LINK", shareToken: "scotland-link" } });
+    await db.trip.update({ where: { id: italy }, data: { visibility: "LINK", shareToken: "italy-link" } });
+    const r = await moveMismatch(user(), "scotland", "day:2025-08-03", italy);
+    expect(r.moved).toBe(2);
+    expect(r.notes.join(" ")).toBe("1 photo was added by somebody else, and on Italy 2025 it could be seen by anyone holding the link to Italy 2025, so it stays here. Only whoever added it can choose to show it more widely.");
+    expect((await db.photo.findUniqueOrThrow({ where: { id: wrong[2] } })).tripId).toBe(scotland);
+  });
+
+  it("does not take somebody else's from a members-only trip to a shared one, but the mover's own go, after saying who will see them", async () => {
+    await db.trip.update({ where: { id: italy }, data: { visibility: "LINK", shareToken: "italy-link" } });
+    const lines = await previewMismatchMove(user(), "scotland", "day:2025-08-03", italy);
+    expect(lines.join(" ")).toMatch(/1 photo was added by somebody else/);
+    expect(lines.join(" ")).toMatch(/share link/);
+    const r = await moveMismatch(user(), "scotland", "day:2025-08-03", italy);
+    expect(r.moved).toBe(2);
+    expect((await db.photo.findUniqueOrThrow({ where: { id: wrong[2] } })).tripId).toBe(scotland);
+    // Down to a members-only trip, or to no trip, everybody's go.
+    await db.trip.update({ where: { id: italy }, data: { visibility: "PRIVATE", shareToken: null } });
+    expect((await moveMismatch(user(), "scotland", "day:2025-08-03", italy)).moved).toBe(1);
+  });
+
   it("leaves the activity and route where the member cannot arrange the other trip, taking its photographs off it", async () => {
     await db.trip.update({ where: { id: italy }, data: { createdById: cousin } });
     const r = await moveMismatch(user(), "scotland", "day:2025-08-03", italy);
