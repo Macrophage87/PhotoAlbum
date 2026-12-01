@@ -54,11 +54,11 @@ describe("a process-photo run whose job was aborted", () => {
     expect(await db.photo.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "FAILED", error: "Processing took too long and was stopped." });
   });
 
-  it("is left in PROCESSING for its retry when the worker is shutting down", async () => {
+  it("is put back to waiting for its retry when the worker is shutting down, so a restart is not counted as a crash", async () => {
     const id = await stage();
     stopping.now = true;
     await expect(processPhoto({ photoId: id, mode: "renditions" }, aborted())).rejects.toThrow();
-    expect((await db.photo.findUniqueOrThrow({ where: { id } })).status).toBe("PROCESSING");
+    expect((await db.photo.findUniqueOrThrow({ where: { id } })).status).toBe("PENDING");
   });
 
   it("does not write FAILED over a retry that already finished the item", async () => {

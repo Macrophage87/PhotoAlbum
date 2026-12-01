@@ -36,10 +36,32 @@ export async function pixelsOf(input: string | Buffer): Promise<number | null> {
   return meta?.width && meta.height ? meta.width * meta.height : null;
 }
 
+/** How a large picture waits its turn for the heavy-work lock, for `makeRenditionsSafely`. */
+export type RenderTurn = {
+  /** The job's: a run pg-boss has timed out, or a stopping worker, stops waiting rather than rendering late. */
+  signal?: AbortSignal;
+  /** Called before it starts to wait, which may be for as long as a video takes to transcode. */
+  beforeWait?: () => Promise<void>;
+  /** Called once it has the lock, before anything is decoded. */
+  onTurn?: () => Promise<void>;
+};
+
 /** `makeRenditions`, under the heavy-work lock when the picture is a large one. */
-export async function makeRenditionsSafely(...args: Parameters<typeof makeRenditions>): ReturnType<typeof makeRenditions> {
-  const pixels = await pixelsOf(args[0]);
-  return pixels !== null && pixels > LARGE_PICTURE_PIXELS ? withHeavyLock(() => makeRenditions(...args)) : makeRenditions(...args);
+export async function makeRenditionsSafely(
+  input: string | Buffer,
+  storageKeyPrefix: string,
+  put: (key: string, buf: Buffer) => Promise<void>,
+  edits: PhotoEdits | null = null,
+  gpano: GPano = null,
+  turn: RenderTurn = {},
+): ReturnType<typeof makeRenditions> {
+  const pixels = await pixelsOf(input);
+  if (pixels === null || pixels <= LARGE_PICTURE_PIXELS) return makeRenditions(input, storageKeyPrefix, put, edits, gpano);
+  await turn.beforeWait?.();
+  return withHeavyLock(async () => {
+    await turn.onTurn?.();
+    return makeRenditions(input, storageKeyPrefix, put, edits, gpano);
+  }, turn.signal);
 }
 
 export type RenditionKey = keyof typeof RENDITION_SIZES;

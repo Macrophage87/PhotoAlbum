@@ -12,12 +12,14 @@ function isEnoent(err: unknown): boolean {
 }
 
 /**
- * Whether a key is one the offload job may have moved to S3: an item's original (photos/<id>/original.<ext>). Every
- * other key (renditions, posters, visitor and television copies, the notes beside them) only ever lives on the disk,
- * so a miss there is the answer, with no S3 request to pay for or to fail.
+ * Whether a key is one the offload job may have moved to S3: an item's original. That is photos/<id>/original.<ext>
+ * for an upload, and photos/<id>/original-<name>.<ext> for a Google Photos download or for a richer file the same
+ * picture brought in (src/lib/media/same-photo.ts). The JPEG made from a HEIC (original-converted.jpg) is not one.
+ * Every other key (renditions, posters, visitor and television copies, the notes beside them) only ever lives on the
+ * disk, so a miss there is the answer, with no S3 request to pay for or to fail.
  */
 export function mayBeRemote(key: string): boolean {
-  return /(^|\/)original\.[A-Za-z0-9]+$/.test(key);
+  return /(^|\/)original(-[A-Za-z0-9-]+)?\.[A-Za-z0-9]+$/.test(key) && !/(^|\/)original-converted\.jpg$/.test(key);
 }
 
 /**

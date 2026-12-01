@@ -14,6 +14,7 @@ vi.mock("@/lib/jobs/boss", () => ({ enqueue: async () => {} }));
 
 import { mismatchesForTrip, mismatchOnMove } from "@/lib/trips/mismatch-facts";
 import { keepOnTrip, moveMismatch, previewMismatchMove, undoMismatchMove } from "@/lib/trips/mismatch-move";
+import { forgetWrongTripSummary, wrongTripSummary } from "@/lib/trips/mismatch-summary";
 import { previewMoveToTrip } from "@/app/photos/exposure-actions";
 import { GET as listForApp, POST as answerForApp } from "@/app/api/v1/album/arrange/mismatch/route";
 
@@ -146,6 +147,25 @@ describe("photographs on the wrong trip", () => {
     await keepOnTrip(user(), "scotland", "day:2025-08-03");
     expect((await db.trip.findUniqueOrThrow({ where: { id: scotland } })).wrongTripKept).toEqual(["day:2025-08-03"]);
     expect(await mismatchesForTrip(scotland)).toEqual([]);
+  });
+
+  it("keeps the Admin page's list for a while, and forgets it when a day is moved, put back or said to belong", async () => {
+    forgetWrongTripSummary();
+    const listed = [{ slug: "scotland", title: "Scotland 2024", groups: 1, items: 3 }];
+    expect(await wrongTripSummary()).toEqual(listed);
+    const r = await moveMismatch(user(), "scotland", "day:2025-08-03", italy);
+    expect(await wrongTripSummary()).toEqual([]);
+    await undoMismatchMove(user(), r.undo!);
+    expect(await wrongTripSummary()).toEqual(listed);
+    // Kept: a change made some other way shows once the list is read again.
+    await db.trip.update({ where: { id: scotland }, data: { wrongTripKept: ["day:2025-08-03"] } });
+    expect(await wrongTripSummary()).toEqual(listed);
+    expect(await wrongTripSummary(Date.now() + 10 * 60_000)).toEqual([]);
+    await db.trip.update({ where: { id: scotland }, data: { wrongTripKept: [] } });
+    forgetWrongTripSummary();
+    expect(await wrongTripSummary()).toEqual(listed);
+    await keepOnTrip(user(), "scotland", "day:2025-08-03");
+    expect(await wrongTripSummary()).toEqual([]);
   });
 
   it("asks at the moment a batch from Rome is put on Scotland", async () => {

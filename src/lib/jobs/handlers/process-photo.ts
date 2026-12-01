@@ -7,7 +7,7 @@ import { resolveFilenameTakenAt } from "@/lib/images/filename-date";
 import { timezoneForCoords } from "@/lib/geo/tz";
 import { sha256File } from "@/lib/media/hash";
 import { heicSource, heicToJpegBuffer, isHeic } from "@/lib/images/heic";
-import { makeRenditionsSafely } from "@/lib/images/renditions";
+import { makeRenditionsSafely, type RenderTurn } from "@/lib/images/renditions";
 import { isPermanentImageError, plainImageError } from "@/lib/images/limits";
 import { applyPhotoInstant } from "@/lib/photos/apply-date";
 import { readGPano } from "@/lib/images/panorama-read";
@@ -36,8 +36,10 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, o
   const photo = await db.photo.findUnique({ where: { id: job.photoId } });
   // Deleted for good before its job ran, or while an earlier run of it was writing renditions (its retry lands here).
   if (!photo) return void (await forgetFilesIfGone(job.photoId));
-  // Still PROCESSING on the last try: both runs before this one died without a word, which is what running the server
-  // out of memory looks like. A third would most likely take the website down with it again.
+  // Still PROCESSING on the last try: both runs before this one died without a word while working on it, which is what
+  // running the server out of memory looks like. A third would most likely take the website down with it again. A run
+  // that was only waiting its turn behind other heavy work, or that a restart stopped, puts the row back to PENDING
+  // (see `turn` and the catch below), so it is not counted.
   if (opts.finalAttempt && photo.status === "PROCESSING") {
     console.error(`[process-photo] ${photo.id} stopped the worker twice; not trying it again`);
     await db.photo.update({ where: { id: photo.id }, data: { status: "FAILED", error: "This item stopped the server twice while it was being processed, so it was not tried again. Tell an admin." } });
@@ -51,7 +53,17 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, o
   // Moved to another trip, or taken off one, while the job waited: the row's trip stands.
   const tripHeld = tripChangedSinceQueued(job, photo);
   // The stamp marks the row as this run's: a retry of a timed-out run stamps it again.
-  const { updatedAt: claimedAt } = await db.photo.update({ where: { id: photo.id }, data: { status: "PROCESSING", error: null }, select: { updatedAt: true } });
+  let { updatedAt: claimedAt } = await db.photo.update({ where: { id: photo.id }, data: { status: "PROCESSING", error: null }, select: { updatedAt: true } });
+  // A large picture waits for the heavy-work lock, behind a video's transcode perhaps. Meanwhile the row says it is
+  // waiting rather than being worked on, and the job's signal ends the wait when pg-boss times the job out: a run
+  // stopped there leaves the row PENDING for the retry, rather than FAILED as too long or counted as a crash.
+  const turn: RenderTurn = {
+    signal,
+    beforeWait: async () => void (await db.photo.updateMany({ where: { id: photo.id, status: "PROCESSING", updatedAt: claimedAt }, data: { status: "PENDING" } })),
+    onTurn: async () => {
+      claimedAt = (await db.photo.update({ where: { id: photo.id }, data: { status: "PROCESSING" }, select: { updatedAt: true } })).updatedAt;
+    },
+  };
 
   try {
     const store = storage();
@@ -95,7 +107,7 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, o
       // current instructions on them, which is what makes an edit undoable by simply forgetting it.
       const from = isHeic(photo.mimeType, photo.originalName) ? await heicSource(store, photo.storageKey, localPath) : localPath;
       const gpano = photo.kind === "PHOTO" ? await readGPano(localPath) : null;
-      const { width, height, renditions, panorama } = await makeRenditionsSafely(from, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano);
+      const { width, height, renditions, panorama } = await makeRenditionsSafely(from, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano, turn);
       signal?.throwIfAborted();
       await db.photo.update({ where: { id: photo.id }, data: { status: "READY", width, height, renditions, panorama, panoProjection: gpano?.projection ?? null, imageVersion: { increment: 1 } } });
       await enqueueEmbedding(photo.id);
@@ -190,7 +202,7 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, o
     // 5. Renditions. Google's panorama tags are read from the original file, which is the only place a camera says
     // that what looks like a wide photo is really a sweep of the whole horizon.
     const gpano = await readGPano(localPath);
-    const { width, height, renditions, panorama } = await makeRenditionsSafely(source, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano);
+    const { width, height, renditions, panorama } = await makeRenditionsSafely(source, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano, turn);
     signal?.throwIfAborted();
 
     const contentHash = photo.contentHash ?? (await sha256File(localPath));
@@ -297,8 +309,12 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, o
       await enqueue(QUEUES.geotagPhotos, { tripId: settled.tripId }, { singletonKey: `geotag:${settled.tripId}`, singletonSeconds: 10, singletonNextSlot: true });
     }
   } catch (err) {
-    // Cut short by a shutdown: the job is retried once the worker is back, so the row is left for that run.
-    if (signal?.aborted && workerStopping()) throw err;
+    // Cut short by a shutdown: the job is retried once the worker is back, so the row is put back to waiting for that
+    // run (where it is still this run's). A restart is not a crash, and the final-attempt rule above must not count it.
+    if (signal?.aborted && workerStopping()) {
+      await db.photo.updateMany({ where: { id: photo.id, status: "PROCESSING", updatedAt: claimedAt }, data: { status: "PENDING" } }).catch(() => undefined);
+      throw err;
+    }
     if (signal?.aborted) {
       // Timed out. Rendering cannot be interrupted, so the retry may already have the row (or have finished it):
       // fail it only while it is still this run's.
