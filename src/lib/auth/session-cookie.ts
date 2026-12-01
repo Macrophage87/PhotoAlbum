@@ -1,6 +1,8 @@
 /** The session cookie's name, lifetime and attributes. Kept free of the database so the proxy can use it. */
 export const SESSION_COOKIE = "session";
 export const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+/** However much it is used, a browser session ends this long after the sign-in that made it (src/lib/auth/session.ts). */
+export const SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 /** The database extends a session once it is this old (src/lib/auth/session.ts), so it never has less left than TTL minus this. */
 export const SESSION_SLIDE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 /**

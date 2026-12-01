@@ -52,3 +52,15 @@ export function inviteEmail(to: string, link: string, invitedBy: string): Mail {
     html: `<p>${invitedBy} invited you to the family photo album.</p><p><a href="${link}">Accept your invite</a></p><p>The invite expires in 14 days.</p>`,
   };
 }
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Told to the member each time a phone is connected to their account, so one they did not connect is noticed. */
+export function phoneConnectedEmail(to: string, phoneName: string, accountLink: string): Mail {
+  return {
+    to,
+    subject: "A phone was connected to your family album account",
+    text: `The Family Album app on "${phoneName}" was just connected to your account. It can see and change everything you can in the album.\n\nIf that was you, there is nothing to do.\n\nNot you? Sign that phone out here:\n${accountLink}`,
+    html: `<p>The Family Album app on <b>${escapeHtml(phoneName)}</b> was just connected to your account. It can see and change everything you can in the album.</p><p>If that was you, there is nothing to do.</p><p>Not you? <a href="${escapeHtml(accountLink)}">Sign that phone out on Your account</a>.</p>`,
+  };
+}

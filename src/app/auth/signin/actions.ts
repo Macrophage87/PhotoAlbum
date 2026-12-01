@@ -8,7 +8,8 @@ import { magicLinkEmail, sendMail } from "@/lib/auth/email";
 import { safeNextPath } from "@/lib/auth/tokens";
 import { allowSignInRequest, signInMailPerHour } from "@/lib/auth/rate-limit";
 import { forwardedClient, warnOnceIfNoClient } from "@/lib/auth/client-address";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { isPhoneNext, PHONE_NEXT_COOKIE, PHONE_PAGE, phoneNextCookieOptions } from "@/lib/auth/phone-next";
 import { after } from "next/server";
 
 export type SignInState = { status: "idle" } | { status: "sent"; email: string } | { status: "error"; message: string };
@@ -46,7 +47,11 @@ export async function requestSignIn(_prev: SignInState, formData: FormData): Pro
   const url = new URL("/auth/verify", env().APP_URL);
   url.searchParams.set("token", result.token);
   const next = safeNextPath(parsed.data.next);
-  if (next !== "/") url.searchParams.set("next", next);
+  if (isPhoneNext(next)) {
+    // Only this browser knows which phone is asking: see src/lib/auth/phone-next.ts.
+    (await cookies()).set(PHONE_NEXT_COOKIE, next, phoneNextCookieOptions());
+    url.searchParams.set("next", PHONE_PAGE);
+  } else if (next !== "/") url.searchParams.set("next", next);
   // The email goes out after the answer does: a member's request then takes no longer than a stranger's (whose
   // placeholder sends nothing), so response time says nothing about membership either. Mail that fails is
   // withdrawn, so the address is not later told a link is on its way when none ever came.

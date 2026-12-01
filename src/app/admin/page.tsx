@@ -9,6 +9,7 @@ import { AppShell, Container } from "@/components/layout/AppShell";
 import { InviteForm } from "@/components/admin/InviteForm";
 import { Badge, Button, Card, ConfirmSubmitButton } from "@/components/ui";
 import { finishDeletingTrip, removeMember, revokeInvite, setAlbumNameCheck, setRole } from "./actions";
+import { MemberSignIns } from "./MemberSignIns";
 import { NameCheckChoice } from "@/components/people/NameCheckChoice";
 import { setMemberName } from "@/app/account/actions";
 import { AnnotationAdmin } from "@/components/annotation/AnnotationAdmin";
@@ -356,6 +357,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
                     </form>
                   </div>
                 )}
+                {!m.removingAt && <MemberSignIns userId={m.id} label={m.name || m.email} isMe={m.id === me.id} />}
               </div>
             ))}
           </Card>

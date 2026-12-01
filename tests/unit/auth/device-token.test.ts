@@ -40,7 +40,7 @@ describe("a phone's token", () => {
     expect(deviceName("  Pixel 9\n")).toBe("Pixel 9");
     expect(deviceName("")).toBe("Phone");
     expect(deviceName(null)).toBe("Phone");
-    expect(deviceName("x".repeat(200))).toHaveLength(80);
+    expect(deviceName("x".repeat(200))).toHaveLength(60);
   });
 
   it("keeps only the hash, and finds its member by the token", async () => {

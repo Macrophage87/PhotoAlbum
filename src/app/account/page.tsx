@@ -1,9 +1,9 @@
 import { getViewer, requireUser } from "@/lib/auth/viewer";
 import { AppShell, Container } from "@/components/layout/AppShell";
-import { Button, Card, ConfirmSubmitButton, Input, Label } from "@/components/ui";
+import { Button, Card, Input, Label } from "@/components/ui";
 import { db } from "@/lib/db";
-import { listPhones } from "@/lib/auth/phones";
-import { changeWeeklyDigest, disconnectPhone, updateMyName } from "./actions";
+import { changeWeeklyDigest, updateMyName } from "./actions";
+import { SignInsCard } from "./SignInsCard";
 import { LargeTextToggle } from "@/components/layout/LargeTextToggle";
 
 export const metadata = { title: "Your account" };
@@ -13,8 +13,6 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
   const viewer = await getViewer();
   const sp = await searchParams;
   const digest = Boolean((await db.user.findUnique({ where: { id: me.id }, select: { weeklyDigest: true } }))?.weeklyDigest);
-  const phones = await listPhones(db, me.id);
-  const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
   return (
     <AppShell viewer={viewer}>
       <Container className="py-10 max-w-xl space-y-6">
@@ -51,30 +49,7 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
             <Button type="submit" size="sm" variant={digest ? "secondary" : undefined}>{digest ? "Stop the weekly email" : "Send me the weekly email"}</Button>
           </form>
         </Card>
-        <Card className="p-5 space-y-3">
-          <div>
-            <h2 className="font-display text-xl font-semibold">Phones with the album&rsquo;s app</h2>
-            <p className="text-sm text-muted mt-1">Each phone you sign in on the app is listed here. Sign one out if it is lost or no longer yours; the others carry on.</p>
-          </div>
-          {phones.length === 0 ? (
-            <p className="text-sm text-muted">None yet. Open the Family Album app on your phone and choose Sign in.</p>
-          ) : (
-            <ul className="divide-y divide-border">
-              {phones.map((phone) => (
-                <li key={phone.id} className="py-3 flex items-center justify-between gap-3">
-                  <div>
-                    <div className="font-medium">{phone.name}</div>
-                    <div className="text-xs text-muted">Connected {day.format(phone.createdAt)} · last used {day.format(phone.lastUsedAt)}</div>
-                  </div>
-                  <form action={disconnectPhone}>
-                    <input type="hidden" name="id" value={phone.id} />
-                    <ConfirmSubmitButton variant="secondary" size="sm" confirmMessage={`Sign ${phone.name} out of the album?`}>Sign out</ConfirmSubmitButton>
-                  </form>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+        <SignInsCard userId={me.id} signedOut={Boolean(sp.signedOut)} />
       </Container>
     </AppShell>
   );

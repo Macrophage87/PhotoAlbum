@@ -40,33 +40,43 @@ export function challengeOf(verifier: string): string {
   return createHash("sha256").update(verifier).digest("base64url");
 }
 
-/** The member said yes. Returns the code to hand back to the app, once; only its hash is kept. */
-export async function createPhoneLink(db: Db, userId: string, challenge: string, name?: string | null, now: Date = new Date()): Promise<string> {
+/**
+ * The member said yes. Returns the code to hand back to the app, once; only its hash is kept. `sessionId` is the
+ * browser session saying yes, which the phone's token remembers (see signOutPhoneAndBrowser in sessions.ts).
+ */
+export async function createPhoneLink(db: Db, userId: string, challenge: string, name?: string | null, now: Date = new Date(), sessionId: string | null = null): Promise<string> {
   if (!isChallenge(challenge)) throw new Error("Bad challenge");
   // A yes that was never used is of no use to anyone later; clearing the member's old ones keeps the table small.
   await db.phoneLink.deleteMany({ where: { OR: [{ userId }, { createdAt: { lt: new Date(now.getTime() - PHONE_LINK_TTL_MS) } }] } });
   const code = generateToken();
-  await db.phoneLink.create({ data: { id: hashToken(code), userId, challenge, name: deviceName(name) } });
+  await db.phoneLink.create({ data: { id: hashToken(code), userId, challenge, name: deviceName(name), sessionId } });
   return code;
 }
 
 /**
  * The app comes back with the code and its secret. Null when the code is unknown, too old, already used, the
- * secret is not the one the challenge was made from, or the member is being removed. The link is used up either
- * way once found, so a wrong guess at the secret cannot be followed by another.
+ * secret is not the one the challenge was made from, or the member is being removed. A wrong secret leaves the
+ * code as it was: another app that caught the code on its way back cannot use it up, so the member's own app can
+ * still finish. Guessing the secret is out of reach (it is 32 random bytes) and the route limits how often anyone
+ * may try (src/app/api/v1/phone-link/route.ts). `userId` in the answer is whose phone it now is.
  */
-export async function redeemPhoneLink(db: Db, code: unknown, verifier: unknown, now: Date = new Date()): Promise<{ token: string; name: string } | null> {
+export async function redeemPhoneLink(db: Db, code: unknown, verifier: unknown, now: Date = new Date()): Promise<{ token: string; name: string; userId: string } | null> {
   if (typeof code !== "string" || typeof verifier !== "string" || !SHAPE.test(code) || !SHAPE.test(verifier)) return null;
   const id = hashToken(code);
-  // Deleting is the claim: of two requests with the same code, only one gets a row back.
-  const link = await db.phoneLink.delete({ where: { id } }).catch(() => null);
+  const link = await db.phoneLink.findUnique({ where: { id } });
   if (!link) return null;
-  if (now.getTime() - link.createdAt.getTime() > PHONE_LINK_TTL_MS) return null;
+  if (now.getTime() - link.createdAt.getTime() > PHONE_LINK_TTL_MS) {
+    await db.phoneLink.deleteMany({ where: { id } });
+    return null;
+  }
   const expected = Buffer.from(link.challenge);
   const given = Buffer.from(challengeOf(verifier));
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  // Deleting is the claim: of two requests with the same code and secret, only one removes the row.
+  const { count } = await db.phoneLink.deleteMany({ where: { id } });
+  if (count !== 1) return null;
   const user = await db.user.findUnique({ where: { id: link.userId }, select: { removingAt: true } });
   if (!user || user.removingAt) return null;
-  const { token } = await createDeviceToken(db, link.userId, link.name);
-  return { token, name: link.name };
+  const { token } = await createDeviceToken(db, link.userId, link.name, link.sessionId);
+  return { token, name: link.name, userId: link.userId };
 }
