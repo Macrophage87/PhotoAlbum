@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { changeWeeklyDigest, updateMyName } from "./actions";
 import { SignInsCard } from "./SignInsCard";
 import { LargeTextToggle } from "@/components/layout/LargeTextToggle";
+import { YourThings } from "@/components/account/YourThings";
 
 export const metadata = { title: "Your account" };
 
@@ -52,6 +53,7 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
         </Card>
         <GetTheApp member />
         <SignInsCard userId={me.id} signedOut={Boolean(sp.signedOut)} />
+        <YourThings userId={me.id} notice={typeof sp.leave === "string" ? sp.leave : undefined} />
       </Container>
     </AppShell>
   );

@@ -10,6 +10,8 @@ import type { PlaceEstimate } from "@/components/photos/PlaceEditor";
 import { favouritesFor, type FavouriteState } from "@/lib/favourites/queries";
 import { photoOffsetMin } from "@/lib/time/local-day";
 import { namedOnPhoto } from "@/lib/people/named";
+import { loadPrivatePlaces } from "@/lib/privacy/places";
+import { insidePrivatePlace } from "@/lib/privacy/visitors";
 
 export const dynamic = "force-dynamic";
 
@@ -81,6 +83,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const shown = viewerFor(viewer, url.searchParams.get("view"));
   const member = shown.kind === "user";
   const tripOpen = mediaTripNameable(shown, photo.trip, share);
+  // Taken inside a private place (a home, usually): a visitor is told nothing of where, neither the spot nor its name
+  // nor the helper's guess at it. A member is told everything, as always.
+  const placeHidden = !member && photo.lat !== null && photo.lng !== null && insidePrivatePlace(photo.lat, photo.lng, await loadPrivatePlaces());
   const info: PhotoInfo = {
     id: photo.id,
     title: readableTitle(photo, member),
@@ -94,18 +99,18 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     takenAtSource: photo.takenAtSource,
     // The trip's zone and look are the trip's, like its name.
     timezone: tripOpen ? photo.trip!.timezone : null,
-    lat: photo.lat,
-    lng: photo.lng,
-    gpsSource: photo.gpsSource,
+    lat: placeHidden ? null : photo.lat,
+    lng: placeHidden ? null : photo.lng,
+    gpsSource: placeHidden ? null : photo.gpsSource,
     placeSetBy: member && photo.placeSetBy ? uploaderLabel(photo.placeSetBy.name, photo.placeSetBy.email) : null,
     dateSetBy: member && photo.dateSetBy ? uploaderLabel(photo.dateSetBy.name, photo.dateSetBy.email) : null,
     // Strictly the name the album holds for the item; a guess keeps its name inside its own provenance line, so the
     // panel never says the same thing twice.
-    placeName: photo.placeName,
+    placeName: placeHidden ? null : photo.placeName,
     // The file as uploaded carries the camera's EXIF and whatever a crop took out: it is the family's.
     uneditedUrl: member && photo.kind === "PHOTO" && photo.edits ? photoUrl(photo, "original") : null,
     // The guess says it is a guess to everybody; what it is called and why are the family's when it came from their notes.
-    placeEstimate: photo.gpsSource === "ESTIMATE" ? { ...readablePlaceGuess(photo, member), confidence: photo.placeEstimateConfidence, radiusM: photo.placeEstimateRadiusM, precision: photo.placeEstimatePrecision } : null,
+    placeEstimate: photo.gpsSource === "ESTIMATE" && !placeHidden ? { ...readablePlaceGuess(photo, member), confidence: photo.placeEstimateConfidence, radiusM: photo.placeEstimateRadiusM, precision: photo.placeEstimatePrecision } : null,
     themeKey: tripOpen ? photo.trip!.themeKey : null,
     originalUrl: photo.kind === "PHOTO" ? fullSizeUrl(photo, member) : null,
     downloadUrl: photo.kind === "PHOTO" ? downloadUrl(photo, member) : null,

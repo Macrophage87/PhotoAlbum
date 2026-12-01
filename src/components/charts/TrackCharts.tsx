@@ -33,20 +33,20 @@ function smooth(values: (number | null)[], w: number): (number | null)[] {
   });
 }
 
-export function TrackCharts({ trackId, type, onHover }: { trackId: string; type: ActivityType; onHover?: (pos: { lat: number; lng: number } | null) => void }) {
+export function TrackCharts({ trackId, type, onHover, member = true }: { trackId: string; type: ActivityType; onHover?: (pos: { lat: number; lng: number } | null) => void; /** False on a page drawn as its visitors see it: the points are asked for as theirs (no health columns, ends trimmed). */ member?: boolean }) {
   const [payload, setPayload] = useState<PointsPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
-    fetch(`/api/tracks/${trackId}/points`)
+    fetch(`/api/tracks/${trackId}/points${member ? "" : "?view=share"}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Track data failed (${r.status})`))))
       .then((d: PointsPayload) => alive && setPayload(d))
       .catch((e: Error) => alive && setError(e.message));
     return () => {
       alive = false;
     };
-  }, [trackId]);
+  }, [trackId, member]);
 
   const series = useMemo(() => {
     if (!payload) return null;
@@ -109,6 +109,8 @@ export function TrackCharts({ trackId, type, onHover }: { trackId: string; type:
 
   if (error) return <p className="text-sm text-red-600">{error}</p>;
   if (!series) return <div className="h-40 bg-surface-alt animate-pulse rounded-theme" />;
+  // A short outing seen from outside the family: all of it is near where it started, which is kept for the family.
+  if (series.xs.length < 2) return <p className="text-muted">The details of this route are shown to the family only.</p>;
 
   return (
     <div className="space-y-3">

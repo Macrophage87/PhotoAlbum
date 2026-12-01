@@ -1230,3 +1230,39 @@ model OriginalCopy {
   storageClass String
   storedAt     DateTime @default(now())
 }
+
+/// A place the album keeps off what visitors are sent, set by an admin on the Admin page ("Hide the area around home
+/// from visitors"): track points and photographs' places inside it reach signed-in members only (src/lib/privacy).
+model PrivatePlace {
+  id          String   @id @default(cuid())
+  /// What the admin calls it ("Home"), shown on the Admin page only.
+  label       String
+  lat         Float
+  lng         Float
+  radiusM     Int      @default(500)
+  createdAt   DateTime @default(now())
+  /// The admin who added it; kept as a plain id so removing that member leaves the place standing.
+  createdById String?
+}
+
+/// How many pages one member opened on one day, and when they last did: all the Admin page's "Members" list shows,
+/// kept apart from `Visit` so that no row says which photograph, trip or collection a named relative looked at
+/// (src/lib/visits/record.ts). Gone with the visits after the retention window, and with the member.
+model MemberVisitDay {
+  userId String
+  day    DateTime @db.Date
+  visits Int      @default(0)
+  last   DateTime
+
+  @@id([userId, day])
+  @@index([day])
+}
+
+/// A member's request to be removed from the album, made on Your account, with what they want done with what they
+/// added: kept in the album for the family, or removed. Carried out by an admin from the Admin page; gone with the
+/// member (src/lib/account/leave.ts).
+model LeaveRequest {
+  userId      String   @id
+  keepUploads Boolean
+  createdAt   DateTime @default(now())
+}

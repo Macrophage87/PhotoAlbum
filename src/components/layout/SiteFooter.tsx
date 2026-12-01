@@ -11,6 +11,10 @@ export function SiteFooter() {
         <Link href="/note" prefetch={false} className="underline underline-offset-2 hover:text-text" data-testid="footer-note">
           Send the family a note
         </Link>
+        {/* Open to anybody, signed in or not: a visitor on a shared link reads what the album does with what they see and send. */}
+        <Link href="/privacy" prefetch={false} className="underline underline-offset-2 hover:text-text" data-testid="footer-privacy">
+          Privacy
+        </Link>
       </div>
     </footer>
   );

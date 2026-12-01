@@ -21,9 +21,11 @@ const ctx = <T extends Record<string, string>>(p: T) => ({ params: Promise.resol
 const req = (path: string) => new Request(`https://album.example${path}`);
 
 async function track(tripId: string, uploaderId: string, name: string) {
-  const { blob, startTime, endTime } = encodePoints([{ t: at(0).getTime(), lat: 44.3, lng: -68.2 }, { t: at(30).getTime(), lat: 44.31, lng: -68.21 }]);
+  // Six points a quarter of a kilometre or so apart: a visitor is sent the four that are not at either end.
+  const pts = Array.from({ length: 6 }, (_, i) => ({ t: at(i * 6).getTime(), lat: 44.3 + i * 0.002, lng: -68.2 - i * 0.002 }));
+  const { blob, startTime, endTime } = encodePoints(pts);
   return db.track.create({
-    data: { tripId, uploaderId, source: "GPX", name, startTime, endTime, pointCount: 2, minLat: 44.3, maxLat: 44.31, minLng: -68.21, maxLng: -68.2, simplified: [[44.3, -68.2], [44.31, -68.21]], pointsBlob: new Uint8Array(blob) },
+    data: { tripId, uploaderId, source: "GPX", name, startTime, endTime, pointCount: 6, minLat: 44.3, maxLat: 44.31, minLng: -68.21, maxLng: -68.2, simplified: pts.map((p) => [p.lat, p.lng]), pointsBlob: new Uint8Array(blob) },
   });
 }
 
@@ -78,7 +80,8 @@ describe("a shared activity on a private trip", () => {
 
     const points = await trackPoints(req(`/api/tracks/${walkTrack}/points`), ctx({ id: walkTrack }));
     expect(points.status).toBe(200);
-    expect((await points.json()).points.lat).toHaveLength(2);
+    // The first and last couple of hundred metres stay with the family.
+    expect((await points.json()).points.lat).toHaveLength(4);
     // A link can be withdrawn, so what it opened is not cached.
     expect(points.headers.get("Cache-Control")).toBe("private, no-store");
 

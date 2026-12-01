@@ -35,6 +35,10 @@ import { OrphanFoldersAdmin } from "@/components/admin/OrphanFoldersAdmin";
 import { StorageIdentityNotice } from "@/components/admin/StorageIdentityNotice";
 import { HEARTBEAT_STALE_MS, installIdentity, rebindBlockedUntil, utcStamp } from "@/lib/storage/identity";
 import { QUARANTINE_KEEP_MS, quarantineContents } from "@/lib/storage/sweep";
+import { PrivatePlacesAdmin } from "@/components/admin/PrivatePlacesAdmin";
+import { listPrivatePlaces } from "@/lib/privacy/manage";
+import { LeaveRequestsAdmin } from "@/components/admin/LeaveRequestsAdmin";
+import { leaveRequests } from "@/lib/account/leave";
 
 export const metadata = { title: "Admin" };
 
@@ -109,6 +113,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   const nameCheckBy = nameCheck?.nameCheckSetById ? members.find((m) => m.id === nameCheck.nameCheckSetById) : null;
   const unavailable = await db.photo.findMany({ where: { kind: "EXTERNAL_VIDEO", externalStatus: "UNAVAILABLE" }, orderBy: { externalCheckedAt: "desc" }, select: { id: true, title: true, externalUrl: true, externalCheckedAt: true } });
 
+  const leaving = await leaveRequests();
   return (
     <AppShell viewer={viewer}>
       <Container className="py-10 max-w-4xl space-y-10">
@@ -146,6 +151,18 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
 
         <section id="visitors" className="scroll-mt-4">
           <VisitorStats stats={visits} enabled={env().VISITOR_STATS_ENABLED} retentionDays={env().VISITOR_STATS_RETENTION_DAYS} />
+        </section>
+
+        {leaving.length > 0 && (
+          <section id="leaving" className="scroll-mt-4">
+            <h2 className="font-display text-xl font-semibold mb-3">Requests to leave</h2>
+            <LeaveRequestsAdmin requests={leaving} />
+          </section>
+        )}
+
+        <section id="private-places" className="scroll-mt-4">
+          <h2 className="font-display text-xl font-semibold mb-1">Hide the area around home from visitors</h2>
+          <PrivatePlacesAdmin places={await listPrivatePlaces()} />
         </section>
 
         <section>

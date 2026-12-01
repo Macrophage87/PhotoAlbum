@@ -11,6 +11,7 @@ import { idsInLocalYear, idsMatching, intersectIds } from "@/lib/photos/page";
 import { idsWithPerson, peopleInPhotos, type FilterPerson } from "@/lib/people/in-photos";
 import { timelineIds } from "@/lib/timeline/queries";
 import { uploaderLabel } from "@/components/photos/toGrid";
+import { placesForViewer } from "@/lib/privacy/places";
 
 /** One picture of a slideshow, with only the words this viewer may read. */
 export type Slide = {
@@ -72,9 +73,10 @@ export async function tripSlides(tripId: string, member: boolean, filter: Galler
       ...(restrict ? { id: { in: restrict } } : {}),
     },
     orderBy: [{ takenAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }, { id: "asc" }],
-    select: { id: true, imageVersion: true, width: true, height: true, title: true, membersTitle: true, caption: true, takenAt: true, tzOffsetMin: true, placeName: true, trip: { select: { timezone: true } } },
+    select: { id: true, imageVersion: true, width: true, height: true, title: true, membersTitle: true, caption: true, takenAt: true, tzOffsetMin: true, placeName: true, lat: true, lng: true, trip: { select: { timezone: true } } },
   });
-  return photos.map((p) => toSlide(p, member));
+  // A visitor's slide does not name a place inside a private place (lib/privacy).
+  return (await placesForViewer(photos, member)).map((p) => toSlide(p, member));
 }
 
 /**
@@ -91,10 +93,11 @@ export async function collectionSlides(collection: { id: string; arrangedAt: Dat
   const keep = lists.length ? new Set(intersectIds(lists)) : null;
   if (keep && keep.size === 0) return [];
   const items = await listCollectionItems(collection.id, { order: collection.arrangedAt ? "arranged" : "oldest" });
-  return items
+  const shown = items
     .filter((p) => p.status === "READY" && ((p.kind === "PHOTO" && p.width !== null) || (clips && p.kind === "VIDEO" && !p.externalId)))
-    .filter((p) => (!keep || keep.has(p.id)) && (!filter.uploaderId || p.uploaderId === filter.uploaderId))
-    .map((p) => toSlide(p, member));
+    .filter((p) => (!keep || keep.has(p.id)) && (!filter.uploaderId || p.uploaderId === filter.uploaderId));
+  // A visitor's slide does not name a place inside a private place (lib/privacy).
+  return (await placesForViewer(shown, member)).map((p) => toSlide(p, member));
 }
 
 /** The most a search of the whole album puts in one slideshow: an evening's worth and more, and a phone can hold it. */

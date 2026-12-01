@@ -7,6 +7,7 @@ import { toGridPhoto } from "@/components/photos/toGrid";
 import { ButtonLink, Card } from "@/components/ui";
 import { dateColumnToDay } from "@/lib/time/local-day";
 import { ShowAnother } from "@/components/photos/ShowAnother";
+import { placesForViewer } from "@/lib/privacy/places";
 
 export const metadata = { title: "Overview" };
 
@@ -51,7 +52,7 @@ export default async function TripOverviewPage({ params }: PageProps<"/trips/[sl
             </Link>
           </div>
         </div>
-        <PhotoGrid photos={sample.map((p) => toGridPhoto(p, null, viewer.user))} emptyMessage={editable ? "No photos yet. Upload some to get started." : "No photos yet."} />
+        <PhotoGrid photos={(await placesForViewer(sample, editable)).map((p) => toGridPhoto(p, null, viewer.user))} emptyMessage={editable ? "No photos yet. Upload some to get started." : "No photos yet."} />
       </section>
     </div>
   );

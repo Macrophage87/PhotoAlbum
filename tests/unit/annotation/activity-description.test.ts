@@ -26,7 +26,9 @@ describe("what the helper is told about an outing", () => {
     expect(text).toContain("distance 4.93 mi");
     expect(text).toContain("moving for 49m 55s");
     expect(text).toContain("387 ft of climbing");
-    expect(text).toContain("average heart rate 136");
+    // The rider's heart rate is theirs: it is never sent to the helper.
+    expect(text).not.toMatch(/heart/i);
+    expect(text).not.toContain("136");
   });
 
   it("passes on what the family already wrote, and asks for the names it is given", () => {

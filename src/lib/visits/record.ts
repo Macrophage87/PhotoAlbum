@@ -176,12 +176,22 @@ export async function recordVisit(note: VisitNote): Promise<{ recorded: false; w
   });
   if (recently) return { recorded: false, why: "already counted" };
 
+  // A member's visit is written down as a visit like anybody's, without their name on it: which photograph or trip a
+  // named relative looked at is not a thing this album keeps. All the Admin page shows of them (how many pages, and
+  // when last) is counted on its own, a day at a time.
+  if (note.userId) {
+    const day = new Date(`${at.toISOString().slice(0, 10)}T00:00:00Z`);
+    await db.memberVisitDay.upsert({
+      where: { userId_day: { userId: note.userId, day } },
+      create: { userId: note.userId, day, visits: 1, last: at },
+      update: { visits: { increment: 1 }, last: at },
+    });
+  }
   await db.visit.create({
     data: {
       at,
       kind,
       visitorHash: hash,
-      userId: note.userId,
       section: target.section,
       tripId: target.tripId ?? null,
       collectionId: target.collectionId ?? null,
@@ -211,6 +221,7 @@ export async function purgeVisits(now = new Date()): Promise<{ visits: number; s
   const days = env().VISITOR_STATS_RETENTION_DAYS;
   const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
   const visits = await db.visit.deleteMany({ where: { at: { lt: cutoff } } });
+  await db.memberVisitDay.deleteMany({ where: { last: { lt: cutoff } } });
   const salts = await db.visitSalt.deleteMany({ where: { createdAt: { lt: cutoff } } });
   for (const day of saltCache.keys()) if (day < dayKey(cutoff)) saltCache.delete(day);
   return { visits: visits.count, salts: salts.count };

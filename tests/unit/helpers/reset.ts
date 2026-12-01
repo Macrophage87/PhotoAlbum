@@ -3,10 +3,13 @@ import { db } from "@/lib/db";
 /** Empty every table in dependency order so tests can start from nothing. */
 export async function resetTestDb(): Promise<void> {
   await db.visitorNote.deleteMany();
+  await db.privatePlace.deleteMany();
+  await db.leaveRequest.deleteMany();
   await db.song.deleteMany();
   await db.forgetLeftover.deleteMany();
   await db.forgottenName.deleteMany();
   await db.visit.deleteMany();
+  await db.memberVisitDay.deleteMany();
   await db.visitSalt.deleteMany();
   await db.mediaSimilarity.deleteMany();
   await db.animalDetection.deleteMany();

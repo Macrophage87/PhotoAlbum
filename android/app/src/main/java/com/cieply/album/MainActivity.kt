@@ -1003,6 +1003,8 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onSignOut: () -> Unit
 
                 SectionTitle("Account")
                 Line("Phones signed in", "See them, and sign one out.", icon = AlbumIcons.Person, onClick = onPhones)
+                // The album's privacy page, which opens without signing in: who can see what, and what leaves the album.
+                Line("Privacy", "Who can see your photos, and what leaves the album.", onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(api.address("/privacy")))) })
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onSignOut) { Text("Sign out of this phone") }
 
                 SectionTitle("Advanced")

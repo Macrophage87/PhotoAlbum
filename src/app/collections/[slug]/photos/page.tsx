@@ -8,6 +8,7 @@ import { YouTubeAddForm } from "@/components/videos/YouTubeAddForm";
 import { ButtonLink } from "@/components/ui";
 import { collectionSortChoice, SORT_COOKIES, type CollectionSort } from "@/lib/sort-choice";
 import { SortToggle } from "@/components/ui/SortToggle";
+import { placesForViewer } from "@/lib/privacy/places";
 
 export const metadata = { title: "Photos" };
 
@@ -20,7 +21,8 @@ export default async function CollectionPhotosPage({ params, searchParams }: Pag
   const arranged = Boolean(collection.arrangedAt);
   const sort = await collectionSortChoice(sp, arranged, editable);
   const items = await listCollectionItems(collection.id, { viewerId: viewer.kind === "user" ? viewer.user.id : null, order: sort });
-  const shown = editable ? items : items.filter((i) => i.status === "READY");
+  // Anybody outside the family is not told where a photograph inside a private place was taken (lib/privacy).
+  const shown = editable ? items : await placesForViewer(items.filter((i) => i.status === "READY"), false);
   const favourites = await photoFavourites(shown.map((p) => p.id), viewer);
   return (
     <div className="space-y-4">

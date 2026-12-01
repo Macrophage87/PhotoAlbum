@@ -27,3 +27,12 @@ export function shareableActivityUrl(activity: { shareToken: string | null }, ap
 export function facebookShareUrl(url: string): string {
   return `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`;
 }
+
+/** Whether an address is one of the album's secret links (a trip's, a collection's or an activity's), whose token is all that guards it. */
+export function isSecretLink(url: string): boolean {
+  try {
+    return /^\/share\//.test(new URL(url, "https://album.invalid").pathname);
+  } catch {
+    return false;
+  }
+}
