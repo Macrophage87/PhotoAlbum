@@ -199,9 +199,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: bash -n and shellcheck
         run: |
-          for f in deploy/*.sh scripts/*.sh; do bash -n "$f"; done
+          for f in deploy/*.sh deploy/tests/*.sh scripts/*.sh; do bash -n "$f"; done
           shellcheck --version | head -n 2
           shellcheck -x --severity=warning deploy/*.sh scripts/entrypoint.sh
+      - name: deploy/update.sh against a pretend server (failed build, failed migration, rollback, good deploy)
+        run: bash deploy/tests/update-sh.test.sh
       - name: docker compose config
         run: |
           touch .env

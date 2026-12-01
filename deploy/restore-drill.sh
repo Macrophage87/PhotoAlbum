@@ -88,7 +88,7 @@ done <<< "$RESTORED"
 if [ -n "$LIVE" ]; then
   while IFS='|' read -r table n; do
     [ -n "$table" ] || continue
-    if ! echo "$RESTORED" | grep -q "^$table|"; then fail "table $table is in the running album but not in the dump"; fi
+    if ! grep -q "^$table|" <<< "$RESTORED"; then fail "table $table is in the running album but not in the dump"; fi
     if [ "$table" = Photo ] && [ "$n" -gt 0 ] && [ "$(echo "$RESTORED" | awk -F'|' '$1 == "Photo" {print $2}')" = 0 ]; then
       fail "the dump has no photos, the running album has $n"
     fi

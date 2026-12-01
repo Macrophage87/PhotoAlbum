@@ -83,7 +83,7 @@ if [ -z "$STATES" ]; then
   say FAIL containers "docker compose ps shows nothing running in $APP_DIR"
 else
   BAD=$(echo "$STATES" | awk '$2 != "running" || $3 == "unhealthy" {printf "%s is %s %s; ", $1, $2, $3}')
-  if ! echo "$STATES" | grep -q '^app running'; then BAD="app is not running; $BAD"; fi
+  if ! grep -q '^app running' <<< "$STATES"; then BAD="app is not running; $BAD"; fi
   if [ -n "$BAD" ]; then say FAIL containers "$BAD"; else say OK containers "$(echo "$STATES" | awk '{print $1}' | paste -sd' ')"; fi
 fi
 

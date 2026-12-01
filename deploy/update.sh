@@ -187,7 +187,7 @@ SQL
   echo "!! made a new FORGET_KEY in $APP_DIR/.env. Back it up now, somewhere other than $BACKUP_DIR (the database dumps do not contain it)." >&2
 fi
 # The name Compose gives this instance (the folder's, lower case): its images are <project>-app and <project>-ml.
-PROJECT=$(as_root docker compose config 2>/dev/null | sed -n 's/^name: *//p' | head -n 1) || PROJECT=
+PROJECT=$(as_root docker compose config 2>/dev/null | sed -n 's/^name: *//p') || PROJECT=
 if [ -z "$PROJECT" ]; then
   as_owner git reset -q --hard "$PREVIOUS_COMMIT"
   echo "!! docker compose could not read this instance's compose file (an older Docker Compose, before 2.20, does not" >&2
@@ -198,7 +198,7 @@ image_of() { echo "$PROJECT-$1:$2"; }
 have_image() { as_root docker image inspect "$1" >/dev/null 2>&1; }
 # The services that are built here: app (the worker runs the same image) and, with the ml profile, ml.
 BUILT=(app)
-if as_root docker compose config --services 2>/dev/null | grep -qx ml; then BUILT+=(ml); fi
+if grep -qx ml <<< "$(as_root docker compose config --services 2>/dev/null)"; then BUILT+=(ml); fi
 
 # Puts the checkout back where it was, for a deploy that stops before anything ran. A commit from before images were
 # named per instance would name the shared one again, so its compose file is not put back.
@@ -219,7 +219,8 @@ fi
 
 RUNNING=
 DUMP="(none: the album was not running)"
-if as_root docker compose ps --status running --services 2>/dev/null | grep -qx db; then RUNNING=1; fi
+# Read whole before grep looks at it: under pipefail, grep -q leaving early can fail the pipeline it ends.
+if grep -qx db <<< "$(as_root docker compose ps --status running --services 2>/dev/null)"; then RUNNING=1; fi
 
 # 5. restore point, taken now so it holds everything up to the moment the database changes
 if [ -n "$RUNNING" ]; then
@@ -276,7 +277,7 @@ if [ -n "$RUNNING" ]; then
   done
   if [ -n "$STOP_FIRST" ]; then
     as_root docker compose stop app
-    if as_root docker compose config --services 2>/dev/null | grep -qx worker; then as_root docker compose stop worker; fi
+    if grep -qx worker <<< "$(as_root docker compose config --services 2>/dev/null)"; then as_root docker compose stop worker; fi
   fi
   echo "== applying database migrations =="
   if ! as_root env APP_IMAGE_TAG=next docker compose run --rm --no-deps -T --entrypoint ./node_modules/.bin/prisma app migrate deploy; then
