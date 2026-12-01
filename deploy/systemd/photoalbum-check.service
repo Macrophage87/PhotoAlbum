@@ -1,0 +1,12 @@
+# The album's health round (deploy/album-check.sh). Install: docs/MONITORING.md.
+# Settings, including APP_DIR and CHECK_PING_URL, are in /etc/photoalbum-check.env.
+[Unit]
+Description=Family Album health check
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# A copy outside the checkout, owned by root, so a deploy cannot change what root runs here.
+ExecStart=/usr/local/sbin/photoalbum-check
+TimeoutStartSec=5min

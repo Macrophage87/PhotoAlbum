@@ -1,0 +1,13 @@
+# /etc/logrotate.d/photoalbum: the logs the album's cron jobs append to (docs/MONITORING.md). Weekly, eight kept,
+# compressed; copytruncate because cron reopens the file on every run anyway.
+/var/log/photoalbum-safety-copy.log /var/log/photoalbum-backup.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    su root root
+    create 0600 root root
+}
