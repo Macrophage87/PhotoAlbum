@@ -1,0 +1,12 @@
+# Every 15 minutes, and 5 minutes after boot. Install: docs/MONITORING.md.
+[Unit]
+Description=Run the Family Album health check every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

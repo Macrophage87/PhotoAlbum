@@ -151,7 +151,8 @@ upload key can be replaced through Play Console; it is still a secret and is nev
 ## Automatic delivery
 
 `.github/workflows/android-release.yml` builds a signed bundle and puts it on Play's internal testing track on
-every merge to `main` that touches `android/`. It needs, once:
+every merge to `main` that touches `android/`, once CI has passed for that commit and the live site's deploy has
+finished (so the app never reaches the phones before the server it talks to). It needs, once:
 
 1. The first bundle uploaded by hand in Play Console (the API cannot create an app or its first release).
 2. A Google Cloud service account with the "Google Play Android Developer API" enabled, and a JSON key for it.
@@ -159,4 +160,7 @@ every merge to `main` that touches `android/`. It needs, once:
 4. Four repository secrets: `PLAY_SERVICE_ACCOUNT_JSON`, `ANDROID_UPLOAD_KEYSTORE_BASE64`
    (`base64 -w0` of the keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD` and `ALBUM_URL`.
 
-Without the secrets the workflow skips and stays green. Version numbers come from the run number, so they only go up.
+Without the secrets the workflow skips and stays green. The version number is the minutes from 2020-01-01 to the
+commit, so it only goes up with each later commit on `main`, survives renaming the workflow or moving the repository,
+and is far above the numbers used before (100 plus the run number). To release `main`'s tip by hand, use **Run
+workflow** on "Android release"; it checks CI passed for that commit first.

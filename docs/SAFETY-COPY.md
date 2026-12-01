@@ -2,7 +2,12 @@
 
 Every night the album's server sends a copy of every photo, clip and scan, and a dump of the database, to Amazon S3
 Glacier Deep Archive in another AWS region. Nothing changes for anyone using the album: the server keeps working
-exactly as before, and the copy sits there for the day the server, its disk or the account is lost.
+exactly as before, and the copy sits there for the day the server or its disk is lost, or someone deletes too much.
+
+**It does not survive losing the AWS account.** The copy, the server and (with storage Option 2) the originals bucket
+are all in the same account. An account that is closed, suspended over an unpaid card, or taken over by someone with
+the root login takes every one of them at once: Object Lock does not outlive the account, and an admin may lift a
+GOVERNANCE lock. [SECOND-COPY.md](SECOND-COPY.md) says how to keep one more copy outside it; do that too.
 
 What is in the repository:
 
@@ -41,7 +46,9 @@ comes from Option 2's own policy on the same instance role. A restore puts those
 where the album finds them under either storage driver. Each original copied this way costs about $0.03 per GB once
 (moving it between regions, plus Glacier Instant Retrieval's read fee), on top of the costs below.
 
-What is **not** in it: `.env`, and with it `FORGET_KEY`. Keep those where DEPLOY.md says, apart from the album.
+What is **not** in it unless you set it up: `.env` (with `FORGET_KEY`, the mail password and the other keys), the nginx
+site, the cron entries and this job's own settings. Step 8 below adds them, encrypted to keys held by family members;
+without it, keep them where DEPLOY.md says, apart from the album.
 
 ## What it costs
 
@@ -102,10 +109,14 @@ SAFETY_COPY_REGION=us-west-2
 EOF
 ```
 
-**5. Run it once by hand** and watch it (the first run sends the whole library):
+**5. Install the scripts and run it once by hand** and watch it (the first run sends the whole library). Root runs a
+copy kept outside the checkout, so a change merged to the repository does not run as root on the server until you
+have read it and installed it ([MONITORING.md](MONITORING.md), "Updating the installed scripts"):
 
 ```bash
-sudo /cieply/sites/cieply.com/PhotoAlbum-live/deploy/safety-copy.sh
+sudo install -d -m 755 /usr/local/lib/photoalbum
+sudo install -m 755 /cieply/sites/cieply.com/PhotoAlbum-live/deploy/{safety-copy.sh,server-bundle.sh,album-check.sh} /usr/local/lib/photoalbum/
+sudo /usr/local/lib/photoalbum/safety-copy.sh
 ```
 
 It ends with `== … done ==`. If AWS refuses it, the instance has no role yet or is not using it: check step 2 or 3.
@@ -113,11 +124,37 @@ It ends with `== … done ==`. If AWS refuses it, the instance has no role yet o
 **6. Run it every night:**
 
 ```bash
-echo '15 4 * * * root /cieply/sites/cieply.com/PhotoAlbum-live/deploy/safety-copy.sh >> /var/log/photoalbum-safety-copy.log 2>&1' \
-  | sudo tee /etc/cron.d/photoalbum-safety-copy
+echo '15 4 * * * root /usr/local/lib/photoalbum/safety-copy.sh >> /var/log/photoalbum-safety-copy.log 2>&1' | sudo tee /etc/cron.d/photoalbum-safety-copy
+sudo install -m 644 /cieply/sites/cieply.com/PhotoAlbum-live/deploy/logrotate/photoalbum /etc/logrotate.d/photoalbum
 ```
 
 4:15 is after the local backup of DEPLOY.md §9. Only the live instance needs a copy; staging's data is a rehearsal.
+The logrotate file keeps eight weeks of the log, compressed.
+
+**7. Be told when it stops.** Make a free check at [healthchecks.io](https://healthchecks.io) (Period 1 day, Grace
+6 hours, email to you and to a second family member), and put its address in the config:
+
+```bash
+echo 'SAFETY_COPY_PING_URL=https://hc-ping.com/your-check-uuid' | sudo tee -a /etc/photoalbum-safety-copy.env
+```
+
+The job reports its start, every failure at once (with healthchecks.io), and success at the end; a night that never
+reports is emailed about after the grace time. Until the address is set, the copy is still made but every run ends as
+failed and says why (`SAFETY_COPY_PING_URL=none` opts out, which is not advised).
+
+**8. Put the server's own files in it too** (recommended). Each person who should be able to rebuild the album makes a
+GPG key on their own computer (`gpg --quick-gen-key "Name <email>"`, then `gpg --armor --export email > name.asc`)
+and sends you the `.asc` file; the private half never leaves them. On the server:
+
+```bash
+cat stephen.asc cousin.asc | sudo tee /etc/photoalbum-bundle-recipients.asc > /dev/null
+echo 'SAFETY_COPY_BUNDLE_RECIPIENTS=/etc/photoalbum-bundle-recipients.asc' | sudo tee -a /etc/photoalbum-safety-copy.env
+```
+
+Every night [`deploy/server-bundle.sh`](../deploy/server-bundle.sh) packs both instances' `.env` and compose overrides,
+`/etc/photoalbum-*`, the cron, logrotate, sudoers and systemd files, the nginx sites and certbot's renewal settings,
+encrypts them to those keys, and the job puts them in `<prefix>/server-bundle/`. Opening one:
+`gpg -d server-bundle-DATE.tar.gz.gpg | tar -xzf -` ([IF-STEPHEN-IS-UNAVAILABLE.md](IF-STEPHEN-IS-UNAVAILABLE.md)).
 
 ## Checking on it
 
@@ -126,10 +163,8 @@ sudo tail -n 20 /var/log/photoalbum-safety-copy.log
 aws s3 cp s3://the-bucket/PhotoAlbum-live/last-success.json - --region us-west-2
 ```
 
-`last-success.json` says when the last run finished and how many files and bytes it covered. To be told when the
-job stops, set `SAFETY_COPY_PING_URL` in the config file to a dead-man's-switch check (healthchecks.io, Cronitor,
-or an UptimeRobot heartbeat): the job fetches it after every run that went through, and the service emails you
-when a night is missed.
+`last-success.json` says when the last run finished and how many files and bytes it covered. The health check
+([MONITORING.md](MONITORING.md)) also fails when it is more than 30 hours old.
 
 If the log says the media shrank: look at whether the drive is mounted and the album looks right. If a lot really
 was deleted, run once with `SAFETY_COPY_SHRINK_LIMIT=100` in front of the command.
@@ -147,14 +182,23 @@ deploy/safety-copy-restore.sh status               # until "still waiting: 0"
 deploy/safety-copy-restore.sh download /restore    # media into /restore/media, the newest dump beside it
 ```
 
-Then follow DEPLOY.md §9, "To restore on a new server", with the dump from `/restore` and the media folder in place
-of the tar file:
+Check what came back before using it (a few minutes; [RESTORE-DRILL.md](RESTORE-DRILL.md)):
 
 ```bash
-docker run --rm -v photoalbum_photos:/data -v /restore/media:/restore:ro alpine cp -a /restore/. /data/
+deploy/restore-drill.sh /restore/db-*.sql.gz /restore/media /restore/last-success.json
 ```
 
-and put `.env` back, with its `FORGET_KEY`, from wherever you keep it.
+Then follow DEPLOY.md §9, "To restore on a new server", with the dump from `/restore`. Put `.env` back first, with its
+`FORGET_KEY` (from the server bundle, step 8, or wherever you keep it). The photos go into the new checkout's own
+photos volume, owned by the album's user (uid 1000), with the volume asked of Docker rather than typed:
+
+```bash
+cd /cieply/sites/cieply.com/PhotoAlbum-live && docker compose create
+sudo env APP_DIR="$PWD" deploy/safety-copy-restore.sh put-back /restore
+```
+
+`download` already gives the files to uid 1000; copying by hand with `cp -a` from a download made by an older copy of
+the script would leave them root's, and every upload after the restore would fail: `put-back` sets the owner again.
 
 ### Going back further than last night
 

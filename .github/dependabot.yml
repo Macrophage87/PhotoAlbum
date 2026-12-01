@@ -1,0 +1,51 @@
+# Weekly pull requests for updates, grouped so each ecosystem is one pull request a week rather than dozens. Each one
+# runs CI like any change; security fixes come at once, outside the weekly round. Merge them on a quiet day, and
+# never more than one ecosystem at a time, so a bad update is easy to find.
+version: 2
+updates:
+  # The workflows' actions are pinned to commits (a moved tag cannot change what runs with the deploy key or the
+  # signing key); this proposes the new commit with its version in the comment.
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/setup-node-deps"]
+    schedule: { interval: weekly, day: monday }
+    groups:
+      actions: { patterns: ["*"] }
+
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups:
+      # Minor and patch updates together; a major version (Next, Prisma, React) comes alone, as it usually needs work.
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gradle
+    directory: /android
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups:
+      android-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /ml
+    schedule: { interval: weekly, day: monday }
+    groups:
+      ml-python:
+        patterns: ["*"]
+
+  # The base images, pinned by digest in the Dockerfiles and the compose file.
+  - package-ecosystem: docker
+    directories: ["/", "/ml"]
+    schedule: { interval: weekly, day: monday }
+    groups:
+      base-images: { patterns: ["*"] }
+
+  - package-ecosystem: docker-compose
+    directories: ["/"]
+    schedule: { interval: weekly, day: monday }
+    # pgvector's next major is a new Postgres, which needs a dump and restore, not a pull request.
+    ignore:
+      - dependency-name: pgvector/pgvector
+        update-types: [version-update:semver-major]

@@ -1,0 +1,64 @@
+name: Is the album up?
+
+# Every 30 minutes, from GitHub's side of the internet: the album answers at its public address, says it is ready
+# (worker, queue, disk), and its certificate has two weeks or more left. A failed run is GitHub's "Run failed" email,
+# which goes to whoever last changed the `cron:` line below (docs/MONITORING.md). This complements the check on the
+# server (deploy/album-check.sh), which sees what is invisible from outside: the safety copy, mail, the disk itself.
+#
+# GitHub turns scheduled workflows off after 60 days without a commit to the repository, and says so by email; turn
+# it back on under Actions → "Is the album up?" → Enable workflow. GitHub may also start a scheduled run late.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: uptime
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ALBUM_URL: ${{ vars.LIVE_URL || 'https://cieply.com' }}
+      CERT_MIN_DAYS: "14"
+    steps:
+      - name: The album answers
+        run: |
+          for i in 1 2 3; do
+            CODE=$(curl -s -m 20 -o /dev/null -w '%{http_code}' "$ALBUM_URL/api/health") || CODE=none
+            if [ "$CODE" = 200 ]; then echo "$ALBUM_URL answers"; exit 0; fi
+            sleep 20
+          done
+          echo "::error::$ALBUM_URL/api/health answered $CODE three times in a row: the album is down for the family."
+          exit 1
+      - name: The album says it is ready
+        if: always()
+        run: |
+          BODY=$(curl -s -m 20 -w '\n%{http_code}' "$ALBUM_URL/api/health?ready=1") || BODY=$'\nnone'
+          CODE=${BODY##*$'\n'}
+          BODY=${BODY%$'\n'*}
+          echo "$CODE $BODY"
+          case "$BODY" in
+            *'"checks"'*) ;;
+            *) echo "This version of the album gives no readiness answer yet; nothing more to check."; exit 0 ;;
+          esac
+          if [ "$CODE" != 200 ]; then
+            echo "::error::The album is up but not well ($CODE): $BODY. On the server: sudo /usr/local/lib/photoalbum/album-check.sh"
+            exit 1
+          fi
+      - name: The certificate has time left
+        if: always()
+        run: |
+          HOST=$(echo "$ALBUM_URL" | sed -n 's#^https://\([^/:]*\).*#\1#p')
+          END=$(echo | openssl s_client -connect "$HOST:443" -servername "$HOST" 2>/dev/null | openssl x509 -noout -enddate | cut -d= -f2)
+          if [ -z "$END" ]; then echo "::error::Could not read the certificate of $HOST."; exit 1; fi
+          DAYS=$(( ($(date -d "$END" +%s) - $(date +%s)) / 86400 ))
+          echo "$HOST's certificate runs out in $DAYS days ($END)"
+          if [ "$DAYS" -lt "$CERT_MIN_DAYS" ]; then
+            echo "::error::$HOST's certificate runs out in $DAYS days, and certbot should have renewed it at 30. On the server: sudo certbot renew --dry-run (docs/MONITORING.md)."
+            exit 1
+          fi
