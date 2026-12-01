@@ -33,6 +33,7 @@ export async function resetTestDb(): Promise<void> {
   await db.deviceToken.deleteMany();
   await db.phoneLink.deleteMany();
   await db.magicLinkToken.deleteMany();
+  await db.signInCodeFailure.deleteMany();
   await db.invite.deleteMany();
   await db.user.deleteMany();
 }

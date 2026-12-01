@@ -97,15 +97,62 @@ describe("the sign-in code", () => {
       const req = await ask("gran@example.com", requestId, now);
       for (let i = 0; i < MAX_CODE_ATTEMPTS; i++) {
         const res = await verifySignInCode(requestId, wrong(req.code!), deps(now));
-        if (!res.ok && res.reason === "locked" && tries >= MAX_DAILY_CODE_FAILURES) {
+        tries++;
+        if (!res.ok && res.reason === "lockedToday") {
           locked = true;
           break;
         }
-        tries++;
+        if (!res.ok && res.reason === "locked") break;
       }
     }
     expect(locked).toBe(true);
-    expect(tries).toBeLessThanOrEqual(MAX_DAILY_CODE_FAILURES);
+    expect(tries).toBe(MAX_DAILY_CODE_FAILURES);
+  });
+
+  it("caps wrong tries for an address over a day when one browser keeps asking for fresh links", async () => {
+    const requestId = generateToken();
+    let tries = 0;
+    let last: Awaited<ReturnType<typeof verifySignInCode>> | undefined;
+    for (let round = 0; round < 12; round++) {
+      const now = new Date(T0.getTime() + round * 16 * 60 * 1000);
+      const req = await ask("gran@example.com", requestId, now);
+      for (let i = 0; i < MAX_CODE_ATTEMPTS; i++) {
+        last = await verifySignInCode(requestId, wrong(req.code!), deps(now));
+        if (!last.ok && last.reason !== "wrong") break;
+        tries++;
+      }
+    }
+    expect(tries).toBeLessThan(MAX_DAILY_CODE_FAILURES);
+    expect(last).toEqual({ ok: false, reason: "lockedToday" });
+    // Even the right code is refused for the rest of the day, while the link still works; the next day codes work again.
+    const late = new Date(T0.getTime() + 12 * 16 * 60 * 1000);
+    const req = await ask("gran@example.com", requestId, late);
+    expect(await verifySignInCode(requestId, req.code, deps(late))).toEqual({ ok: false, reason: "lockedToday" });
+    const tomorrow = new Date("2026-01-02T09:00:00Z");
+    const fresh = await ask("gran@example.com", requestId, tomorrow);
+    expect(await verifySignInCode(requestId, fresh.code, deps(tomorrow))).toMatchObject({ ok: true, email: "gran@example.com" });
+    expect((await verifyMagicLink(req.token, deps(late))).ok).toBe(true);
+  });
+
+  it("compares at most the allowed number of guesses when many arrive at once", async () => {
+    const requestId = generateToken();
+    const req = await ask("gran@example.com", requestId);
+    const guesses = Array.from({ length: 30 }, () => verifySignInCode(requestId, wrong(req.code!), deps()));
+    const results = await Promise.all(guesses);
+    expect(results.filter((r) => !r.ok && r.reason === "wrong").length).toBe(MAX_CODE_ATTEMPTS - 1);
+    expect(results.every((r) => !r.ok && (r.reason === "wrong" || r.reason === "locked"))).toBe(true);
+    const row = await db.magicLinkToken.findFirstOrThrow({ where: { email: "gran@example.com" } });
+    expect(row.codeAttempts).toBe(MAX_CODE_ATTEMPTS);
+    const day = await db.signInCodeFailure.findFirstOrThrow({ where: { email: "gran@example.com" } });
+    expect(day.count).toBe(MAX_CODE_ATTEMPTS);
+  });
+
+  it("still lets somebody who mistypes a couple of times in", async () => {
+    const requestId = generateToken();
+    const req = await ask("gran@example.com", requestId);
+    expect(await verifySignInCode(requestId, wrong(req.code!), deps())).toEqual({ ok: false, reason: "wrong" });
+    expect(await verifySignInCode(requestId, "12", deps())).toEqual({ ok: false, reason: "wrong" });
+    expect(await verifySignInCode(requestId, req.code, deps())).toMatchObject({ ok: true, email: "gran@example.com" });
   });
 
   it("treats a stranger's address exactly like a member's wrong code", async () => {

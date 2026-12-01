@@ -26,12 +26,18 @@ export async function signOutMyBrowser(fd: FormData): Promise<void> {
   revalidatePath("/account");
 }
 
-/** Sign one of my phones out, and with `browser=1` the album's website in that phone's browser too. */
+/**
+ * Sign one of my phones out, and with `browser=1` the album's website in that phone's browser too (or, when the
+ * album cannot tell which browser that is, every browser but this one). The account page then says which it was.
+ */
 export async function signOutMyPhone(fd: FormData): Promise<void> {
   const user = await requireUserOrThrow();
   const id = fd.get("id");
-  if (typeof id === "string") await signOutPhoneAndBrowser(db, user.id, id, fd.get("browser") === "1");
-  revalidatePath("/account");
+  if (typeof id !== "string") return;
+  const alsoBrowser = fd.get("browser") === "1";
+  const done = await signOutPhoneAndBrowser(db, user.id, id, alsoBrowser, await currentSessionId());
+  if (!alsoBrowser || !done.phone) return revalidatePath("/account");
+  redirect(`/account?lost=${done.everyBrowser ? "all" : "1"}`);
 }
 
 /** Every browser but this one, and every phone. */
@@ -51,9 +57,9 @@ export async function adminSignOutBrowser(userId: string, fd: FormData): Promise
 
 /** The admin signs one of a member's phones out, with the browser on it when `browser=1`. */
 export async function adminSignOutPhone(userId: string, fd: FormData): Promise<void> {
-  await requireAdminOrThrow();
   const id = fd.get("id");
-  if (typeof id === "string") await signOutPhoneAndBrowser(db, userId, id, fd.get("browser") === "1");
+  const admin = await requireAdminOrThrow();
+  if (typeof id === "string") await signOutPhoneAndBrowser(db, userId, id, fd.get("browser") === "1", admin.id === userId ? await currentSessionId() : null);
   revalidatePath("/admin");
 }
 

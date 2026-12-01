@@ -66,18 +66,32 @@ export async function signOutSession(db: Db, userId: string, id: string): Promis
   return count > 0;
 }
 
+/** What signing a lost phone out did: whether there was such a phone, and which browsers went with it. */
+export type LostPhoneResult = {
+  phone: boolean;
+  browsers: number;
+  /** No browser could be told apart as the phone's own, so every browser but `keepSessionId` was signed out. */
+  everyBrowser: boolean;
+};
+
 /**
  * Signs one phone out and, when asked, the browser on that phone too: the browser session that said yes when the
  * phone was connected (it is the phone's own browser, since the app opens it there). A lost phone carries both,
- * and its browser could otherwise connect the app again. Returns whether the phone was signed out.
+ * and its browser could otherwise connect the app again. A phone connected before that was recorded, or whose
+ * browser has signed in afresh since, names no live session: then every browser the member is signed in on is
+ * signed out except `keepSessionId` (the member's own, when they are the one asking), so the phone's browser is
+ * certainly among them, and the result says so.
  */
-export async function signOutPhoneAndBrowser(db: Db, userId: string, id: string, alsoBrowser: boolean): Promise<boolean> {
+export async function signOutPhoneAndBrowser(db: Db, userId: string, id: string, alsoBrowser: boolean, keepSessionId?: string | null): Promise<LostPhoneResult> {
   return db.$transaction(async (tx) => {
     const phone = await tx.deviceToken.findFirst({ where: { id, userId }, select: { sessionId: true } });
-    if (!phone) return false;
+    if (!phone) return { phone: false, browsers: 0, everyBrowser: false };
     await tx.deviceToken.deleteMany({ where: { id, userId } });
-    if (alsoBrowser && phone.sessionId) await tx.session.deleteMany({ where: { id: phone.sessionId, userId } });
-    return true;
+    if (!alsoBrowser) return { phone: true, browsers: 0, everyBrowser: false };
+    const linked = phone.sessionId && phone.sessionId !== keepSessionId ? await tx.session.deleteMany({ where: { id: phone.sessionId, userId } }) : { count: 0 };
+    if (linked.count > 0) return { phone: true, browsers: linked.count, everyBrowser: false };
+    const all = await tx.session.deleteMany({ where: { userId, ...(keepSessionId ? { id: { not: keepSessionId } } : {}) } });
+    return { phone: true, browsers: all.count, everyBrowser: true };
   });
 }
 

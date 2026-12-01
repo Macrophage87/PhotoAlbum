@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { decodePoints, columnarToPoints } from "@/lib/tracks/encode";
 import { NOT_TRASHED } from "@/lib/photos/trash";
-import { planEntries, safeFileName, zipItemOrder, zipItemSelect, zipItemWhere, type ZipEntryPlan } from "@/lib/download/album-zip";
+import { planEntries, safeFileName, zipItemOrder, zipItemSelect, zipItemWhere, type ZipEntryPlan, type ZipExtra } from "@/lib/download/album-zip";
 import type { TrackPoint } from "@/lib/tracks/types";
 
 /**
@@ -41,7 +41,18 @@ export function toGpx(name: string, points: TrackPoint[]): string {
 `;
 }
 
-export type ExportPlan = { files: ZipEntryPlan[]; extras: { name: string; data: Buffer }[] };
+export type ExportPlan = { files: ZipEntryPlan[]; extras: ZipExtra[] };
+
+/**
+ * One route's GPX, read and written only when the zip reaches it: a member with years of rides would otherwise have
+ * every one of them in memory at once before the first byte went out.
+ */
+function routeGpx(trackId: string, name: string, startTime: Date): () => Promise<Buffer> {
+  return async () => {
+    const t = await db.track.findUnique({ where: { id: trackId }, select: { pointsBlob: true } });
+    return Buffer.from(toGpx(name, t ? columnarToPoints(decodePoints(t.pointsBlob), startTime) : []), "utf8");
+  };
+}
 
 export async function planMemberExport(userId: string): Promise<ExportPlan> {
   const [user, items, details, trips, collections, tracks, comments, favourites] = await Promise.all([
@@ -54,7 +65,7 @@ export async function planMemberExport(userId: string): Promise<ExportPlan> {
     }),
     db.trip.findMany({ where: { createdById: userId }, orderBy: { startDate: "asc" }, select: { title: true, description: true, startDate: true, endDate: true, visibility: true } }),
     db.collection.findMany({ where: { createdById: userId }, orderBy: { createdAt: "asc" }, select: { title: true, description: true, visibility: true } }),
-    db.track.findMany({ where: { uploaderId: userId }, orderBy: { startTime: "asc" }, select: { id: true, name: true, startTime: true, endTime: true, pointsBlob: true, trip: { select: { title: true } }, activity: { select: { title: true } }, stats: true } }),
+    db.track.findMany({ where: { uploaderId: userId }, orderBy: { startTime: "asc" }, select: { id: true, name: true, startTime: true, endTime: true, trip: { select: { title: true } }, activity: { select: { title: true } }, stats: true } }),
     db.photoComment.findMany({ where: { authorId: userId }, orderBy: { createdAt: "asc" }, select: { photoId: true, body: true, createdAt: true, editedAt: true } }),
     db.photoFavorite.findMany({ where: { userId }, select: { photoId: true } }),
   ]);
@@ -64,7 +75,7 @@ export async function planMemberExport(userId: string): Promise<ExportPlan> {
     let base = safeFileName(`${t.startTime.toISOString().slice(0, 10)} ${t.activity?.title ?? t.name}`.replace(/\.(gpx|fit|tcx)$/i, ""), "route");
     for (let n = 2; taken.has(base.toLowerCase()); n++) base = `${base} (${n})`;
     taken.add(base.toLowerCase());
-    return { name: `routes/${base}.gpx`, data: Buffer.from(toGpx(t.activity?.title ?? t.name, columnarToPoints(decodePoints(t.pointsBlob), t.startTime)), "utf8") };
+    return { name: `routes/${base}.gpx`, data: routeGpx(t.id, t.activity?.title ?? t.name, t.startTime) };
   });
   const data = {
     madeAt: new Date().toISOString(),

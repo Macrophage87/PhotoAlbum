@@ -11,7 +11,7 @@ import { faceGates } from "@/lib/people/gates";
 import { petGates } from "@/lib/pets/gates";
 import { faceCounts } from "@/lib/people/queries";
 import { originOf, DEFAULT_TILE_ORIGIN, DEFAULT_GLYPH_ORIGIN } from "@/lib/security/csp";
-import { CAST_LINK_MS } from "@/lib/cast/link";
+import { CAST_LINK_LONGEST_MS, CAST_LINK_MS } from "@/lib/cast/link";
 import { KEEP_DAYS as NOTE_KEEP_DAYS } from "@/lib/notes/notes";
 import { DEFAULT_PRIVATE_RADIUS_M, TRACK_END_TRIM_M } from "@/lib/privacy/visitors";
 
@@ -55,6 +55,7 @@ export default async function PrivacyPage() {
   // The nightly safety copy runs on the server outside the album; the operator says it is on (docs/SAFETY-COPY.md).
   const safetyCopy = envFlag(process.env.SAFETY_COPY_ENABLED);
   const castHours = Math.round(CAST_LINK_MS / 3_600_000);
+  const oldAppHours = Math.round(CAST_LINK_LONGEST_MS / 3_600_000);
   // The map provider's host names as this album is set up, the same ones the browser is allowed to reach.
   const hostOf = (origin: string) => origin.replace(/^https?:\/\//, "");
   const mapHosts = [...new Set([originOf(process.env.NEXT_PUBLIC_TILE_URL) ?? DEFAULT_TILE_ORIGIN, originOf(process.env.NEXT_PUBLIC_MAP_STYLE_URL), originOf(process.env.NEXT_PUBLIC_MAP_GLYPHS_URL) ?? DEFAULT_GLYPH_ORIGIN].filter((o): o is string => Boolean(o)).map(hostOf))].join(" and ");
@@ -77,7 +78,7 @@ export default async function PrivacyPage() {
     },
     {
       name: "Showing photos on a TV (Google Cast)",
-      what: `When a member casts a slideshow from the phone app, the TV loads Google's casting software, so Google learns that the album is being cast. The TV then fetches each picture from the album with a special address that works for ${castHours} hours without signing in, for anybody who has it. Each slide carries its title, place, date and the names of the people in it, and the TV fetches map pictures around each photo's place from the map provider, in order, from your home's internet address.`,
+      what: `When a member casts a slideshow from the phone app, the TV loads Google's casting software, so Google learns that the album is being cast. The TV then fetches each picture from the album with a special address that works for ${castHours === 1 ? "an hour" : `${castHours} hours`} (${oldAppHours} hours from an older version of the app) without signing in, for anybody who has it. Each slide carries its title, place, date and the names of the people in it, and the TV fetches map pictures around each photo's place from the map provider, in order, from your home's internet address.`,
       when: "Only while somebody is casting from the phone app.",
       operator: "Casting uses the receiver page at /cast/receiver (registered with Google under the app's Cast app id) and signed picture addresses (src/lib/cast/link.ts).",
       enabled: true,

@@ -52,7 +52,7 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
           </form>
         </Card>
         <GetTheApp member />
-        <SignInsCard userId={me.id} signedOut={Boolean(sp.signedOut)} />
+        <SignInsCard userId={me.id} signedOut={Boolean(sp.signedOut)} lost={sp.lost === "1" || sp.lost === "all" ? sp.lost : undefined} />
         <YourThings userId={me.id} notice={typeof sp.leave === "string" ? sp.leave : undefined} />
       </Container>
     </AppShell>

@@ -6,7 +6,8 @@ import { NOT_TRASHED } from "@/lib/photos/trash";
 import { NO_FILTER, type GalleryFilter } from "./filters";
 import { boundingBox, MILE_IN_METRES, NO_PICKER_FILTER, type PickerFilter } from "./picker-filter";
 import { personsSql, personsWhere } from "@/lib/people/in-photos";
-import { publicMediaSql } from "@/lib/search/query";
+import { dropPrivatePlaceMatches, publicMediaSql, visitorMatchWithoutPlaceSql } from "@/lib/search/query";
+import { loadPrivatePlaces } from "@/lib/privacy/places";
 import { cursorWhere, encodeCursor, type KeyColumn } from "./keyset";
 import { inLocalYearSql, localTakenAtSql, tripZoneFixes } from "@/lib/time/local-day-sql";
 
@@ -51,15 +52,21 @@ export async function idsMatching(q: string, opts: { member: boolean; scope?: Ma
   if (scope.collectionId) within.push(Prisma.sql`EXISTS (SELECT 1 FROM "CollectionItem" ci WHERE ci."photoId" = p.id AND ci."collectionId" = ${scope.collectionId})`);
   if (scope.publicOnly) within.push(publicMediaSql());
   if (scope.placed) within.push(Prisma.sql`p.lat IS NOT NULL AND p.lng IS NOT NULL`);
-  const rows = await db.$queryRaw<{ id: string }[]>`
-    SELECT p.id FROM "Photo" p, LATERAL (SELECT websearch_to_tsquery('english', ${q}) || websearch_to_tsquery('simple', ${q}) AS query) qq
+  // A visitor does not find a photograph inside a private place by its place name (see visitorMatchWithoutPlaceSql).
+  const places = opts.member ? [] : await loadPrivatePlaces();
+  const withoutPlace = places.length
+    ? Prisma.sql`(${visitorMatchWithoutPlaceSql(Prisma.sql`qq.query`)} OR p."originalName" ILIKE ${like} OR p.caption ILIKE ${like} OR ${titled})`
+    : Prisma.sql`TRUE`;
+  const found = await db.$queryRaw<{ id: string; lat: number | null; lng: number | null; matchesWithoutPlace: boolean }[]>`
+    SELECT p.id, p.lat, p.lng, ${withoutPlace} AS "matchesWithoutPlace" FROM "Photo" p, LATERAL (SELECT websearch_to_tsquery('english', ${q}) || websearch_to_tsquery('simple', ${q}) AS query) qq
     WHERE p."trashedAt" IS NULL AND ${within.length ? Prisma.join(within, " AND ") : Prisma.sql`TRUE`}
       AND (${column} @@ qq.query OR p."originalName" ILIKE ${like} OR p.caption ILIKE ${like} OR ${titled})
     ORDER BY ts_rank_cd(${column}, qq.query) DESC, p.id
     LIMIT ${limit + 1}`;
+  const rows = dropPrivatePlaceMatches(found, places);
   // Kept quiet from the viewer, who sees the best-ranked matches; said here, without the words (somebody's search is
   // theirs), so a limit that is too low is noticed.
-  if (rows.length > limit) console.warn(`[search] a word search matched more than ${limit} items in its scope; the best-ranked ${limit} are used`);
+  if (found.length > limit) console.warn(`[search] a word search matched more than ${limit} items in its scope; the best-ranked ${limit} are used`);
   return rows.slice(0, limit).map((r) => r.id);
 }
 

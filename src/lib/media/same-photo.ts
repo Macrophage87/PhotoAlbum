@@ -21,6 +21,9 @@ import { planFold, keeperOf, type FoldablePhoto } from "@/lib/photos/fold-duplic
 import { guessMayFileOn, whoWasThere } from "@/lib/photos/assign";
 import { applyPhotoInstant, requestGeotag } from "@/lib/photos/apply-date";
 import { forgetFilesIfGone } from "@/lib/storage/sweep";
+import { canEditMedia } from "@/lib/auth/ownership";
+import { bumpItemVersions } from "@/lib/arrange/collection";
+import { rejudgeLater } from "@/lib/annotation/rejudge";
 import type { TakenAtSource } from "@/generated/prisma/enums";
 
 /** What the album's copy gained: "date", "place", "trip", "camera", "name", "original" and any words (caption, title, notes). */
@@ -247,6 +250,10 @@ export async function foldFile(keeperId: string, incoming: IncomingFile): Promis
   if (!keeper0 || keeper0.trashedAt || keeper0.kind !== "PHOTO") return null;
   if (differentCaptures(keeper0 as SamePicture, incoming)) return null;
   const tripAllowed = await mayTakeTrip(keeper0.uploaderId, incoming);
+  // The upload's collections go with the photograph only when whoever sent it may put that photograph in a
+  // collection at all (the rule addPhotosToCollection keeps): its own uploader, or an admin.
+  const sender = await db.user.findUnique({ where: { id: incoming.uploaderId }, select: { id: true, role: true, removingAt: true } });
+  const mayCollect = canEditMedia(sender, keeper0);
 
   // The richer file is put beside the album's copy before anything is written, so the row never names a file that
   // is not there yet. It is put back if, once the rows are locked, it turns out not to be wanted after all.
@@ -255,7 +262,7 @@ export async function foldFile(keeperId: string, incoming: IncomingFile): Promis
   const richer = planned.swapOriginal ? `${keeper0.storageKey}/original-${incoming.id}.${ext}` : null;
   if (richer) await store.move(incoming.originalPath, richer);
 
-  let done: { plan: SamePicturePlan; keeper: typeof keeper0; oldOriginal: string | null } | null = null;
+  let done: { plan: SamePicturePlan; keeper: typeof keeper0; oldOriginal: string | null; collected: string[] } | null = null;
   try {
     done = await db.$transaction(async (tx) => {
       const ids = [keeperId, ...(incoming.rowId ? [incoming.rowId] : [])].sort();
@@ -270,33 +277,48 @@ export async function foldFile(keeperId: string, incoming: IncomingFile): Promis
       const data: Record<string, unknown> = { ...plan.data };
       if (swap) Object.assign(data, { originalPath: richer, contentHash: copy.contentHash, sizeBytes: copy.sizeBytes });
       if (Object.keys(data).length) await tx.photo.update({ where: { id: keeperId }, data });
+      // The original it replaces is kept, in the photograph's own folder, and the merge row names it.
+      const oldOriginal = swap ? keeper.originalPath : null;
+      const collected: string[] = [];
       if (copy.rowId) {
-        // Wherever the upload was put (a collection chosen on the upload page), the photograph belongs instead.
-        const memberships = await tx.collectionItem.findMany({ where: { photoId: copy.rowId }, select: { collectionId: true, addedById: true, position: true } });
+        // Wherever the upload was put (a collection chosen on the upload page), the photograph belongs instead, when
+        // its sender may put it there; otherwise those choices go with the upload.
+        const memberships = mayCollect ? await tx.collectionItem.findMany({ where: { photoId: copy.rowId }, select: { collectionId: true, addedById: true, position: true } }) : [];
+        const held = new Set((await tx.collectionItem.findMany({ where: { photoId: keeperId }, select: { collectionId: true } })).map((m) => m.collectionId));
         for (const m of memberships) {
-          await tx.collectionItem.upsert({
-            where: { collectionId_photoId: { collectionId: m.collectionId, photoId: keeperId } },
-            create: { collectionId: m.collectionId, photoId: keeperId, position: m.position, addedById: m.addedById },
-            update: {},
-          });
+          if (held.has(m.collectionId)) continue;
+          await tx.collectionItem.create({ data: { collectionId: m.collectionId, photoId: keeperId, position: m.position, addedById: m.addedById } });
+          collected.push(m.collectionId);
         }
         await tx.photoMerge.upsert({
           where: { fromId: copy.rowId },
-          create: { fromId: copy.rowId, intoId: keeperId, details: plan.details, byId: copy.uploaderId },
-          update: { intoId: keeperId, details: plan.details },
+          create: { fromId: copy.rowId, intoId: keeperId, details: plan.details, byId: copy.uploaderId, replacedOriginal: oldOriginal },
+          update: { intoId: keeperId, details: plan.details, replacedOriginal: oldOriginal },
         });
         await tx.photo.delete({ where: { id: copy.rowId } });
+      } else if (plan.details.length) {
+        // A file sent only to fill in details: who added what, and when, is kept the same way.
+        await tx.photoMerge.create({ data: { fromId: `fill-in:${copy.id}`, intoId: keeperId, details: plan.details, byId: copy.uploaderId, replacedOriginal: oldOriginal } });
       }
-      return { plan, keeper: { ...keeper, ...(data as Partial<typeof keeper>) }, oldOriginal: swap ? keeper.originalPath : null };
+      return { plan, keeper: { ...keeper, ...(data as Partial<typeof keeper>) }, oldOriginal, collected };
     });
   } finally {
     if (richer && !done?.oldOriginal) await store.move(richer, incoming.originalPath).catch((err) => console.error(`[same-photo] could not put ${incoming.id}'s file back`, err));
   }
   if (!done) return null;
 
-  // The upload's own files (its renditions) go with its row; the stripped original the richer one replaced goes too.
+  // The upload's own files (its renditions) go with its row. The stripped original the richer one replaced stays
+  // where it was, beside the new one, and goes only with the photograph (PhotoMerge.replacedOriginal names it).
   if (incoming.rowId) await forgetFilesIfGone(incoming.rowId);
-  if (done.oldOriginal) await store.delete(done.oldOriginal).catch((err) => console.error(`[same-photo] could not remove ${done!.oldOriginal}`, err));
+
+  // A collection or trip the photograph just joined may be seen by more people than before: its addresses move and
+  // its words are judged again, as when somebody adds a photograph by hand.
+  for (const collectionId of done.collected) {
+    await db.collection.update({ where: { id: collectionId }, data: { updatedAt: new Date() } });
+    await bumpItemVersions(collectionId);
+    await rejudgeLater({ collectionId });
+  }
+  if (typeof done.plan.data.tripId === "string") await rejudgeLater({ tripId: done.plan.data.tripId });
 
   // A date the photograph now has decides its trip (when it had none, and only a members-only one), its activity,
   // and a pin worked out from a track at the old time; the day it is grouped under and the map read the row itself.

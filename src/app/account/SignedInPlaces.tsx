@@ -48,7 +48,7 @@ export async function SignedInPlaces({
                   <form action={signOutPhone}>
                     <input type="hidden" name="id" value={phone.id} />
                     <input type="hidden" name="browser" value="1" />
-                    <ConfirmSubmitButton variant="danger" size="sm" confirmMessage={`${phone.name} is lost? This signs out the app on it and the album's website in its web browser.`}>Lost: sign out the app and its browser</ConfirmSubmitButton>
+                    <ConfirmSubmitButton variant="danger" size="sm" confirmMessage={`${phone.name} is lost? This signs out the app on it and the album's website in its web browser. If the album cannot tell which browser is on it, ${own ? "every other browser you are signed in on is" : `every browser ${who} is signed in on is`} signed out too.`}>Lost: sign out the app and its browser</ConfirmSubmitButton>
                   </form>
                 </div>
               </li>

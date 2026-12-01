@@ -65,6 +65,13 @@ describe("filling in a photograph's missing date and place from the phone's copy
     expect(readFileSync(path.join(photoRoot, p.originalPath)).equals(rich)).toBe(true);
     expect(await db.photo.count()).toBe(1);
     expect(waiting()).toEqual([]);
+    // Who added what is kept, and so is the original the phone's file took the place of.
+    const record = await db.photoMerge.findFirstOrThrow({ where: { intoId: id } });
+    expect(record.fromId).toMatch(/^fill-in:/);
+    expect(record.details).toEqual(answer.details);
+    expect(record.byId).toBe(viewer.user.id);
+    expect(record.replacedOriginal).toBe(`photos/${id}/original.jpg`);
+    expect(readFileSync(path.join(photoRoot, record.replacedOriginal!)).equals(stripped)).toBe(true);
     // Sent again, there is nothing left to add.
     expect(await (await send(id, rich)).json()).toMatchObject({ filled: false, reason: "already-complete" });
   });

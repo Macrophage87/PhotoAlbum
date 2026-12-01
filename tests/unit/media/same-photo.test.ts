@@ -54,10 +54,13 @@ describe("an upload that is a picture the album already has", () => {
     const after = await db.photo.findUniqueOrThrow({ where: { id: first } });
     expect(after).toMatchObject({ uploaderId: userId, status: "READY", takenAtSource: "EXIF_OFFSET", gpsSource: "EXIF", originalName: "PXL_20250812_133000.jpg", pixelHash: before.pixelHash });
     expect(after.camera).toBeTruthy();
-    // A download now carries the date and place: the stored original is the richer file, and the stripped one is gone.
+    // A download now carries the date and place: the stored original is the richer file. The stripped one is kept
+    // beside it, and the merge says which it was.
     expect(after.originalPath).not.toBe(before.originalPath);
     expect(readFileSync(path.join(photoRoot, after.originalPath)).equals(rich)).toBe(true);
-    expect(existsSync(path.join(photoRoot, before.originalPath))).toBe(false);
+    expect(readFileSync(path.join(photoRoot, before.originalPath)).equals(stripped)).toBe(true);
+    expect(merge.replacedOriginal).toBe(before.originalPath);
+    expect(merge.byId).toBe(userId);
     expect(after.sizeBytes).toBe(rich.length);
     expect(await db.photo.count()).toBe(1);
   });
@@ -96,6 +99,42 @@ describe("an upload that is a picture the album already has", () => {
     const second = await upload(rich, "PXL_4.jpg", { uploaderId: otherId, tripId: trip.id });
     expect((await db.photoMerge.findUniqueOrThrow({ where: { fromId: second } })).details).not.toContain("trip");
     expect((await db.photo.findUniqueOrThrow({ where: { id: first } })).tripId).toBeNull();
+  });
+
+  async function collection(visibility: "PRIVATE" | "PUBLIC", slug: string) {
+    return db.collection.create({ data: { slug, title: slug, visibility, createdById: otherId } });
+  }
+  const into = (collectionId: string, addedById: string) => ({ collections: { create: { collectionId, addedById, position: 0 } } });
+  // The same pixels in a file of different bytes each time, so the byte check at upload does not catch it first.
+  const another = (n: number) => Buffer.concat([stripped, Buffer.from([n])]);
+
+  it("does not put somebody else's photograph in the collection another member chose for their copy", async () => {
+    const first = await upload(stripped, "image.jpg");
+    const before = await db.photo.findUniqueOrThrow({ where: { id: first } });
+    const open = await collection("PUBLIC", "open");
+    const family = await collection("PRIVATE", "family");
+    const second = await upload(another(1), "PXL_5.jpg", { uploaderId: otherId, ...into(open.id, otherId) });
+    const third = await upload(another(2), "PXL_6.jpg", { uploaderId: otherId, ...into(family.id, otherId) });
+    expect(await db.photo.findUnique({ where: { id: second } })).toBeNull();
+    expect(await db.photo.findUnique({ where: { id: third } })).toBeNull();
+    expect(await db.collectionItem.count({ where: { photoId: first } })).toBe(0);
+    expect((await db.photo.findUniqueOrThrow({ where: { id: first } })).imageVersion).toBe(before.imageVersion);
+  });
+
+  it("puts the photograph in the upload's collection when its own uploader or an admin sent it, as adding it by hand does", async () => {
+    const admin = (await db.user.create({ data: { email: "admin@example.com", role: "ADMIN" } })).id;
+    const first = await upload(stripped, "image.jpg");
+    const before = await db.photo.findUniqueOrThrow({ where: { id: first } });
+    const mine = await collection("PUBLIC", "mine");
+    const theirs = await collection("PRIVATE", "theirs");
+    await upload(another(3), "PXL_7.jpg", into(mine.id, userId));
+    await upload(another(4), "PXL_8.jpg", { uploaderId: admin, ...into(theirs.id, admin) });
+    const items = await db.collectionItem.findMany({ where: { photoId: first }, select: { collectionId: true } });
+    expect(items.map((i) => i.collectionId).sort()).toEqual([mine.id, theirs.id].sort());
+    // Its addresses moved and its words are judged again for each collection it joined.
+    expect((await db.photo.findUniqueOrThrow({ where: { id: first } })).imageVersion).toBeGreaterThan(before.imageVersion);
+    const judged = enqueued.map((e) => (e.data as { collectionId?: string }).collectionId).filter(Boolean);
+    expect(judged).toEqual(expect.arrayContaining([mine.id, theirs.id]));
   });
 
   it("never folds a photograph that is processed again into another one", async () => {

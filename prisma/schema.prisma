@@ -286,6 +286,17 @@ model MagicLinkToken {
   @@index([requestHash])
 }
 
+/// Wrong sign-in codes typed for an address on one day (UTC), over all its links and browsers; the daily cap on
+/// wrong codes is read from here (src/lib/auth/sign-in-code-check.ts). Swept with the expired links.
+model SignInCodeFailure {
+  email String
+  day   DateTime @db.Date
+  count Int      @default(0)
+
+  @@id([email, day])
+  @@index([day])
+}
+
 model Session {
   id        String   @id
   userId    String
@@ -647,7 +658,7 @@ model Photo {
 /// removed and any details it carried that the album's copy lacked were added to that copy. Kept so a phone or
 /// browser asking after the upload's id hears where it went (src/lib/media/same-photo.ts).
 model PhotoMerge {
-  /// The id the upload was given, which no longer exists.
+  /// The id the upload was given, which no longer exists (or "fill-in:<id>" for a file sent only to fill in details).
   fromId    String   @id
   intoId    String
   into      Photo    @relation(fields: [intoId], references: [id], onDelete: Cascade)
@@ -655,6 +666,9 @@ model PhotoMerge {
   details   String[] @default([])
   byId      String?
   createdAt DateTime @default(now())
+  /// The photograph's earlier original when this file took its place ("original"): kept in the photograph's folder,
+  /// not deleted. A file sent only to fill in details has `fromId` "fill-in:<id>".
+  replacedOriginal String?
 
   @@index([intoId])
 }
