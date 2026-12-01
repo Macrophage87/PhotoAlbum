@@ -39,10 +39,19 @@ export type SystemStatus = {
 /** Problems that make the album not ready (a 503). The queue's backlog and the sidecar are reported, not failed on. */
 const BLOCKING: CheckName[] = ["database", "worker", "disk", "storage"];
 
-/** The least free space the album keeps for itself: MIN_FREE_DISK_MB (2 GB unless set), or 5% of the disk if more. */
+/** The floor when MIN_FREE_DISK_MB is not set: 2 GB, or this share of the disk when that is more. */
+export const DEFAULT_FLOOR_MB = 2048;
+export const DEFAULT_FLOOR_SHARE = 0.05;
+
+/**
+ * The least free space the album keeps for itself. Unset, 2 GB or 5% of the disk, whichever is more. MIN_FREE_DISK_MB
+ * set is taken as it is, with no percentage: on a large disk 5% can be more than the admin can ever free, and every
+ * upload would be refused. 0 turns the floor off.
+ */
 export function freeSpaceFloor(totalBytes: number | null): number {
-  const floor = env().MIN_FREE_DISK_MB * 1024 * 1024;
-  return Math.max(floor, totalBytes ? Math.floor(totalBytes * 0.05) : 0);
+  const set = env().MIN_FREE_DISK_MB;
+  if (set !== undefined) return set * 1024 * 1024;
+  return Math.max(DEFAULT_FLOOR_MB * 1024 * 1024, totalBytes ? Math.floor(totalBytes * DEFAULT_FLOOR_SHARE) : 0);
 }
 
 /** Free and total bytes on the disk that holds the photos; nulls when it cannot be read. */
