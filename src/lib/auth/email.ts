@@ -58,13 +58,16 @@ const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
  * The sign-in email: the link, and (when the request came from a browser) the short code for typing on the screen
  * that asked. The code is for the case where the email is read on a different device from the one being signed in.
  */
+/** Said under the code, in the email and on the screen it is typed into: whoever has it can sign in as you. */
+export const NEVER_SHARE_CODE = "Never read this code out or send it to anyone. Nobody from the album will ever ask you for it, on the phone or anywhere else.";
+
 export function magicLinkEmail(to: string, link: string, code?: string): Mail {
   const shown = code ? formatSignInCode(code) : "";
   const codeText = code
-    ? `\n\nOr type this code on the screen where you asked for this email:\n\n${shown}\n\nUse the code if you are reading this on a different phone or computer from the one you want to look at the album on.`
+    ? `\n\nOr type this code on the screen where you asked for this email:\n\n${shown}\n\n${NEVER_SHARE_CODE}\n\nUse the code if you are reading this on a different phone or computer from the one you want to look at the album on.`
     : `\n\nOpen it on the phone or computer you want to look at the album on.`;
   const codeHtml = code
-    ? `<p>Or type this code on the screen where you asked for this email:</p><p style="font-size:28px;font-weight:bold;letter-spacing:4px">${shown}</p><p>Use the code if you are reading this on a different phone or computer from the one you want to look at the album on.</p>`
+    ? `<p>Or type this code on the screen where you asked for this email:</p><p style="font-size:28px;font-weight:bold;letter-spacing:4px">${shown}</p><p><b>${NEVER_SHARE_CODE}</b></p><p>Use the code if you are reading this on a different phone or computer from the one you want to look at the album on.</p>`
     : `<p>Open it on the phone or computer you want to look at the album on.</p>`;
   return {
     to,

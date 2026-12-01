@@ -97,6 +97,7 @@ function CheckYourEmail({ email, next, onChangeAddress }: { email: string; next?
         <p id="code-hint" className="text-sm text-muted">
           It is 6 numbers. This signs in the phone or computer you are using now.
         </p>
+        <p className="text-sm font-semibold">Never read the code out or send it to anyone. Nobody from the album will ever ask you for it.</p>
         <Input
           id="code"
           name="code"
