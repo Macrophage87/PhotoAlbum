@@ -23,25 +23,32 @@
  *   { type: "hello" }                           a phone that has just connected asks what is going on
  *   { type: "music", songs: [url], shuffle?, start?, keep? }   play these, round and round, from `start`; none stops
  *       the music. `keep` is the same songs with fresh addresses: the one playing is not started over.
-
  *   { type: "musicPause" } / { type: "musicPlay" } / { type: "musicNext" }
  *   { type: "volume", level }                   0 to 1, for the music only
+ *   { type: "map", data, title, lat, lng, zoom, box }   fill the screen with a map: `data` is its signed address (see
+ *       `lib/cast/map`), drawn on the same tiles as the small map; `box` [west, south, east, north] is what the phone
+ *       shows, `lat`/`lng`/`zoom` its centre and zoom (256-pixel tiles). Answered with a state. A photo asked for puts
+ *       the map away.
+ *   { type: "mapView", lat, lng, zoom, box }    the phone's map moved: follow it. Sent a few times a second, unanswered.
+ *   { type: "mapOff" }                          back to the photos
  *
  * To every phone connected (each carries `n`, a number that goes up with every message, so no two answers are ever
  * alike, and `seq`, the last number a phone put on what it asked, or null):
- *   { type: "state", id, title, day, place, thumb, url, show, playing, driver, seconds, phones, shown, failed, away }
+ *   { type: "state", id, title, day, place, thumb, url, show, playing, driver, seconds, phones, shown, failed, away, can, map }
  *       whenever any of it changes, and in answer to every photo, playing and hello, so several phones can hold the
  *       remote at once and each shows what is really on the screen; `phones` is how many are connected, so one that
  *       leaves knows whether to end the show or leave it to the others. `id` is the slide asked for; `shown` is the
  *       one whose picture is actually on the screen, and `failed` the one whose picture would not come, so a phone
  *       never says a photo is showing when it is not. `away` is true while the television is in standby or showing
- *       another input. The phone moving the slideshow on (`driver`) keeps it for a minute after its connection drops,
+ *       another input. `can` lists what this page does that the first app did not know of ("map"); `map` is "off",
+ *       "loading", "on" or "failed" for the full-screen map. The phone moving the slideshow on (`driver`) keeps it for a minute after its connection drops,
  *       so a Wi-Fi blink does not stop the show.
  *   { type: "music", index, playing, count }    whenever the music changes, and in answer to every music message
  *   { type: "clipEnded", id }                   a clip has played to its end, or would not play
  *   { type: "stale", what: "photo", id }        that photo's address has run out: send it again with a fresh one
  *   { type: "stale", what: "music", index }     the songs' addresses ran out (or none would play): the music has
  *       stopped, rather than ask the album again and again; send the list again with fresh addresses
+ *   { type: "stale", what: "map" }              the map's address has run out: send the map again with a fresh one
  *
  * Until the first picture is up, the waiting screen says in words how far things have got, so somebody looking at
  * the television can tell a phone that has not connected from a picture that would not come; after that, trouble is
@@ -55,6 +62,9 @@ export const CAST_ADDRESS = /^\/api\/(?:photos\/[A-Za-z0-9_-]+\/(?:preview|video
 
 /** A slide's small picture, which the page never fetches but passes from one phone to the others. */
 export const CAST_THUMB = /^\/api\/photos\/[A-Za-z0-9_-]+\/thumb\?v=\d+$/;
+
+/** A map's signed data (see `lib/cast/map`), the only other thing the page fetches from the album. */
+export const CAST_MAP_DATA = /^\/api\/cast\/map\?[A-Za-z0-9_=&.%-]+$/;
 
 const DEFAULT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
@@ -119,7 +129,7 @@ const SCRIPT = String.raw`
     say({ type: "music", index: songs.length ? at : -1, playing: songs.length > 0 && !audio.paused, count: songs.length, n: ++told, seq: asked });
   }
   function tellState() {
-    say({ type: "state", id: state.id, title: state.title, day: state.day, place: state.place, thumb: state.thumb, url: state.url, show: state.show, playing: state.playing, driver: state.driver, seconds: state.seconds, phones: context.getSenders().length, shown: state.shown, failed: state.failed, away: away, n: ++told, seq: asked });
+    say({ type: "state", id: state.id, title: state.title, day: state.day, place: state.place, thumb: state.thumb, url: state.url, show: state.show, playing: state.playing, driver: state.driver, seconds: state.seconds, phones: context.getSenders().length, shown: state.shown, failed: state.failed, away: away, can: ["map"], map: atlas.failed ? "failed" : !atlas.on ? "off" : atlas.data ? "on" : "loading", n: ++told, seq: asked });
   }
 
   // A few words over the picture when something goes wrong after the first photo, when the waiting screen is gone.
@@ -166,6 +176,166 @@ const SCRIPT = String.raw`
     map.style.opacity = 1;
   }
 
+  // A map that fills the screen and follows the map on the phone: its routes and where its photographs were taken,
+  // from an address the album signed (see lib/cast/map), drawn on the same tiles as the small map in the corner.
+  var MAPDATA = __MAPDATA__;
+  var bigmap = $("bigmap"), bigTiles = $("bigmap-tiles"), bigLines = $("bigmap-lines"), bigTitle = $("bigmap-title");
+  var atlas = { on: false, address: "", data: null, failed: false, lat: 20, lng: 0, zoom: 2, box: null };
+  var tiles = {};
+  var drawing = false;
+
+  function wx(lng, z) { return ((lng + 180) / 360) * 256 * Math.pow(2, z); }
+  function wy(lat, z) {
+    lat = Math.max(-85, Math.min(85, lat));
+    var r = (lat * Math.PI) / 180;
+    return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 256 * Math.pow(2, z);
+  }
+  function num(x, lo, hi) { x = Number(x); return isFinite(x) && x >= lo && x <= hi ? x : null; }
+
+  // The zoom at which a box fills the screen, as the phone's view does.
+  function fit(box) {
+    var W = window.innerWidth || 1280, H = window.innerHeight || 720;
+    var dx = wx(box[2], 0) - wx(box[0], 0), dy = wy(box[1], 0) - wy(box[3], 0);
+    if (!(dx > 0) || !(dy >= 0)) return null;
+    var z = Math.min(Math.log(W / dx) / Math.LN2, dy > 0 ? Math.log(H / dy) / Math.LN2 : 18);
+    return Math.max(1, Math.min(18, z));
+  }
+
+  function setView(m) {
+    var lat = num(m.lat, -85, 85), lng = num(m.lng, -180, 180), zoom = num(m.zoom, 0, 22);
+    var box = Array.isArray(m.box) && m.box.length === 4 ? m.box.map(Number) : null;
+    if (box && box.every(isFinite)) {
+      var z = fit(box);
+      if (z !== null) zoom = z;
+      if (lat === null || lng === null) { lng = (box[0] + box[2]) / 2; lat = (box[1] + box[3]) / 2; }
+    }
+    if (lat !== null) atlas.lat = lat;
+    if (lng !== null) atlas.lng = lng;
+    if (zoom !== null) atlas.zoom = Math.max(1, Math.min(18, zoom));
+  }
+
+  function later(f) { if (window.requestAnimationFrame) window.requestAnimationFrame(f); else setTimeout(f, 16); }
+  function redraw() {
+    if (drawing) return;
+    drawing = true;
+    later(function () { drawing = false; drawAtlas(); });
+  }
+
+  function drawAtlas() {
+    if (!atlas.on) return;
+    var W = window.innerWidth || 1280, H = window.innerHeight || 720;
+    var z = atlas.zoom, tz = Math.floor(z), scale = Math.pow(2, z - tz), n = Math.pow(2, tz);
+    var cx = wx(atlas.lng, tz), cy = wy(atlas.lat, tz);
+    var want = {};
+    if (TILES) {
+      var x0 = Math.floor((cx - W / 2 / scale) / 256), x1 = Math.floor((cx + W / 2 / scale) / 256);
+      var y0 = Math.max(0, Math.floor((cy - H / 2 / scale) / 256)), y1 = Math.min(n - 1, Math.floor((cy + H / 2 / scale) / 256));
+      for (var ty = y0; ty <= y1; ty++) for (var tx = x0; tx <= x1; tx++) {
+        var key = tz + "/" + tx + "/" + ty;
+        var img = tiles[key];
+        if (!img) {
+          img = document.createElement("img");
+          img.alt = "";
+          img.src = TILES.replace("{z}", tz).replace("{x}", ((tx % n) + n) % n).replace("{y}", ty);
+          tiles[key] = img;
+          bigTiles.appendChild(img);
+        }
+        img.style.left = Math.floor((tx * 256 - cx) * scale + W / 2) + "px";
+        img.style.top = Math.floor((ty * 256 - cy) * scale + H / 2) + "px";
+        img.style.width = img.style.height = Math.ceil(256 * scale) + 1 + "px";
+        want[key] = true;
+      }
+    }
+    // Tiles off the screen are let go, so a Chromecast's little memory is not filled with them.
+    for (var k in tiles) if (!want[k]) { if (tiles[k].parentNode) tiles[k].parentNode.removeChild(tiles[k]); delete tiles[k]; }
+
+    var ctx = bigLines.getContext && bigLines.getContext("2d");
+    if (!ctx) return;
+    if (bigLines.width !== W) bigLines.width = W;
+    if (bigLines.height !== H) bigLines.height = H;
+    ctx.clearRect(0, 0, W, H);
+    var ox = wx(atlas.lng, z) - W / 2, oy = wy(atlas.lat, z) - H / 2;
+    var d = atlas.data;
+    if (!d) return;
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    (d.lines || []).forEach(function (line) {
+      var pts = Array.isArray(line.points) ? line.points : [];
+      if (pts.length < 2) return;
+      for (var pass = 0; pass < 2; pass++) {
+        ctx.beginPath();
+        for (var i = 0; i < pts.length; i++) {
+          var px = wx(pts[i][0], z) - ox, py = wy(pts[i][1], z) - oy;
+          if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+        }
+        ctx.strokeStyle = pass ? (/^#[0-9a-fA-F]{3,8}$/.test(line.colour) ? line.colour : "#2563eb") : "#ffffff";
+        ctx.lineWidth = pass ? 5 : 9;
+        ctx.stroke();
+      }
+    });
+    // Photographs close together on the screen are one numbered circle, as on the phone.
+    var cells = {};
+    function put(lng, lat, count) {
+      var px = wx(lng, z) - ox, py = wy(lat, z) - oy;
+      if (px < -40 || py < -40 || px > W + 40 || py > H + 40) return;
+      var key = Math.floor(px / 56) + ":" + Math.floor(py / 56);
+      var c = cells[key] || (cells[key] = { x: 0, y: 0, n: 0, w: 0 });
+      c.x += px * count; c.y += py * count; c.w += count; c.n += count;
+    }
+    (d.pins || []).forEach(function (p) { put(p[0], p[1], 1); });
+    (d.groups || []).forEach(function (g) { if (Array.isArray(g.at)) put(g.at[0], g.at[1], Math.max(1, Number(g.n) || 1)); });
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (var key2 in cells) {
+      var c = cells[key2], x = c.x / c.w, y = c.y / c.w;
+      var r = c.n > 1 ? Math.min(30, 16 + Math.log(c.n) * 3) : 10;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = "#e07a2f"; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = "#ffffff"; ctx.stroke();
+      if (c.n > 1) { ctx.fillStyle = "#ffffff"; ctx.font = "bold 18px 'Atkinson Hyperlegible', Arial, sans-serif"; ctx.fillText(c.n > 999 ? Math.round(c.n / 100) / 10 + "k" : String(c.n), x, y); }
+    }
+  }
+
+  function showAtlas(m) {
+    if (typeof m.data !== "string" || !MAPDATA.test(m.data)) { atlas.failed = true; tellState(); return; }
+    stopClip();
+    atlas.on = true;
+    bigTitle.textContent = text(m.title, 120);
+    bigmap.style.display = "block";
+    bigmap.style.opacity = 1;
+    setView(m);
+    if (m.data === atlas.address && atlas.data) { atlas.failed = false; redraw(); tellState(); return; }
+    atlas.address = m.data;
+    atlas.data = null;
+    atlas.failed = false;
+    tellState();
+    var address = m.data;
+    fetch(address, { credentials: "omit" }).then(function (r) {
+      if (!r.ok) throw new Error(String(r.status));
+      return r.json();
+    }).then(function (d) {
+      if (address !== atlas.address) return;
+      atlas.data = d && typeof d === "object" ? d : { lines: [], pins: [], groups: [] };
+      // Asked for with no place of its own: the map opens on all of it.
+      if (!isFinite(Number(m.lat)) && !Array.isArray(m.box) && Array.isArray(atlas.data.bounds)) setView({ box: atlas.data.bounds });
+      redraw();
+      tellState();
+    }).catch(function () {
+      if (address !== atlas.address) return;
+      atlas.failed = true;
+      atlas.address = "";
+      if (expired(address)) say({ type: "stale", what: "map", n: ++told, seq: asked });
+      else if (atlas.on) trouble("The map would not come from the album. Check this television's internet.");
+      tellState();
+    });
+  }
+
+  function hideAtlas() {
+    atlas.failed = false;
+    if (!atlas.on) return;
+    atlas.on = false;
+    bigmap.style.opacity = 0;
+    bigmap.style.display = "none";
+  }
+
   function resumeMusic() {
     if (musicHeld) { musicHeld = false; var p = audio.play(); if (p && p.catch) p.catch(function () {}); }
   }
@@ -187,6 +357,8 @@ const SCRIPT = String.raw`
   }
 
   function showPhoto(m) {
+    // A photo asked for (a pin tapped on the phone's map, or the slideshow) puts the full map away.
+    hideAtlas();
     if (!good(m.url)) {
       state.failed = text(m.id, 64) || null;
       note("A phone asked for a photo this page does not know how to fetch.");
@@ -385,6 +557,9 @@ const SCRIPT = String.raw`
     else if (m.type === "musicPause") { musicHeld = false; audio.pause(); tell(); }
     else if (m.type === "musicPlay") { if (songs.length) { if (!audio.getAttribute("src")) play(at); else { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } } tell(); }
     else if (m.type === "musicNext") play(at + 1);
+    else if (m.type === "map") showAtlas(m);
+    else if (m.type === "mapView") { if (atlas.on) { setView(m); redraw(); } }
+    else if (m.type === "mapOff") { hideAtlas(); tellState(); }
     else if (m.type === "volume") { var v = Number(m.level); if (v >= 0 && v <= 1) audio.volume = v; tell(); }
   });
 
@@ -447,6 +622,7 @@ export function receiverScript(): string {
   return SCRIPT.replace("__NS__", () => CAST_NAMESPACE)
     .replace("__OK__", () => CAST_ADDRESS.toString())
     .replace("__THUMB__", () => CAST_THUMB.toString())
+    .replace("__MAPDATA__", () => CAST_MAP_DATA.toString())
     .replace("__TILES__", () => tiles);
 }
 
@@ -483,6 +659,12 @@ img.slide,#clip{position:absolute;inset:0;width:100%;height:100%;object-fit:cont
 #screen{font-size:1.3vw;color:#7d8794;margin-top:1vw}
 #toast{position:absolute;left:50%;top:5vh;transform:translateX(-50%);max-width:80vw;padding:1vw 2vw;background:#5c0f0f;color:#fff;font-size:2.4vw;border-radius:.6vw;text-align:center;opacity:0;transition:opacity .6s ease}
 #toast:empty{display:none}
+#bigmap{position:absolute;inset:0;background:#dfe3e8;overflow:hidden;display:none;opacity:0;transition:opacity .6s ease}
+#bigmap-tiles img{position:absolute;max-width:none}
+#bigmap-lines{position:absolute;inset:0}
+#bigmap-title{position:absolute;left:4vw;top:5vh;max-width:70vw;padding:.6vw 1.1vw;background:rgba(0,0,0,.75);border-radius:.6vw;font-size:2.8vw;font-weight:bold}
+#bigmap-title:empty{display:none}
+#bigmap-credit{position:absolute;right:0;bottom:0;font-size:1vw;padding:0 .4vw;background:rgba(255,255,255,.85);color:#222}
 </style>
 </head>
 <body>
@@ -493,6 +675,7 @@ img.slide,#clip{position:absolute;inset:0;width:100%;height:100%;object-fit:cont
 <div id="map"><div id="map-tiles"></div><div id="map-pin"></div><div id="map-credit">© OpenStreetMap</div></div>
 <div id="caption"><div id="cap-title"></div><div id="cap-where"></div><div id="cap-who"></div></div>
 <div id="card"><div id="card-day"></div><div id="card-show"></div></div>
+<div id="bigmap"><div id="bigmap-tiles"></div><canvas id="bigmap-lines"></canvas><div id="bigmap-title"></div><div id="bigmap-credit">© OpenStreetMap contributors</div></div>
 <div id="toast" role="status"></div>
 <audio id="music" preload="auto"></audio>
 <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>

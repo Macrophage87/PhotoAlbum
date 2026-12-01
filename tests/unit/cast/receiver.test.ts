@@ -16,6 +16,7 @@ type Fake = {
   on: Record<string, Array<() => void>>;
   onload?: () => void;
   onerror?: () => void;
+  getAttribute: (name: string) => string | null;
   [k: string]: unknown;
 };
 
@@ -230,6 +231,74 @@ describe("the television's page", () => {
     expect(t.last("state")).toMatchObject({ away: false });
     vi.advanceTimersByTime(10 * 60 * 1000);
     expect(t.stopped).toBe(0);
+  });
+
+  describe("a map on the whole screen", () => {
+    const mapLink = (until: number) => `/api/cast/map?u=user1&of=trip&slug=maine&cast=${until}.${"A".repeat(43)}`;
+    const answer = { lines: [{ colour: "#ff0000", points: [[-70, 44], [-69.9, 44.1]] }], pins: [[-70, 44]], groups: [{ at: [-69, 45], n: 12 }], bounds: [-70, 44, -69, 45] };
+    const before = (globalThis as Record<string, unknown>).fetch;
+    afterEach(() => void ((globalThis as Record<string, unknown>).fetch = before));
+    const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+
+    it("tells every phone it can show a map, so an older page is never asked to", () => {
+      const t = tv();
+      t.send({ type: "hello" });
+      expect(t.last("state")).toMatchObject({ can: ["map"], map: "off" });
+    });
+
+    it("fetches the map from its signed address only, says when it is up, and goes back to the photos when asked", async () => {
+      const fetch = vi.fn(async () => ({ ok: true, json: async () => answer }));
+      (globalThis as Record<string, unknown>).fetch = fetch;
+      const t = tv();
+      const data = mapLink(Date.now() + 3_600_000);
+      t.send({ type: "map", data, title: "Maine", lat: 44, lng: -70, zoom: 9, seq: 4 });
+      expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/cast\/map\?/), { credentials: "omit" });
+      expect(t.last("state")).toMatchObject({ map: "loading", seq: 4 });
+      await flush();
+      expect(t.last("state")).toMatchObject({ map: "on", seq: 4 });
+      expect(t.els.bigmap!.style.display).toBe("block");
+      expect(t.els["bigmap-title"]!.textContent).toBe("Maine");
+      // Following the phone is not answered, and draws without fetching the map again.
+      const told = t.said.length;
+      t.send({ type: "mapView", lat: 44.2, lng: -70.1, zoom: 10.5 });
+      vi.advanceTimersByTime(50);
+      expect(t.said.length).toBe(told);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      // The same map again (the phone came back to it) is not fetched again.
+      t.send({ type: "map", data, seq: 5 });
+      expect(t.last("state")).toMatchObject({ map: "on", seq: 5 });
+      t.send({ type: "mapOff", seq: 6 });
+      expect(t.last("state")).toMatchObject({ map: "off", seq: 6 });
+      expect(t.els.bigmap!.style.display).toBe("none");
+    });
+
+    it("puts the map away when a photo is asked for, as when a pin is tapped", async () => {
+      (globalThis as Record<string, unknown>).fetch = vi.fn(async () => ({ ok: true, json: async () => answer }));
+      const t = tv();
+      t.send({ type: "map", data: mapLink(Date.now() + 3_600_000) });
+      await flush();
+      t.send({ type: "photo", id: "p1", url: link("p1", Date.now() + 3_600_000) });
+      expect(t.last("state")).toMatchObject({ map: "off", id: "p1" });
+    });
+
+    it("will not fetch anything but a map address, whoever asks", () => {
+      const fetch = vi.fn();
+      (globalThis as Record<string, unknown>).fetch = fetch;
+      const t = tv();
+      t.send({ type: "map", data: "https://elsewhere.example/steal" });
+      t.send({ type: "map", data: "/api/admin/users" });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(t.last("state")).toMatchObject({ map: "failed" });
+    });
+
+    it("asks the phone for a fresh address when the map's has run out", async () => {
+      (globalThis as Record<string, unknown>).fetch = vi.fn(async () => ({ ok: false, status: 401, json: async () => ({}) }));
+      const t = tv();
+      t.send({ type: "map", data: mapLink(Date.now() - 1000) });
+      await flush();
+      expect(t.last("stale")).toMatchObject({ what: "map" });
+      expect(t.last("state")).toMatchObject({ map: "failed" });
+    });
   });
 
   it("closes after two hours with nothing asked of it and nothing playing", () => {
