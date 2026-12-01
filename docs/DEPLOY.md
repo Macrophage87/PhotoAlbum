@@ -2,6 +2,8 @@
 
 This guide takes a fresh Linux server to a running, HTTPS-secured Family Album that your family can reach from anywhere. It assumes an Ubuntu 22.04 or 24.04 VPS (Hetzner, DigitalOcean, Linode, a home server with a public address, and so on), but any Debian-based host with Docker works the same way.
 
+> **The family's own album (cieply.com)** runs on the server described in [SERVER.md](SERVER.md): EC2 in us-west-2, nginx with certbot, live in `/cieply/sites/cieply.com/PhotoAlbum-live` on port 3004 and staging in `/cieply/sites/cieply.com/PhotoAlbum` on port 3005. Where this guide's examples say `~/photoalbum` and port 3000, that server uses those. What only the owner can do is listed, in order, in [OWNER-CHECKLIST.md](OWNER-CHECKLIST.md).
+
 Rough time: 30 minutes. You will need:
 
 - A server with at least 2 GB RAM for the basic stack, or 4 GB with a swap file (8 GB without) if you run the optional ML sidecar for faces and similarity; enough disk for your photos (originals are kept, so budget your library size plus about 15 percent, and on top of that about the size of the original again for every photo that visitors open at full size: a public or shared photo opened full size gets a copy with its location and camera details taken out, made once in the background, one at a time and within about 450 MB of memory, and kept beside the original. Nothing expires a copy that is still current; deleting a photo deletes its copy, and within the hour so goes any copy of a picture since edited, moved, hidden from visitors or put in the trash). Clip transcoding runs one at a time in the background; a 90-second 1080p clip takes 2 to 5 minutes on a 2-vCPU server, 4K HDR footage 5 to 15 minutes.
@@ -116,19 +118,62 @@ To let an AI helper describe photos for search, set `ANTHROPIC_API_KEY` and `ANN
 
 Keep `.env` private: it is ignored by git and should never be committed.
 
-## 6. Put HTTPS in front with Caddy
+## 6. Put HTTPS in front: nginx (what cieply.com runs) or Caddy
 
-Caddy obtains and renews Let's Encrypt certificates automatically. Install it from the official repository:
+The proxy must accept large bodies (photos up to 100 MB, clips and 3D scans up to 1 GB with `MAX_VIDEO_UPLOAD_BYTES` and `MAX_SCAN_UPLOAD_BYTES`, Google Timeline exports much larger), allow slow uploads, and pass the client's address in `X-Forwarded-For`: the app trusts only the last entry, the one your proxy adds, for its sign-in rate limits.
+
+**nginx with certbot.** Install both and get a certificate:
+
+```bash
+sudo apt install -y nginx certbot python3-certbot-nginx
+sudo certbot certonly --nginx -d album.example.com
+```
+
+Then `/etc/nginx/sites-available/album.example.com` (and `sudo ln -s ../sites-available/album.example.com /etc/nginx/sites-enabled/`):
+
+```nginx
+server {
+    listen 80;
+    server_name album.example.com;
+    return 301 https://album.example.com$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name album.example.com;
+    ssl_certificate     /etc/letsencrypt/live/album.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/album.example.com/privkey.pem;
+
+    client_max_body_size 2g;
+    proxy_request_buffering off;
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+```
+
+`sudo nginx -t && sudo systemctl reload nginx`. Certbot installs a timer that renews the certificate when it has 30 days left and reloads nginx; `sudo certbot renew --dry-run` proves it works, and the health check ([MONITORING.md](MONITORING.md)) warns if a certificate ever gets within 14 days of running out. Do not add a `Content-Security-Policy` or HSTS header in nginx: the app sends its own (see "Security headers" below).
+
+**Or Caddy**, which gets and renews certificates by itself. Install it from the official repository:
 
 ```bash
 sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https
-curl -1sLf 'https://dl.cloudflare.com/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-curl -1sLf 'https://dl.cloudflare.com/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
 sudo apt update
 sudo apt install -y caddy
 ```
 
-Replace `/etc/caddy/Caddyfile` with:
+Replace `/etc/caddy/Caddyfile` with the following and `sudo systemctl reload caddy`:
 
 ```
 album.example.com {
@@ -140,17 +185,9 @@ album.example.com {
 }
 ```
 
-The body limit matters: photos are accepted up to 100 MB, short video clips and 3D scans up to 1 GB (`MAX_VIDEO_UPLOAD_BYTES`, `MAX_SCAN_UPLOAD_BYTES`), and Google Timeline exports can be much larger. Reload Caddy:
-
-```bash
-sudo systemctl reload caddy
-```
-
-If you prefer nginx, the equivalent needs `client_max_body_size 2g;`, `proxy_read_timeout 600s;` and the usual `proxy_set_header Host`, `X-Forwarded-Proto` and `X-Forwarded-For $proxy_add_x_forwarded_for` lines pointing at `http://127.0.0.1:3000` (the app trusts only the last `X-Forwarded-For` entry, the one your proxy adds), plus certbot for certificates.
-
 ### Keep the app off the public interface
 
-Compose publishes the app's port on `127.0.0.1` only (`APP_BIND` in `.env`), so Caddy on the same host is the only way in. Keep it that way: Docker writes its own firewall rules for published ports, so **ufw from step 2 does not protect a port Docker publishes**; `APP_BIND=0.0.0.0` would put the app on the internet directly, past Caddy, its HTTPS and the `X-Forwarded-For` the app relies on for rate limiting. If an older `docker-compose.override.yml` of yours still sets the ports line, it can go.
+Compose publishes the app's port on `127.0.0.1` only (`APP_BIND` in `.env`), so the proxy on the same host is the only way in. Keep it that way: Docker writes its own firewall rules for published ports, so **ufw from step 2 does not protect a port Docker publishes**; `APP_BIND=0.0.0.0` would put the app on the internet directly, past the proxy, its HTTPS and the `X-Forwarded-For` the app relies on for rate limiting. If an older `docker-compose.override.yml` of yours still sets the ports line, it can go.
 
 ## 7. Build and start
 
@@ -289,41 +326,50 @@ Addresses are stored in lower case. `UPDATE 1` means it worked; then sign in wit
 
 ## 9. Backups
 
-Two Docker volumes hold everything: `photoalbum_pgdata` (database) and `photoalbum_photos` (originals and renditions). Check the exact names with `docker volume ls`; the prefix is the folder name the stack was started from.
+Two Docker volumes hold everything: `<project>_pgdata` (database) and `<project>_photos` (originals and renditions). The project is the folder the stack was started from, in lower case: `~/photoalbum` gives `photoalbum_photos`; on cieply.com live's are `photoalbum-live_pgdata` and `photoalbum-live_photos`, staging's `photoalbum_pgdata` and `photoalbum_photos`. Always check with `docker volume ls` rather than typing a name from memory: `docker run -v` with a wrong name silently makes a new, empty volume.
 
-Create a backup script at `~/backup-album.sh`:
+Three layers, each for a different day:
+
+| | What | Where | Good for |
+|---|---|---|---|
+| Deploy dumps | the database, just before each deploy changes it | `backups/<instance>/` beside the checkout, newest 5 | undoing a bad deploy within minutes |
+| Nightly dump (below) | the database, every night | `/var/backups/photoalbum/<instance>/`, newest 7 | undoing a mistake made yesterday |
+| The safety copy ([SAFETY-COPY.md](SAFETY-COPY.md)) | the database **and every photo**, every night, locked | S3 Glacier Deep Archive, another region | losing the server or its disk |
+
+The photographs themselves are **not** copied to the same disk: a copy on the disk it protects is lost with it, and a full copy of a large library each night fills that disk (and a full disk takes Postgres down). Without the safety copy, copy the photos volume to another machine instead (`rsync -a` of its folder, which only sends what changed), and keep [a copy outside the account](SECOND-COPY.md) too.
+
+Create the nightly database dump as root's `/usr/local/lib/photoalbum/backup-db.sh` (one per server; it takes the checkout as its argument):
 
 ```bash
 #!/bin/bash
-# pipefail: without it a failed pg_dump still leaves a small, useless .gz and the script carries on.
-set -eo pipefail
-# The dumps hold every member's address and every name in the album: readable by this user only.
-umask 077
-DEST=/home/album/backups
+# Nightly database dump of one album instance: /usr/local/lib/photoalbum/backup-db.sh /path/to/checkout
+set -euo pipefail
+umask 077                                 # every member's address and every name: root only
+APP_DIR="${1:?which checkout}"
+DEST="/var/backups/photoalbum/$(basename "$APP_DIR")"
+KEEP=7
 mkdir -p "$DEST"
+cd "$APP_DIR"
+# Make room first, so a failed night never stops the pruning of the nights after it.
+find "$DEST" -maxdepth 1 -name 'db-*.sql.gz' | sort -r | tail -n +"$KEEP" | xargs -r rm -f
+rm -f "$DEST"/*.partial
 STAMP=$(date +%F)
-cd /home/album/photoalbum
-# The db container's own POSTGRES_USER and POSTGRES_DB, so this follows whatever .env sets.
 docker compose exec -T db sh -c 'exec pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$DEST/db-$STAMP.sql.gz.partial"
-# pg_dump writes this line last; without it the dump stopped partway.
+# pg_dump writes this line last; without it the dump stopped partway, and keeps its .partial name.
 gzip -cd "$DEST/db-$STAMP.sql.gz.partial" | tail -n 20 | grep -c 'PostgreSQL database dump complete' >/dev/null
 mv "$DEST/db-$STAMP.sql.gz.partial" "$DEST/db-$STAMP.sql.gz"
-docker run --rm -v photoalbum_photos:/data:ro -v "$DEST":/backup alpine \
-  tar czf "/backup/photos-$STAMP.tgz" -C /data .
-# keep the last 14 days locally
-find "$DEST" -type f -mtime +14 -delete
 ```
 
-Make it executable and run it nightly:
+Install it and run it nightly for each instance (logs rotate with [`deploy/logrotate/photoalbum`](../deploy/logrotate/photoalbum)):
 
 ```bash
-chmod +x ~/backup-album.sh
-(crontab -l 2>/dev/null; echo "30 3 * * * /home/album/backup-album.sh >> /home/album/backup.log 2>&1") | crontab -
+sudo install -d -m 700 /usr/local/lib/photoalbum /var/backups/photoalbum
+sudo nano /usr/local/lib/photoalbum/backup-db.sh          # paste the script above
+sudo chmod 700 /usr/local/lib/photoalbum/backup-db.sh
+echo '30 3 * * * root /usr/local/lib/photoalbum/backup-db.sh /home/album/photoalbum >> /var/log/photoalbum-backup.log 2>&1' | sudo tee /etc/cron.d/photoalbum-backup
 ```
 
-Copy the `backups` folder off the server regularly (rclone to any cloud storage, or `rsync` to another machine). A backup on the same disk as the data does not protect against disk failure.
-
-On AWS, [SAFETY-COPY.md](SAFETY-COPY.md) does that every night: the photos and a database dump go to S3 Glacier Deep Archive in another region, locked against deletion, for about $1 per terabyte a month.
+If you used an older version of this section that also wrote `photos-*.tgz` every night, remove that line from the old script and delete the tarballs once the safety copy has run cleanly for a few nights: they are the disk's biggest occupant and protect nothing the disk's own failure would not also take.
 
 To restore on a new server, put the database back **before the album starts for the first time**. The first start migrates an empty database and gives it an install id of its own, which the dump's `AppSetting` row then collides with and loses. So create the volumes without starting the app, load the dump, then the photos, then start everything:
 
@@ -332,16 +378,19 @@ cd ~/photoalbum
 docker compose create                    # the containers and volumes, nothing running
 docker compose start db
 gunzip -c db-YYYY-MM-DD.sql.gz | docker compose exec -T db sh -c 'exec psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
-docker run --rm -v photoalbum_photos:/data -v /home/album/backups:/backup alpine \
-  tar xzf /backup/photos-YYYY-MM-DD.tgz -C /data
+# the photos: from the safety copy (SAFETY-COPY.md, "Getting everything back"), into this checkout's own volume,
+# owned by the app's user:
+APP_DIR="$PWD" deploy/safety-copy-restore.sh put-back /restore
 docker compose up -d
 ```
 
-The photo archive brings its `.album-install-id` with it and the dump brings the same id, but the database now lives in another Postgres, so the Admin page will say under **Storage** that the storage is bound to another database. Make sure the old album is stopped for good, and check this one looks right. The marker also carries the old album's last heartbeat, so **Re-bind the storage to this database** becomes available there 48 hours after the old album last ran (the page says when); until then the album works normally but cleans nothing up. If the album was started before the dump went in, stop it, empty the database (`docker compose exec -T db sh -c 'exec psql -U "$POSTGRES_USER" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" "$POSTGRES_DB"'`), load the dump, start it again, and re-bind.
+From a copy kept elsewhere (rsync), use the same `put-back` with that copy laid out as `/restore/media`. Rehearse all of this once a year: [RESTORE-DRILL.md](RESTORE-DRILL.md).
 
-With `STORAGE_DRIVER=tiered` (originals in S3, storage Option 2) this backup no longer holds the older originals; see [ORIGINALS-ON-S3.md](ORIGINALS-ON-S3.md#backups).
+The photo copy brings its `.album-install-id` with it and the dump brings the same id, but the database now lives in another Postgres, so the Admin page will say under **Storage** that the storage is bound to another database. Make sure the old album is stopped for good, and check this one looks right. The marker also carries the old album's last heartbeat, so **Re-bind the storage to this database** becomes available there 48 hours after the old album last ran (the page says when); until then the album works normally but cleans nothing up. If the album was started before the dump went in, stop it, empty the database (`docker compose exec -T db sh -c 'exec psql -U "$POSTGRES_USER" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" "$POSTGRES_DB"'`), load the dump, start it again, and re-bind.
 
-If the photographs have been moved onto their own drive, the volume in that script is no longer what the album reads: see [MOVE-MEDIA.md](MOVE-MEDIA.md), which says what to change here.
+With `STORAGE_DRIVER=tiered` (originals in S3, storage Option 2) the photos volume no longer holds the older originals; the safety copy copies the originals bucket too ([ORIGINALS-ON-S3.md](ORIGINALS-ON-S3.md#backups)).
+
+If the photographs have been moved onto their own drive, `put-back` follows the app's own mount, and the safety copy follows it by itself: see [MOVE-MEDIA.md](MOVE-MEDIA.md).
 
 **Restoring an older dump over the same photos** (rolling back a mistake): the album is still the same album, so its clean-ups keep running. Uploaded GPX and FIT files kept for tracks added after the dump (`imports/`) have no track in the restored database, and the hourly clean-up deletes them after six hours. Copy `imports/` somewhere safe before restoring if you might want those tracks again. Photo folders from after the dump are only counted, never deleted.
 
@@ -379,12 +428,15 @@ Every hour the worker counts folders under `photos/` that no photo in the databa
 
 ## 10. Updating
 
+Use the deploy script, the same one the GitHub workflows run; it keeps the album serving until the new version is ready and rolls back by itself if it is not (["How a deploy runs"](#how-a-deploy-runs)):
+
 ```bash
-cd ~/photoalbum
-git pull
-docker compose up --build -d
-docker image prune -f
+APP_DIR=~/photoalbum BRANCH=main APP_PORT=3000 bash ~/photoalbum/deploy/update.sh
 ```
+
+By hand, the short way is still `git pull && docker compose up --build -d`, but then the old version stops before the new one has applied its migrations, there is no restore point unless you take one (step 9), and nothing rolls back.
+
+After editing `.env`, `docker compose up -d` (no `--build`) is safe: it restarts the containers with the new settings on the image this folder last built. Each checkout's images carry its own name (`photoalbum-live-app:current`, `photoalbum-app:current`), so a staging build can never be started in the live folder. Only `NEXT_PUBLIC_*` changes need a rebuild (step 12).
 
 **Check free disk space before every upgrade or deploy.** A deploy writes a full database dump next to the checkout, builds a new image (a few GB of build cache, pruned to one day's worth afterwards), and some migrations rewrite a whole table, which needs room for a second copy of it until Postgres reclaims the old one. Leave several GB free on the disk holding Docker's data plus about twice the database's size:
 
@@ -395,13 +447,77 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -Atc "S
 
 The `members_only_text` migration is one of those: it rewrites every row of the `Photo` table under an exclusive lock, about 30 seconds per 60,000 photos, and the album does not answer until it is done. A deploy waits `HEALTH_TIMEOUT` (180 s by default) for the new container, so on a very large album run `deploy/update.sh` by hand with a longer one for that release.
 
-Migrations run automatically at start. Take a database dump first (step 9) before any upgrade. Upgrading from a release without `FORGET_KEY` in `.env.example`? Set it first: see [Upgrading from before the forget key](#upgrading-from-before-the-forget-key).
+Migrations run in the deploy, before the swap, and again (finding nothing to do) when the container starts. Upgrading from a release without `FORGET_KEY` in `.env.example`? Set it first: see [Upgrading from before the forget key](#upgrading-from-before-the-forget-key).
 
-The app's port is now published on `127.0.0.1` only (`APP_BIND`). If other devices used to open the album as `http://<server>:<port>`, put Caddy in front instead (step 6); `APP_BIND=0.0.0.0` does not bring plain http back. Signing in needs https, since the session cookie is `Secure` in production, and without a proxy anyone can forge the `X-Forwarded-For` the sign-in rate limits go by. A proxy on another machine needs `APP_BIND` set to an address it can reach, a firewall that really covers the port (Docker's published ports bypass ufw), and to set `X-Forwarded-For` itself.
+The app's port is now published on `127.0.0.1` only (`APP_BIND`). If other devices used to open the album as `http://<server>:<port>`, put a reverse proxy (nginx or Caddy) in front instead (step 6); `APP_BIND=0.0.0.0` does not bring plain http back. Signing in needs https, since the session cookie is `Secure` in production, and without a proxy anyone can forge the `X-Forwarded-For` the sign-in rate limits go by. A proxy on another machine needs `APP_BIND` set to an address it can reach, a firewall that really covers the port (Docker's published ports bypass ufw), and to set `X-Forwarded-For` itself.
 
  In-flight photo processing is given 45 seconds to finish before the old container stops. A description backfill that is still submitting is cut short by an upgrade: the Admin page says so under that run within about an hour. Wait until no row of that run still reads "in progress" (batches already sent keep processing at Anthropic for up to a day), then run the backfill again for the remaining items; the app refuses to start a new run while one is open, so nothing is sent twice.
 
 **After the upgrade that adds the storage check** (the `.album-install-id` marker), an existing album shows **This storage has not been claimed by this album yet** on its Admin page, once. Press **Claim this storage** on the live site — never on a staging site that shares its media folder — and cleaning up the media folder (track files left by failed imports, the count of folders with no photo) stays off until you do. If a staging site shares the folder and runs this version first, it shows the same notice; leave it alone there. See "The install marker" in §9.
+
+### How a deploy runs
+
+`deploy/update.sh`, in order (the script's header has the details):
+
+1. picks the commit (never an older one than is deployed) and hands over to that commit's own copy of the script;
+2. stops, changing nothing, if the disk holding Docker's data or the dumps has less than `MIN_FREE_GB` (6) free;
+3. moves the checkout to the commit (`.env` and `docker-compose.override.yml` are untracked and stay);
+4. builds the new images as `<project>-app:next` (and `-ml:next`) **while the album keeps serving**; a failed build puts the checkout back and changes nothing else;
+5. dumps the database to `backups/<instance>/db-pre-deploy-<instance>-<time>.sql.gz` beside the checkout, now rather than before the build, so the restore point holds every upload made until this moment; keeps the newest `KEEP_DUMPS` (5);
+6. applies the new migrations in a one-off container of the new image, **with the old version still serving**. A migration the old code cannot run against (see below) stops the old version first. If a migration fails, the old version keeps running (or is started again), and the script says so;
+7. keeps what ran as `<project>-app:previous`, makes the new build `:current`, and recreates the containers (photo processing in progress gets 45 seconds to finish);
+8. waits up to `HEALTH_TIMEOUT` (180 s) for `/api/health`. If it never answers, puts `:previous` back as `:current`, the checkout back at the commit before, starts that, and fails the deploy;
+9. prunes old images and day-old build cache, and fetches the public address; the GitHub workflow fetches it again from outside.
+
+The family sees the album pause for the length of the container restart, normally under half a minute.
+
+### Writing a migration that is safe to deploy
+
+The old version keeps serving while the new migrations go in, so each migration must leave a database the **previous** release can still use: add tables and nullable columns (or columns with a default), add indexes, never drop or rename in the same release that stops using something. Remove the old column one release later. A migration that cannot be written that way (a rename the old code would trip over) says so on its first line:
+
+```sql
+-- deploy: stop-the-old-version-first
+```
+
+and the deploy then stops the old version before applying it (a minute of "album unavailable" instead of errors). CI applies every change's migrations to a database already holding the previous release's demo content and 500 more photos (`ci.yml`, "migrations on a database with data"), so a unique index over duplicates or `NOT NULL` on a filled column fails there rather than on the family's data. Staging is the rehearsal on a real copy of the data: merge `main` into `staging` and let it deploy there first for anything with a migration.
+
+### When a migration fails
+
+The deploy stops, the album keeps running the old version, and Prisma records the migration as failed. Until that is cleared, every later deploy (and every start of a container with the new image) refuses with `P3009: migrate found failed migrations`. On the server, in the instance's folder:
+
+```bash
+# what failed and why
+docker compose run --rm --no-deps --entrypoint ./node_modules/.bin/prisma app migrate status
+docker compose logs --tail 50 app
+```
+
+A failed migration may have done part of its work before the statement that failed. Look at what it got to (the error names the statement; `docker compose exec db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'` and `\d "TableName"` show the tables). If it changed nothing, or once you have undone what it did, mark it rolled back, fix the migration in a new commit, and deploy that:
+
+```bash
+docker compose run --rm --no-deps --entrypoint ./node_modules/.bin/prisma app migrate resolve --rolled-back 20261201000000_the_migration_name
+```
+
+Or, if it is quicker to finish its remaining statements by hand, do that and mark it done with `migrate resolve --applied <name>` instead. If in doubt, the deploy's dump from a minute before is in `backups/<instance>/`. Never edit a migration that has already been applied anywhere; write a new one.
+
+### Rolling back
+
+The deploy rolls back by itself when the new version does not come up healthy. To go back by hand to the version before the last deploy (in the instance's folder):
+
+```bash
+git log --oneline -3                                             # what is deployed; note the one before
+docker image inspect "$(basename "$PWD" | tr A-Z a-z)-app:previous" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+docker tag "$(basename "$PWD" | tr A-Z a-z)-app:previous" "$(basename "$PWD" | tr A-Z a-z)-app:current"
+git reset --hard <that commit>                                   # as the checkout's owner
+docker compose up -d
+```
+
+The previous version runs on the database the new one migrated; with backward-compatible migrations (above) that works. If it does not, restore the deploy's dump (`backups/<instance>/`, newest first) as in step 9, "Restoring an older dump over the same photos". Revert the change on `main` too, or the next deploy brings it back.
+
+### What a deploy builds
+
+The server builds the image itself from the checked-out commit, on the same machine that serves the album. The base images (`node`, `python`, `pgvector`) are pinned by digest in the Dockerfiles and `docker-compose.yml`, so every build starts from the same bytes as the one CI tested, and Dependabot proposes new digests as ordinary pull requests. What still comes from the internet at build time is the npm packages (pinned exactly by `pnpm-lock.yaml`) and Debian's `ffmpeg` and `tini` (whatever the mirror has that day).
+
+Shipping the very image CI built (GitHub's container registry, pulled by the server) would make that exact and the deploy a few seconds, without the build's load on the live machine. It is not done yet because the map settings (`NEXT_PUBLIC_*`) are baked into the image at build time and differ between staging and live, so CI would need them per instance as repository variables, and the server would need a login to pull a private package. Until then: deploys build while the old version serves (step 4 above), and the build cache is pruned to a day.
 
 ### Upgrading from before the forget key
 
@@ -445,7 +561,7 @@ The map uses OpenStreetMap's public tile server, which is fine for family use. F
 
 ## 13. Staging alongside production
 
-To run a staging copy on the same server, clone the `staging` branch into a second folder such as `~/photoalbum-staging`, give it its own `.env` with a different `APP_URL` (for example `staging.album.example.com`), a different `APP_PORT` (say `3100`), and add a second site block in the Caddyfile pointing at that port. Compose names the volumes after the folder, so the two installs keep separate databases and photos.
+To run a staging copy on the same server, clone the `staging` branch into a second folder such as `~/photoalbum-staging`, give it its own `.env` with a different `APP_URL` (for example `staging.album.example.com`), a different `APP_PORT` (say `3100`), and add a second site in nginx (or Caddy) pointing at that port. Compose names the volumes **and the images** after the folder, so the two installs keep separate databases, photos and builds: `docker compose up -d` in one folder can only ever start that folder's own build. Give each its own `FORGET_KEY`, its own `ORIGINALS_S3_PREFIX` with storage Option 2, and keep the folder names distinct (two folders with the same name in different places would share a project name, and with it images and volumes).
 
 To have the two work from one set of photographs instead, see [MOVE-MEDIA.md](MOVE-MEDIA.md) — sharing the media folder without also sharing the database does more harm than good (the install marker, §9, stops the second install from cleaning anything up, but that is all it can do), and there is a migration rule that comes with sharing both.
 
@@ -453,14 +569,15 @@ To have the two work from one set of photographs instead, see [MOVE-MEDIA.md](MO
 
 | Symptom | What to check |
 |---|---|
-| Certificate error or Caddy cannot get a certificate | DNS must resolve to this server and ports 80 and 443 must be open. `sudo journalctl -u caddy -n 50` shows the reason. |
+| Certificate error, or certbot / Caddy cannot get a certificate | DNS must resolve to this server and ports 80 and 443 must be open. nginx: `sudo certbot certificates`, `sudo certbot renew --dry-run`, `sudo journalctl -u certbot -n 50`. Caddy: `sudo journalctl -u caddy -n 50`. |
 | Site loads but sign-in email never arrives | `docker compose logs app \| grep -i smtp`. Wrong port and `SMTP_SECURE` pairing (587 with false, 465 with true) is the usual cause. Uninvited addresses receive nothing by design. |
 | Links in emails point to localhost | `APP_URL` is still the default. Fix it in `.env` and run `docker compose up -d`. |
-| Upload fails part way through | Proxy body limit. Confirm the `max_size` block in the Caddyfile and reload Caddy. |
+| Upload fails part way through | Proxy body limit: `client_max_body_size 2g;` in the nginx site (then `sudo nginx -t && sudo systemctl reload nginx`), or the `max_size` block in the Caddyfile. |
+| 502 Bad Gateway | The app container is not answering: `docker compose ps`, `docker compose logs --tail 50 app`. A failed migration shows there; see "When a migration fails". |
 | Photo stays on the spinner | `docker compose logs app` shows the processing error. The photo page offers Re-process. HEIC files take a few seconds each. |
 | `docker compose up` fails with a database error | `docker compose logs db`. If you changed `POSTGRES_PASSWORD` after the first start, the existing volume keeps the old password; either restore the old value or recreate the volume. |
-| Disk is filling up | Photos live in the `photoalbum_photos` volume under `/var/lib/docker/volumes`. Move Docker's data root to a larger disk or attach block storage there. |
-| Container shows unhealthy | `curl http://127.0.0.1:3000/api/health` on the server. A 503 means the database is unreachable. |
+| Disk is filling up | `df -h / /var/lib/docker` and `docker system df`. In order: `docker builder prune -a -f` (build cache), old dumps in `backups/<instance>/` and `/var/backups/photoalbum/` (and any `photos-*.tgz` from an older backup script), `sudo du -sh /var/lib/docker/containers` (logs; capped at 100 MB a container by the compose file since it was recreated). Photos live in the `<project>_photos` volume; [MOVE-MEDIA.md](MOVE-MEDIA.md) moves them to their own drive. |
+| Container shows unhealthy | `curl http://127.0.0.1:3000/api/health` on the server. A 503 means the database is unreachable. `curl -s http://127.0.0.1:3000/api/health?ready=1` says more (worker, queue, disk); [MONITORING.md](MONITORING.md). |
 
 Useful commands:
 
@@ -474,38 +591,25 @@ docker system df                  # disk used by images and volumes
 
 ## Continuous deployment
 
-Two GitHub Actions workflows in `.github/workflows/` deploy on push, the
-same way the other sites on the family server do: **push to `staging`**
-and the staging instance updates itself; **push to `main`** and the live
-instance does. Both are called from `ci.yml` only after its `test` and
-`docker` jobs pass for the pushed commit, and they deploy exactly that
-commit. Each is one job with one SSH step that runs the shared
-[`deploy/update.sh`](../deploy/update.sh) on the server with four
-variables (`APP_DIR`, `BRANCH`, `APP_PORT`, and `DEPLOY_SHA`, the commit
-CI tested). The script skips a commit older than the one already deployed
-(CI runs can finish out of order), hands over to the target commit's own
-copy of `update.sh` (when it is new enough to take it), dumps the database
-to a `backups/` folder next to the checkout and stops if the dump fails,
-resets the checkout to the commit (`.env` and `docker-compose.override.yml` are
-untracked and survive), makes a `FORGET_KEY` in `.env` if there is none
-(and stops instead if the database already keeps names forgotten under
-one), runs `docker compose up --build -d`, waits for `/api/health`, and
-prunes old images. A commit that is no longer on the
-branch (force-pushed away) is skipped with a note; if the branch was
-rewound past what is deployed, the older commit is deployed. A deploy rebuilds the image, so expect a short
-outage of a minute or two per push; in-flight photo processing gets 45
-seconds to finish first. Check the server's free disk space before
-pushing a release (see step 10): a deploy that fills the disk can take
-Postgres down with it.
+Two GitHub Actions workflows in `.github/workflows/` deploy on push: **push to `staging`** and the staging instance
+updates itself; **push to `main`** and the live instance does. Both are called from `ci.yml` only after all its tests
+(including migrations on a database with data) and the image build pass for the pushed commit, and they deploy exactly
+that commit. Each is one job: it refuses to run without the server's host key fingerprint, runs the shared
+[`deploy/update.sh`](../deploy/update.sh) over SSH with `APP_DIR`, `BRANCH`, `APP_PORT` and `DEPLOY_SHA` (["How a deploy
+runs"](#how-a-deploy-runs): build while serving, dump, migrate while serving, swap, health-gate, roll back by itself),
+then fetches the public address from GitHub's side and fails if it does not answer. A commit that is no longer on the
+branch (force-pushed away) is skipped with a note; if the branch was rewound past what is deployed, the older commit is
+deployed. Check the server's free disk space before pushing a release (step 10): the deploy refuses to start below 6 GB.
 
 | Branch | Workflow | Checkout | Port |
 |---|---|---|---|
 | `staging` | `deploy-staging.yml` | `/cieply/sites/cieply.com/PhotoAlbum` | 3005 (dev.cieply.com) |
 | `main` | `deploy-production.yml` | `/cieply/sites/cieply.com/PhotoAlbum-live` | 3004 (cieply.com) |
 
-Until the three secrets below exist, or until the instance's folder exists
-on the server, a workflow prints a note and exits green. A red CI run
-means no deploy; `staging` is still the rehearsal for `main`.
+Until the first three secrets below exist, or until the instance's folder exists on the server, a workflow prints a
+note and exits green; with them but without `DEPLOY_HOST_FINGERPRINT` it fails. A red CI run means no deploy. `staging`
+is the rehearsal for `main` only if `main` is merged into it first: do that, and let staging deploy, for any change
+with a migration.
 
 Staging and live deploys share one queue (one server, one small disk). A
 queue holds one running and one waiting deploy, so a newer deploy of
@@ -517,16 +621,14 @@ To arm it (a private repo needs two keys: one for the runner to reach the
 server, one for the server to read GitHub):
 
 1. **Runner → server.** On the server, `ssh-keygen -t ed25519 -f
-   photoalbum-actions -N ''`, append the `.pub` half to the deploy user's
-   `~/.ssh/authorized_keys` (a user with passwordless sudo: the script
-   runs git as the checkout's owner and docker via sudo), then add the
+   photoalbum-actions -N ''`, put the `.pub` half in the deploy user's
+   `~/.ssh/authorized_keys` **restricted to deploying** (next section), then add the
    repository secrets `DEPLOY_HOST` (the server's hostname, no `https://`),
    `DEPLOY_USER` and `DEPLOY_SSH_KEY` (the private half). Delete the
-   private key file afterwards. Add `DEPLOY_HOST_FINGERPRINT` too, the
+   private key file afterwards. Add `DEPLOY_HOST_FINGERPRINT`, the
    server's host key fingerprint from `ssh-keygen -l -f
    /etc/ssh/ssh_host_ed25519_key.pub | cut -d ' ' -f2` on the server (it
-   starts `SHA256:`); without it the runner does not check whom it hands the
-   deploy key to. If the deploy then fails on the fingerprint, the server
+   starts `SHA256:`); the deploy does not run without it. If the deploy then fails on the fingerprint, the server
    offered another key type: use that key's `.pub` file instead.
 2. **Server → GitHub.** The checkout's owner needs a key that can read the
    repo: a read-only deploy key in their `~/.ssh` (step 4 above) or a
@@ -536,10 +638,33 @@ server, one for the server to read GitHub):
    without a commit, re-run that deploy job, or use **Run workflow** on CI
    for the branch (it tests the tip again first).
 
+### A deploy key that can only deploy
+
+The repository is public and the deploy key is an Actions secret: anyone who gets write access to the repository (a
+stolen GitHub session or token) can make a workflow use it. Unrestricted, it is a shell on the server with sudo, on the
+machine that holds the photos and the role that writes both buckets. Restricted, it can only ask the server to deploy a
+commit that is already on `main` or `staging`:
+
+```bash
+# as root on the server, once
+sudo adduser --disabled-password --gecos '' photoalbum-deploy
+sudo install -d -m 755 /usr/local/lib/photoalbum
+sudo install -m 755 /cieply/sites/cieply.com/PhotoAlbum-live/deploy/ssh-deploy-gate.sh /usr/local/lib/photoalbum/
+printf '%s\n' 'main     /cieply/sites/cieply.com/PhotoAlbum-live  3004' 'staging  /cieply/sites/cieply.com/PhotoAlbum       3005' | sudo tee /etc/photoalbum-deploy.conf
+printf '%s\n' 'Defaults!/usr/local/lib/photoalbum/ssh-deploy-gate.sh env_keep += "SSH_ORIGINAL_COMMAND"' 'photoalbum-deploy ALL=(root) NOPASSWD: /usr/local/lib/photoalbum/ssh-deploy-gate.sh' | sudo tee /etc/sudoers.d/photoalbum-deploy
+sudo chmod 440 /etc/sudoers.d/photoalbum-deploy && sudo visudo -c
+# the key, with its forced command (one line):
+echo "command=\"sudo -n /usr/local/lib/photoalbum/ssh-deploy-gate.sh\",restrict $(cat photoalbum-actions.pub)" | sudo tee -a ~photoalbum-deploy/.ssh/authorized_keys
+```
+
+(Make `~photoalbum-deploy/.ssh` first: `sudo install -d -m 700 -o photoalbum-deploy -g photoalbum-deploy ~photoalbum-deploy/.ssh`, and the file `600` owned by that user.) Then set the `DEPLOY_USER` secret to `photoalbum-deploy`, and remove the key from the old deploy user's `authorized_keys`. Whatever the runner sends, the server runs [`deploy/ssh-deploy-gate.sh`](../deploy/ssh-deploy-gate.sh), which reads only the line `# photoalbum-deploy branch=… sha=…` the workflows send and runs `deploy/update.sh` for that branch's checkout from `/etc/photoalbum-deploy.conf`; `update.sh` then deploys the commit only if it is on the branch. The installed gate is root's, outside the checkout, so a change merged to the repository cannot change it; re-install it by hand after reviewing a change to it.
+
+What remains: whatever is merged to `main` runs on the server as root (it is the album). So also turn on, in GitHub: two-factor authentication for every account with write access, and branch protection on `main` and `staging` requiring the `test` check and a pull request ([OWNER-CHECKLIST.md](OWNER-CHECKLIST.md)).
+
 The production workflow points at a second checkout,
 `PhotoAlbum-live`, with its own `.env` (`APP_PORT=3004`, `APP_URL`
 `https://cieply.com`) and its own data directory — see step 13. It skips
-until that folder exists.
+until that folder exists. [SERVER.md](SERVER.md) describes the server as it is.
 
 ## Security headers
 
