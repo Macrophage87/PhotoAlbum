@@ -369,6 +369,9 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
         Viewer(
             api, baseUrl, shown, open, kind.title,
             onClose = { viewing = null },
+            // Swiping on past the photos fetched so far fetches the next ones, as scrolling the grid does.
+            more = next != null,
+            onNearEnd = { if (next != null) loadMore() },
             // What was changed while looking: a favorite list is asked for again; elsewhere the grid keeps its place,
             // drops what went to the trash and shows the new words.
             onChanged = { changes ->

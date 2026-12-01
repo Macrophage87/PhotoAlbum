@@ -1812,46 +1812,9 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
     }
 }
 
-/**
- * The album's small pictures already fetched and drawn, so scrolling back up a grid does not draw them again. The
- * bigger copies (one photo looked at on its own) have a budget of their own, so that looking at a few photos does not
- * push a whole grid of small ones out. Between visits, what was fetched is kept by AlbumApi in the app's cache.
- */
-private val pictures = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
-    override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-}
-
-private val largePictures = object : android.util.LruCache<String, Bitmap>(48 * 1024 * 1024) {
-    override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-}
-
-/** Which of the two a picture is kept in: the album's small copies are the ones its addresses call "thumb". */
-private fun keptIn(path: String): android.util.LruCache<String, Bitmap> = if (path.contains("/thumb")) pictures else largePictures
-
-/**
- * One of the album's own pictures, fetched as this member. `description` is what TalkBack says for it ("Photo, Aug 12,
- * low tide"); left out, the picture is passed over, which is right only where words beside it say the same.
- */
-@Composable
-internal fun AlbumPicture(api: AlbumApi, path: String, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Fit, description: String? = null) {
-    val kept = keptIn(path)
-    val bitmap by produceState<Bitmap?>(initialValue = kept.get(path), path) {
-        value = kept.get(path) ?: withContext(Dispatchers.IO) {
-            try {
-                val bytes = api.bytes(path)
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { kept.put(path, it) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                null
-            } catch (e: OutOfMemoryError) {
-                // A picture too big to draw just now is left blank; the grid and the app carry on.
-                kept.evictAll()
-                null
-            }
-        }
-    }
-    bitmap?.let { Image(it.asImageBitmap(), contentDescription = description, contentScale = scale, modifier = modifier) }
+/** This phone's own pictures already drawn small, so scrolling back through its photos does not draw them again. */
+private val phoneThumbnails = object : android.util.LruCache<Uri, Bitmap>(16 * 1024 * 1024) {
+    override fun sizeOf(key: Uri, value: Bitmap): Int = value.byteCount
 }
 
 private fun loadThumbnail(context: Context, uri: Uri): Bitmap? = try {
@@ -1867,8 +1830,8 @@ private fun loadThumbnail(context: Context, uri: Uri): Bitmap? = try {
 @Composable
 private fun Thumbnail(uri: Uri, modifier: Modifier = Modifier, description: String? = null) {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(initialValue = null, uri) {
-        value = withContext(Dispatchers.IO) { loadThumbnail(context, uri) }
+    val bitmap by produceState<Bitmap?>(initialValue = phoneThumbnails.get(uri), uri) {
+        value = phoneThumbnails.get(uri) ?: withContext(Dispatchers.IO) { loadThumbnail(context, uri) }?.also { phoneThumbnails.put(uri, it) }
     }
     val drawn = bitmap
     if (drawn != null) Image(drawn.asImageBitmap(), contentDescription = description, contentScale = ContentScale.Crop, modifier = modifier)

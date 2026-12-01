@@ -345,6 +345,9 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
         Viewer(
             api, baseUrl, all, at, person.name,
             onClose = { viewing = null },
+            // Swiping on past the photos fetched so far fetches the next ones, as scrolling the grid does.
+            more = next != null,
+            onNearEnd = { if (next != null) loadMore() },
             // What was changed while looking (words, the trash) is shown in the grid without fetching it all again.
             onChanged = { changed ->
                 val kept = all.filterNot { changed[it.id]?.trashed == true }

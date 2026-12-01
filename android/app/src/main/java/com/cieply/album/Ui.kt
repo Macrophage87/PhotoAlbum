@@ -65,6 +65,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -565,9 +567,12 @@ enum class Tab(val label: String, val icon: ImageVector) {
  */
 @Composable
 fun TabFrame(at: Tab, onGo: (Tab) -> Unit, content: @Composable () -> Unit) {
-    if (isWide()) {
+    // A phone on its side is too short for the bottom bar and the photos both: it has the rail at the side, which
+    // scrolls when the screen is too short for all of it.
+    val sideways = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp && it.screenHeightDp < 480 }
+    if (isWide() || sideways) {
         Row(Modifier.fillMaxSize()) {
-            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.width(104.dp)) {
+            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.width(104.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainer).verticalScroll(rememberScrollState())) {
                 Spacer(Modifier.size(12.dp))
                 for (tab in Tab.values()) {
                     NavigationRailItem(
