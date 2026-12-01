@@ -9,5 +9,4 @@
     notifempty
     copytruncate
     su root root
-    create 0600 root root
 }

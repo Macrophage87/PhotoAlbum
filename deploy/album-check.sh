@@ -158,6 +158,17 @@ if [ "${MAIL_CHECK:-on}" != off ]; then
   fi
 fi
 
+# the root-run copies (docs/MONITORING.md) against the checkout's: a change merged since needs reviewing and installing
+INSTALLED="${INSTALLED_SCRIPTS:-/usr/local/lib/photoalbum}"
+if [ -d "$INSTALLED" ]; then
+  STALE=
+  for f in "$INSTALLED"/*.sh; do
+    [ -f "$f" ] && [ -f "deploy/$(basename "$f")" ] || continue
+    cmp -s "$f" "deploy/$(basename "$f")" || STALE="$STALE $(basename "$f")"
+  done
+  if [ -n "$STALE" ]; then say WARN scripts "the installed copy differs from the checkout's:$STALE (docs/MONITORING.md, 'Updating the installed scripts')"; fi
+fi
+
 TEXT=$(printf '%s\n' "${REPORT[@]}")
 echo "== $(date -Is) $APP_DIR =="
 echo "$TEXT"

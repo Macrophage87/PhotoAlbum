@@ -207,7 +207,7 @@ echo "== media: $FILES files, $BYTES bytes =="
 # 3b. the server-only files (.env, its FORGET_KEY and the rest), encrypted so only the keys' holders can read them
 if [ -n "${SAFETY_COPY_BUNDLE_RECIPIENTS:-}" ]; then
   BUNDLE="$STATE_DIR/server-bundle-$STAMP.tar.gz.gpg"
-  if APP_DIR="$APP_DIR" bash "$APP_DIR/deploy/server-bundle.sh" "$SAFETY_COPY_BUNDLE_RECIPIENTS" "$BUNDLE"; then
+  if APP_DIR="$APP_DIR" bash "$(dirname "$(readlink -f "$0")")/server-bundle.sh" "$SAFETY_COPY_BUNDLE_RECIPIENTS" "$BUNDLE"; then
     aws_in -v "$STATE_DIR:/state:ro" -- s3 cp "/state/$(basename "$BUNDLE")" "$DEST/server-bundle/$(basename "$BUNDLE")" \
       --storage-class DEEP_ARCHIVE --no-progress --only-show-errors
     echo "== server files: $DEST/server-bundle/$(basename "$BUNDLE") =="

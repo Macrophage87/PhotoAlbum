@@ -8,5 +8,5 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 # A copy outside the checkout, owned by root, so a deploy cannot change what root runs here.
-ExecStart=/usr/local/sbin/photoalbum-check
+ExecStart=/usr/local/lib/photoalbum/album-check.sh
 TimeoutStartSec=5min
