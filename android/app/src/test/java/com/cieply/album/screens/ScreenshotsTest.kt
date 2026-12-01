@@ -91,6 +91,7 @@ class ScreenshotsTest {
 
     @After
     fun stop() {
+        initialFocus?.setBoolean(null, true)
         album.close()
     }
 
@@ -104,6 +105,30 @@ class ScreenshotsTest {
         }
         settle()
     }
+
+    /**
+     * A dialog that asks for something, as a phone shows it. A phone is in touch mode; the build machine is not, and
+     * there Android gives a new window's first box the keyboard's focus, whose blinking cursor keeps the test from
+     * ever seeing the screen settle. So the dialog is shown in touch mode, as a finger would have opened it.
+     */
+    private fun showDialog(fontScale: Float = 1f, content: @Composable () -> Unit) {
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        // And Compose's own "focus the first box of a new window" is turned off for the shot, where this version has it;
+        // it is put back after the test.
+        try {
+            val flag = Class.forName("androidx.compose.ui.ComposeUiFlags").getDeclaredField("isInitialFocusOnFocusableAvailable")
+            flag.isAccessible = true
+            if (flag.getBoolean(null)) {
+                flag.setBoolean(null, false)
+                initialFocus = flag
+            }
+        } catch (e: Exception) {
+            // Not in this version of Compose: touch mode alone keeps the focus away.
+        }
+        show(fontScale) { content() }
+    }
+
+    private var initialFocus: java.lang.reflect.Field? = null
 
     /** Lets the pretend album answer and the screen draw what it said. */
     private fun settle() {
@@ -407,19 +432,19 @@ class ScreenshotsTest {
 
     @Test
     fun newActivityHugeText() {
-        show(fontScale = 2f) { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
+        showDialog(fontScale = 2f) { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
         capture("new-activity-huge-text")
     }
 
     @Test
     fun newActivity() {
-        show { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
+        showDialog { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
         capture("new-activity")
     }
 
     @Test
     fun newTripHugeText() {
-        show(fontScale = 2f) { NewTripDialog(api, null, onMade = {}, onClose = {}) }
+        showDialog(fontScale = 2f) { NewTripDialog(api, null, onMade = {}, onClose = {}) }
         capture("new-trip-huge-text")
     }
 
