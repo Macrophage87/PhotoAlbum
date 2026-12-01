@@ -48,6 +48,8 @@ export function failureForStatus(status: number, serverMessage?: string): Upload
   if (status === 401) return { kind: "signedout", message: "You were signed out. Sign in again and the rest will go up." };
   // 0 is what a browser reports when it abandoned the request rather than getting an answer.
   if (status === 0) return { kind: "network", message: "The connection dropped." };
+  // The album's disk is full: trying again will not help until somebody makes room, so it is said, not retried.
+  if (status === 507) return { kind: "rejected", message: serverMessage ?? "The album's storage is full." };
   if (status === 408 || status === 429 || status >= 500) return { kind: "server", message: serverMessage ?? "The album could not take it just then." };
   return { kind: "rejected", message: serverMessage ?? `The album would not take it (${status}).` };
 }
