@@ -119,6 +119,14 @@ Resources:
               - s3:DeleteObject
               - s3:AbortMultipartUpload
             Resource: !Sub "${OriginalsBucket.Arn}/*"
+          # For the nightly safety copy (deploy/safety-copy.sh), which copies this bucket S3 to S3 with the same role.
+          # It asks the CLI not to copy tags, so GetObject is enough; reading tags is allowed too, so a copy made with the
+          # CLI's default settings (which read them for every file over 8 MB) does not fail on clips and scans. Read only.
+          - Sid: ReadTagsForTheSafetyCopy
+            Effect: Allow
+            Action:
+              - s3:GetObjectTagging
+            Resource: !Sub "${OriginalsBucket.Arn}/*"
 
 Outputs:
   BucketName:
