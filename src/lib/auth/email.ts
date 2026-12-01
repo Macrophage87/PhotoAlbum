@@ -35,12 +35,15 @@ export async function sendMail(mail: Mail): Promise<void> {
   await t.sendMail({ from: env().SMTP_FROM, ...mail });
 }
 
+/** Text made safe to put into an email's HTML: a name like "Tom & Ann <Cieply>" shows as typed, never as markup. */
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
 export function magicLinkEmail(to: string, link: string): Mail {
   return {
     to,
     subject: "Your sign-in link",
     text: `Sign in to the family album:\n\n${link}\n\nOpen the link and press Sign in. It works once and expires in 15 minutes.`,
-    html: `<p>Sign in to the family album:</p><p><a href="${link}">${link}</a></p><p>Open the link and press <b>Sign in</b>. It works once and expires in 15 minutes.</p>`,
+    html: `<p>Sign in to the family album:</p><p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p><p>Open the link and press <b>Sign in</b>. It works once and expires in 15 minutes.</p>`,
   };
 }
 
@@ -49,6 +52,6 @@ export function inviteEmail(to: string, link: string, invitedBy: string): Mail {
     to,
     subject: "You're invited to the family photo album",
     text: `${invitedBy} invited you to the family photo album.\n\nAccept your invite:\n${link}\n\nThe invite expires in 14 days.`,
-    html: `<p>${invitedBy} invited you to the family photo album.</p><p><a href="${link}">Accept your invite</a></p><p>The invite expires in 14 days.</p>`,
+    html: `<p>${escapeHtml(invitedBy)} invited you to the family photo album.</p><p><a href="${escapeHtml(link)}">Accept your invite</a></p><p>The invite expires in 14 days.</p>`,
   };
 }
