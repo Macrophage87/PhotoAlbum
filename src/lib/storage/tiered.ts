@@ -12,6 +12,15 @@ function isEnoent(err: unknown): boolean {
 }
 
 /**
+ * Whether a key is one the offload job may have moved to S3: an item's original (photos/<id>/original.<ext>). Every
+ * other key (renditions, posters, visitor and television copies, the notes beside them) only ever lives on the disk,
+ * so a miss there is the answer, with no S3 request to pay for or to fail.
+ */
+export function mayBeRemote(key: string): boolean {
+  return /(^|\/)original\.[A-Za-z0-9]+$/.test(key);
+}
+
+/**
  * Option 2 storage: everything is written to the server's disk as before, and originals are later moved to S3 by the
  * offload job (./offload.ts), which then frees the disk. S3's own lifecycle rule moves an original from Standard to
  * Glacier Instant Retrieval 90 days after it arrived there; both are read the same way, at once.
@@ -44,13 +53,21 @@ export class TieredStorage extends LocalStorage {
     try {
       return await super.getStream(key, range);
     } catch (err) {
-      if (!isEnoent(err)) throw err;
+      if (!isEnoent(err) || !mayBeRemote(key)) throw err;
       return this.remote.get(this.remoteKey(key), range);
     }
   }
 
   override async exists(key: string): Promise<boolean> {
-    return (await super.exists(key)) || (await this.remote.head(this.remoteKey(key))) !== null;
+    if (await super.exists(key)) return true;
+    return mayBeRemote(key) && (await this.remote.head(this.remoteKey(key))) !== null;
+  }
+
+  override async stat(key: string): Promise<{ size: number; mtimeMs: number } | null> {
+    const local = await super.stat(key);
+    if (local || !mayBeRemote(key)) return local;
+    const head = await this.remote.head(this.remoteKey(key));
+    return head ? { size: head.size, mtimeMs: head.mtimeMs ?? 0 } : null;
   }
 
   override async delete(key: string): Promise<void> {

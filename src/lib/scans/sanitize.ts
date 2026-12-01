@@ -1,5 +1,5 @@
 import { promisify } from "node:util";
-import { gzip, inflateRaw } from "node:zlib";
+import { gzip, inflateRaw, type ZlibOptions } from "node:zlib";
 import sharp from "sharp";
 import type { ScanFormat } from "@/lib/media/mime";
 
@@ -16,7 +16,7 @@ import type { ScanFormat } from "@/lib/media/mime";
  */
 
 const gzipAsync = promisify(gzip);
-const inflateRawAsync = promisify(inflateRaw);
+const inflateRawAsync = (input: Buffer, opts: ZlibOptions) => new Promise<Buffer>((resolve, reject) => inflateRaw(input, opts, (err, out) => (err ? reject(err) : resolve(out))));
 
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const CHUNK_JSON = 0x4e4f534a;
@@ -802,6 +802,9 @@ function spzSize(raw: Buffer): number | null {
   return 16 + points * perPoint;
 }
 
+/** The most an SPZ may inflate to: a phone's splat of a few million points is well under this. */
+export const SPZ_INFLATE_MAX = 512 * 1024 * 1024;
+
 /**
  * An SPZ is a gzip stream of a 16-byte header (magic "NGSP", version, point count, degree, fractional bits, flags,
  * a reserved byte) and fixed arrays — no names and no strings. What could ride along is outside that: the gzip
@@ -821,7 +824,8 @@ export async function sanitizeSpz(input: Buffer): Promise<Buffer | null> {
   let raw: Buffer;
   try {
     // A raw inflate stops where the first member's deflate stream ends; whatever follows is never read.
-    raw = await inflateRawAsync(input.subarray(at));
+    // Held to SPZ_INFLATE_MAX: a few megabytes of compressed zeros would otherwise inflate to gigabytes.
+    raw = await inflateRawAsync(input.subarray(at), { maxOutputLength: SPZ_INFLATE_MAX });
   } catch {
     return null;
   }

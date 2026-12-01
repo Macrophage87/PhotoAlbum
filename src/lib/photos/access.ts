@@ -49,5 +49,6 @@ export function mediaTripNameable(viewer: Viewer, trip: ContainerAccessFields | 
 /** Cache directive for a media response: shared caches only for items anyone on the internet could fetch anyway. */
 export function mediaCacheControl(media: MediaAccessFields, versioned: boolean): string {
   if (!versioned) return "private, max-age=0, must-revalidate";
-  return isPubliclyViewable(media) ? "public, max-age=31536000, immutable" : "private, max-age=86400";
+  // The version moves whenever the picture or who may see it changes, so a private copy is kept as long as a public one.
+  return isPubliclyViewable(media) ? "public, max-age=31536000, immutable" : "private, max-age=31536000, immutable";
 }

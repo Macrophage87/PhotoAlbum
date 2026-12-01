@@ -10,6 +10,11 @@ export interface StorageProvider {
   /** `range` is inclusive byte offsets, for video playback (HTTP 206). `size` is always the whole object's size. */
   getStream(key: string, range?: { start: number; end: number }): Promise<{ stream: Readable; size: number }>;
   exists(key: string): Promise<boolean>;
+  /**
+   * The object's size and last change, without opening it; null when there is none. For a response's validators
+   * (ETag) and its length, before deciding whether to send anything at all.
+   */
+  stat?(key: string): Promise<{ size: number; mtimeMs: number } | null>;
   /** Put a finished object in place under another key, replacing any there, in one step: nobody sees half of it. */
   move(from: string, to: string): Promise<void>;
   delete(key: string): Promise<void>;
