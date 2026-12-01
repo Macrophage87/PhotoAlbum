@@ -70,7 +70,7 @@ export async function SignedInPlaces({
                 </div>
                 <form action={signOutBrowser}>
                   <input type="hidden" name="id" value={b.id} />
-                  <ConfirmSubmitButton variant="secondary" size="sm" confirmMessage={b.thisBrowser ? "Sign out of this browser?" : `Sign ${own ? "you" : who} out of ${b.name}?`}>Sign out</ConfirmSubmitButton>
+                  <ConfirmSubmitButton variant="secondary" size="sm" confirmMessage={b.thisBrowser ? "Sign out of this browser?" : own ? `Sign out of ${b.name}?` : `Sign ${who} out of ${b.name}?`}>Sign out</ConfirmSubmitButton>
                 </form>
               </li>
             ))}
