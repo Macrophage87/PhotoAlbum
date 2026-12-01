@@ -1,3 +1,5 @@
 <resources>
     <color name="album_navy">#1F3A5F</color>
+    <!-- The app's page colour (Theme.kt: background), for the window behind it. -->
+    <color name="album_page">#FBF9F5</color>
 </resources>

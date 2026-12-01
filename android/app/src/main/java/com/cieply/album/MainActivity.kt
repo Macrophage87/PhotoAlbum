@@ -13,7 +13,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -190,9 +193,24 @@ class MainActivity : ComponentActivity() {
             if (IncomingTracks.take(intent, this)) { shared.value = emptyList(); handedBack.value = null }
         }
         setContent {
-            AlbumTheme {
-                Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    App(store, handedBack.value, onHandled = { handedBack.value = null }, shared.value, onShared = { shared.value = emptyList() })
+            // The status bar's and navigation bar's icons follow the phone's dark mode, also when it is switched with
+            // the app open (the activity is not started again for that: see configChanges in the manifest).
+            val dark = isSystemInDarkTheme()
+            DisposableEffect(dark) {
+                val clear = android.graphics.Color.TRANSPARENT
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(clear, clear) { dark },
+                    navigationBarStyle = SystemBarStyle.auto(clear, clear) { dark },
+                )
+                onDispose { }
+            }
+            AlbumTheme(dark) {
+                // The page's colour runs under the status bar and the navigation bar too; only what is on it is kept
+                // clear of them.
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        App(store, handedBack.value, onHandled = { handedBack.value = null }, shared.value, onShared = { shared.value = emptyList() })
+                    }
                 }
             }
         }

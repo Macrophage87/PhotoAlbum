@@ -444,7 +444,11 @@ private fun arrangeDay(s: String): LocalDate = try {
 private fun FullScreen(title: String, onDismiss: () -> Unit, wide: Boolean = false, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            // A dialog is a window of its own, drawn under the status bar and the gesture bar on newer phones: what is on it
+            // is kept clear of them here.
+            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             Page(title, onBack = onDismiss, wide = wide) { Box(Modifier.weight(1f).fillMaxWidth()) { content() } }
+        }
         }
     }
 }
