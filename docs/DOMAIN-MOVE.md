@@ -29,7 +29,9 @@ The deployment layout this ends at is the one `DEPLOY.md` already describes:
       # umask in a subshell: the dump is readable by you only, and later commands are not affected
       (umask 077 && docker compose exec -T db sh -c 'exec pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > ~/album-before-move.sql.gz)
       gzip -cd ~/album-before-move.sql.gz | tail -n 20 | grep -c 'PostgreSQL database dump complete'   # 1, or the dump is incomplete
-      docker run --rm -v photoalbum_photos:/data:ro -v ~:/backup alpine \
+      # the volume the app really mounts (photoalbum_photos for the staging folder, photoalbum-live_photos for live)
+      VOL=$(docker inspect "$(docker compose ps -q app)" --format '{{range .Mounts}}{{if eq .Destination "/data/photos"}}{{.Name}}{{end}}{{end}}')
+      docker run --rm -v "$VOL":/data:ro -v ~:/backup alpine \
         tar czf /backup/album-photos-before-move.tgz -C /data .
       ```
       Copy both off the server before continuing.

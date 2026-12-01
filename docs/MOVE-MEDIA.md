@@ -16,6 +16,11 @@ the user that owns it.
 | Takeout archives waiting to be imported | Docker volume `photoalbum_imports` | temporary |
 | ML model weights | Docker volume `photoalbum_ml-models` | ~2 GB, re-downloadable |
 
+The names above are for a checkout in a folder called `photoalbum`. Docker names volumes after the folder the stack
+runs from, in lower case: on cieply.com live's are `photoalbum-live_photos`, `photoalbum-live_pgdata` and so on, and
+staging's (folder `PhotoAlbum`) are `photoalbum_…`. Check with `docker volume ls` and use the names it shows in every
+command below; a wrong name in `docker run -v` silently makes a new, empty volume.
+
 Under the media root is `photos/`, with one folder per item named after its id, beside a small `.album-install-id`
 file (see "The install marker" below), `imports/` for track files being imported, and, once an admin has used it,
 `quarantine/`:
