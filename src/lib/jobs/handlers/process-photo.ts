@@ -11,7 +11,7 @@ import { makeRenditions } from "@/lib/images/renditions";
 import { applyPhotoInstant } from "@/lib/photos/apply-date";
 import { readGPano } from "@/lib/images/panorama-read";
 import { editsOf } from "@/lib/images/edits";
-import { pickTripByDay, whoWasThere } from "@/lib/photos/assign";
+import { guessMayFileOn, pickTripByDay, whoWasThere } from "@/lib/photos/assign";
 import { pickTripByCoverage } from "@/lib/photos/trip-by-coverage";
 import { activityFor } from "@/lib/activities/reassign";
 import { dateByHand, dateMovedSince, lockedPhoto, offsetForKeptDate, placeByHand, tripChangedSinceQueued } from "@/lib/photos/member-owned";
@@ -133,12 +133,14 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
     let dayless: { candidates: Candidate[]; inZone: (timezone: string) => Pick<TakenAtResolution, "takenAt" | "tzOffsetMin" | "source"> | null } | null = null;
     if (!trip && resolved && !tripHeld) {
       // Only trips this member was on, where anybody said who was on them; a clock cannot tell two families apart.
-      const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true } });
+      const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true, visibility: true } });
       const day = resolved.wallDay;
       const match = pickTripByDay(candidates, day);
       // A clock with no zone of its own is read in each trip's zone.
       if (!candidates.some((c) => pickTripByDay([c], day))) dayless = { candidates, inZone: (timezone) => resolveIn(timezone) };
-      if (match) {
+      // Only onto a members-only trip: the album's own guess never puts a photograph where the public or a link can
+      // see it (see `guessMayFileOn`); it stays without a trip for its uploader to file.
+      if (match && guessMayFileOn(match)) {
         trip = await db.trip.findUnique({ where: { id: match.id } });
         // Re-resolve now that we know the trip's zone (matters when EXIF has no offset and no GPS).
         if (resolved.source === "TRIP_TZ") resolved = resolveTakenAt(exif, trip?.timezone ?? null);
@@ -164,10 +166,10 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
       }
       // No camera zone to go on: interpret the instant in the trip zone when we know it, else in UTC.
       if (!trip && !tripHeld) {
-        const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true } });
+        const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true, visibility: true } });
         // Each trip judges the instant in its own zone; still require exactly one match.
         const matches = candidates.filter((c) => pickTripByDay([c], localDayFromOffset(takenAt!, offsetMinutesInZone(takenAt!, c.timezone))));
-        if (matches.length === 1) trip = await db.trip.findUnique({ where: { id: matches[0].id } });
+        if (matches.length === 1 && guessMayFileOn(matches[0])) trip = await db.trip.findUnique({ where: { id: matches[0].id } });
         // On no trip's days: as above, once the row is locked.
         const instant = takenAt, source = takenAtSource!;
         if (matches.length === 0) dayless = { candidates, inZone: (timezone) => ({ takenAt: instant, tzOffsetMin: offsetMinutesInZone(instant, timezone), source }) };

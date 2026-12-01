@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
-import { whoWasThere } from "@/lib/photos/assign";
+import { guessMayFileOn, whoWasThere } from "@/lib/photos/assign";
 import { TRUSTED_TIME_SOURCES } from "@/lib/photos/date-from-neighbours";
 import { dateColumnToDay, localDayInZone } from "@/lib/time/local-day";
 import type { TakenAtSource } from "@/generated/prisma/enums";
@@ -56,5 +56,8 @@ export async function pickTripByCoverage<T extends { id: string; startDate: Date
   }
   if (running.size !== 1) return null;
   const [id] = running;
+  // Only onto a members-only trip, as every guess of the album's (see `guessMayFileOn`), as it stands now.
+  const now = await client.trip.findUnique({ where: { id }, select: { visibility: true } });
+  if (!now || !guessMayFileOn(now)) return null;
   return trips.find((t) => t.id === id) ?? null;
 }
