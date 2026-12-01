@@ -77,7 +77,7 @@ export default async function PrivacyPage() {
     },
     {
       name: "Showing photos on a TV (Google Cast)",
-      what: `When a member casts a slideshow from the phone app, the TV loads Google's casting software, so Google learns that the album is being cast. The TV then fetches each picture from the album with a special address that works for ${castHours} hours without signing in, for anybody who has it. Each slide carries its title, place, date and the names of the people in it, and the TV fetches map pictures around each photo's place from the map provider, in order, from your home's internet address.`,
+      what: `When a member casts a slideshow from the phone app, the TV loads Google's casting software, so Google learns that the album is being cast. The TV then fetches each picture from the album with a special address that works for ${castHours === 1 ? "an hour" : `${castHours} hours`} without signing in, for anybody who has it. Each slide carries its title, place, date and the names of the people in it, and the TV fetches map pictures around each photo's place from the map provider, in order, from your home's internet address.`,
       when: "Only while somebody is casting from the phone app.",
       operator: "Casting uses the receiver page at /cast/receiver (registered with Google under the app's Cast app id) and signed picture addresses (src/lib/cast/link.ts).",
       enabled: true,

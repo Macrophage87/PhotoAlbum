@@ -3,7 +3,7 @@ import type { Viewer } from "@/lib/auth/viewer";
 import { canViewCollection, canViewTrip } from "@/lib/auth/access";
 import { buildCollectionMapPayload, buildCollectionMapView, buildMapPayload, buildMapView, type MapPhotos } from "@/lib/map/geojson";
 import { parseGalleryFilter } from "@/lib/photos/filters";
-import { CAST_LINK_MS, castKey, readCastLink, signCastLink } from "@/lib/cast/link";
+import { CAST_LINK_MS, castKey, castKeys, readCastLink, signCastLink } from "@/lib/cast/link";
 
 /**
  * A map on the television: the album's, a trip's (or one of its activities') or a collection's, following the map on
@@ -114,7 +114,9 @@ export async function castMapData(sp: URLSearchParams, now = Date.now()): Promis
   const scope = readCastMapScope(sp);
   const userId = sp.get("u") ?? "";
   if (!scope || !ID.test(userId)) return refused();
-  if (!readCastLink(await castKey(), signedName(userId, scope), sp.get("cast"), now)) return refused();
+  // Any of the album's current keys, as for a photograph's address, so a key rotation does not stop a map mid-show.
+  const name = signedName(userId, scope);
+  if (!(await castKeys()).some((key) => readCastLink(key, name, sp.get("cast"), now))) return refused();
   const found = await db.user.findUnique({ where: { id: userId }, select: { id: true, email: true, name: true, role: true, removingAt: true } });
   // A member being removed is signed out everywhere, and so is every map they put on a television.
   if (!found || found.removingAt) return refused();
