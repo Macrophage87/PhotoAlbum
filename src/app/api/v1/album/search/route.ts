@@ -35,5 +35,5 @@ export async function GET(request: Request) {
   const snippets = new Map(hits.map((h) => [h.id, h.snippet]));
   const cards = await cardsInOrder(hits.map((h) => h.id));
   // `partial`: only the words were matched, the sidecar that matches by meaning did not answer in time (added field).
-  return Response.json({ items: cards.map((c) => ({ ...toAppItem(c), snippet: snippets.get(c.id) ?? null })), total: cards.length, next: null, partial });
+  return Response.json({ items: cards.map((c) => ({ ...toAppItem(c), snippet: snippets.get(c.id) || null })), total: cards.length, next: null, partial });
 }
