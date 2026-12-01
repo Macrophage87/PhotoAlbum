@@ -199,6 +199,7 @@ The basics (`APP_URL`, `ADMIN_EMAIL`, `SMTP_*`, `POSTGRES_*`, `APP_PORT`, `MAX_U
 | `MAX_CLIP_SECONDS` | `90` | Longest clip accepted for upload; longer videos go on YouTube. |
 | `MAX_VIDEO_UPLOAD_BYTES` | `1073741824` (1 GB) | Largest clip file accepted. |
 | `MAX_SCAN_UPLOAD_BYTES` | `1073741824` (1 GB) | Largest 3D scan (GLB, USDZ, PLY, SPZ) accepted. |
+| `MIN_APP_VERSION` | blank (no minimum) | Oldest Android app version code the album still answers. A phone with an older app (or one too old to say its version) gets HTTP 426 and an "Update the app" screen. Raise it only after the new app is live on Google Play. |
 | `YOUTUBE_API_KEY` | empty | Optional Data API key so embedded videos show their length. |
 | `ANNOTATION_ENABLED` | `false` | Operator half of the AI-description switch; the admin opt-in is the other half. |
 | `ANTHROPIC_API_KEY` | empty | Required for descriptions. |

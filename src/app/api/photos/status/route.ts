@@ -1,6 +1,8 @@
 import { db } from "@/lib/db";
 import { getApiViewer } from "@/lib/auth/viewer";
 import { photoUrl } from "@/lib/photos/urls";
+import { processAgainIfStuck } from "@/lib/media/requeue";
+import { appTooOld } from "@/lib/app-api/app-version";
 
 const SHA256 = /^[0-9a-f]{64}$/;
 
@@ -9,11 +11,17 @@ const SHA256 = /^[0-9a-f]{64}$/;
  *
  * With ?sha256=<hex> it answers one question instead: does the album already hold this exact file? The phone app
  * asks before sending, so a photo the album has is not sent over the mobile network again just to be recognised
- * once it has all arrived. `have` is null when it does not.
+ * once it has all arrived. `have` is null when it does not. A copy the album has that never became a picture (its
+ * processing FAILED, or it was left PENDING with no job) is queued again here, as sending the file again would have
+ * done: the app then reports it as on its way, not as finished, and `status` says which.
+ *
+ * Both answers only ever gain fields, so the apps already on phones keep reading them.
  */
 export async function GET(request: Request) {
   const viewer = await getApiViewer(request);
   if (viewer.kind !== "user") return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const tooOld = appTooOld(request);
+  if (tooOld) return tooOld;
   const sha256 = new URL(request.url).searchParams.get("sha256");
   if (sha256 !== null) {
     if (!SHA256.test(sha256)) return Response.json({ error: "Bad hash" }, { status: 400 });
@@ -21,14 +29,16 @@ export async function GET(request: Request) {
     const have = await db.photo.findFirst({
       where: { contentHash: sha256, trashedAt: null },
       orderBy: { createdAt: "asc" },
-      select: { id: true, status: true, uploaderId: true },
+      select: { id: true, status: true, uploaderId: true, kind: true, tripId: true, originalPath: true, updatedAt: true },
     });
-    return Response.json({ have: have ? { id: have.id, status: have.status, mine: have.uploaderId === viewer.user.id } : null });
+    if (!have) return Response.json({ have: null });
+    const status = (await processAgainIfStuck(have)) ? "PENDING" : have.status;
+    return Response.json({ have: { id: have.id, status, mine: have.uploaderId === viewer.user.id } });
   }
   const ids = (new URL(request.url).searchParams.get("ids") ?? "").split(",").filter(Boolean).slice(0, 200);
   const photos = await db.photo.findMany({
     where: { id: { in: ids } },
-    select: { id: true, status: true, error: true, width: true, height: true, updatedAt: true, imageVersion: true, tripId: true, lat: true, lng: true, gpsSource: true, takenAt: true, trip: { select: { slug: true, title: true } } },
+    select: { id: true, status: true, error: true, width: true, height: true, updatedAt: true, imageVersion: true, tripId: true, lat: true, lng: true, gpsSource: true, takenAt: true, trashedAt: true, trip: { select: { slug: true, title: true } } },
   });
   return Response.json({
     photos: photos.map((p) => ({
@@ -44,6 +54,9 @@ export async function GET(request: Request) {
       gpsSource: p.gpsSource,
       takenAt: p.takenAt,
       trip: p.trip ? { slug: p.trip.slug, title: p.trip.title } : null,
+      // Taken out of the album (in its trash): the app stops calling it "in the album" and lets it be added again. One
+      // deleted for good is simply not in this list.
+      trashed: p.trashedAt !== null,
     })),
   });
 }
