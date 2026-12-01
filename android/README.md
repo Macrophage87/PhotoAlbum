@@ -95,6 +95,20 @@ an `albumUrl=` line in `keystore.properties`. A build without one asks for the a
 `./gradlew assembleDebug` and `./gradlew testDebugUnitTest`, with JDK 17 or newer and the Android SDK (platform 36).
 Opening this folder in Android Studio does both.
 
+### How it looks
+
+The app's colours, letters and corners are in `Theme.kt`, its shared pieces (buttons, cards, the top bar, the bottom
+bar and the tablet's side rail, chips, switches, rows) in `Ui.kt`, and its icons in `Icons.kt`. Screens are built from
+those, so a change of look is made in one place. The rules they follow: finding, looking at and adding photos come
+first, with the advanced things under More; nothing is written smaller than 15sp and nothing to tap is smaller than
+48dp; nothing is told by colour alone; every screen says its name to a screen reader; it follows the phone's light or
+dark setting and its font size; and it is laid out for phones and tablets.
+
+`./gradlew testDebugUnitTest -Pscreenshots --tests 'com.cieply.album.screens.*'` draws the main screens to
+`app/build/screenshots` against a pretend album (phone, tablet, landscape, dark, large text), each with a `.txt` of
+what a screen reader is told. The "Android screenshots" workflow does the same on every pull request that touches the
+app and keeps the pictures as the `app-screenshots` artifact.
+
 `debug.keystore` is committed on purpose so every debug build installs over the last. It signs nothing released;
 the Play upload key is never kept in this repository.
 
