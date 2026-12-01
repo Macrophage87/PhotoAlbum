@@ -111,10 +111,11 @@ export function PhotoGrid({ photos, emptyMessage = "No photos yet.", selectable:
               )}
               {/* What it is, when and where: always on a touch screen and in larger text, where there is no hover to
                   ask for it; otherwise on hover, or when the keyboard is on the tile. The collections it is in are
-                  always shown, just above. */}
-              <span className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-col ${p.youtubeId ? (p.unavailable ? "pr-28" : "pr-14") : ""}`}>
+                  always shown, just above. Shown without asking, it is kept to one line (on a phone, the caption or
+                  else the date) and clear of the corner badge, so the picture is still what the tile is. */}
+              <span className={`pointer-events-none absolute inset-x-0 bottom-0 flex max-h-[70%] flex-col justify-end overflow-hidden ${p.youtubeId ? (p.unavailable ? "pr-28" : "pr-14") : p.videoUrl ? "pr-14" : ""}`}>
                 {p.collections && p.collections.length > 0 && (
-                  <span className="flex flex-wrap gap-1 px-1 pb-1" aria-label={`In ${p.collections.map((c) => c.title).join(", ")}`}>
+                  <span className="flex gap-1 px-1 pb-1 overflow-hidden" aria-label={`In ${p.collections.map((c) => c.title).join(", ")}`}>
                     {p.collections.slice(0, 2).map((c) => (
                       <span key={c.slug} className="text-xs bg-white/90 text-text rounded px-1.5 py-0.5 truncate max-w-[70%]">{c.title}</span>
                     ))}
@@ -122,10 +123,10 @@ export function PhotoGrid({ photos, emptyMessage = "No photos yet.", selectable:
                   </span>
                 )}
                 {p.status === "READY" && (p.caption || p.title || tileDate(p.takenDay) || p.placeName) && (
-                  <span className="block p-1.5 pt-5 bg-gradient-to-t from-black/85 via-black/55 to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 [.large-text_&]:opacity-100 transition-opacity" data-testid="tile-hover">
-                    {(p.caption || p.title) && <span className="block text-sm leading-snug text-white line-clamp-2">{p.caption ?? p.title}</span>}
+                  <span className="block p-1.5 pt-5 pointer-coarse:pt-3 [.large-text_&]:pt-3 bg-gradient-to-t from-black/85 via-black/55 to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 [.large-text_&]:opacity-100 transition-opacity" data-testid="tile-hover">
+                    {(p.caption || p.title) && <span className="block text-sm leading-snug text-white line-clamp-2 pointer-coarse:line-clamp-1 [.large-text_&]:line-clamp-1">{p.caption ?? p.title}</span>}
                     {(tileDate(p.takenDay) || p.placeName) && (
-                      <span className="block text-xs text-white/90 truncate">{[tileDate(p.takenDay), p.placeName].filter(Boolean).join(" · ")}</span>
+                      <span className={`block text-xs text-white/90 truncate ${p.caption || p.title ? "pointer-coarse:hidden" : ""}`}>{[tileDate(p.takenDay), p.placeName].filter(Boolean).join(" · ")}</span>
                     )}
                   </span>
                 )}

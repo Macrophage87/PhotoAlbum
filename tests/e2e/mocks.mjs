@@ -1,5 +1,6 @@
 /* A tiny stand-in for the external services the app talks to, so end-to-end tests never leave the machine. */
 import { createServer } from "node:http";
+import sharp from "sharp";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,20 @@ let picker = { ...PICKER_DEFAULTS };
 /** What the stand-in was asked, for tests to check: each mediaItems page and each download with its suffix. */
 const pickerLog = { pages: [], downloads: [] };
 const fixtureBytes = (name) => readFileSync(path.join(here, "../fixtures", name));
+
+/**
+ * A photo as the Picker stand-in hands it over: the fixture with one pixel set from the item prefix and the name, so
+ * a picked photo is a photograph the album does not have yet (the album folds a picture it already has, from any
+ * source, into that one), while picking the same items again gives the very same file.
+ */
+async function pickedPhoto(name) {
+  const seed = createHash("sha256").update(`${picker.itemPrefix}:${name}`).digest();
+  return sharp(fixtureBytes(name))
+    .composite([{ input: { create: { width: 1, height: 1, channels: 3, background: { r: seed[0], g: seed[1], b: seed[2] } } }, left: seed[3] % 64, top: seed[4] % 64 }])
+    .keepMetadata()
+    .jpeg({ quality: 95 })
+    .toBuffer();
+}
 
 /** A Messages API reply shaped like the real one, with the recorded structured record as its text block. */
 /** Two different places, so a test can tell the full description apart from the place-only pass. */
@@ -69,6 +84,29 @@ function seeded(seed, dim) {
   return out.map((v) => v / norm);
 }
 
+/**
+ * What a picture looks like, coarsely: its colours on an 8 by 8 grid. A real model sees the same face in two copies of
+ * a photograph a pixel apart, and the tests send exactly that (each upload is the fixture with one pixel nudged, as
+ * the album folds a picture it already has into that one), so the stand-in must too. Anything that is not a picture
+ * is hashed as it is.
+ */
+async function looks(bytes) {
+  try {
+    const { data } = await sharp(bytes).resize(8, 8, { fit: "fill" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    return `look:${hash(Buffer.from(data.map((v) => v >> 5)))}`;
+  } catch {
+    return hash(bytes);
+  }
+}
+
+function readBuffer(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+  });
+}
+
 function readBody(req) {
   return new Promise((resolve) => {
     const chunks = [];
@@ -85,14 +123,16 @@ export function startMocks(port = 3201) {
     if (url.pathname === "/health") return json(200, { ok: true, models: "stub", dims: { image: 512, text: 384, face: 512 } });
     if (url.pathname.startsWith("/embed/") || url.pathname === "/faces" || url.pathname === "/animals") {
       if (req.headers["x-ml-token"] !== "e2e-ml-token") return json(401, { detail: "missing or wrong token" });
-      const body = await readBody(req);
+      const raw = await readBuffer(req);
+      const body = raw.toString("utf8");
       if (url.pathname === "/embed/text") {
         const texts = JSON.parse(body || "{}").texts ?? [];
         return json(200, { embeddings: texts.map((t) => seeded(`text:${String(t).trim().toLowerCase()}`, 384)), dim: 384 });
       }
-      if (url.pathname === "/embed/image") return json(200, { embedding: seeded(`image:${hash(filePart(body))}`, 512), dim: 512 });
-      if (url.pathname === "/animals") return json(200, { animals: [{ box: [0.1, 0.5, 0.4, 0.4], species: "DOG", confidence: 0.9, embedding: seeded(`animal:${hash(filePart(body))}`, 512) }], dim: 512 });
-      return json(200, { faces: [{ box: [0.3, 0.2, 0.25, 0.35], confidence: 0.98, embedding: seeded(`face:${hash(filePart(body))}`, 512), age: 34 }], dim: 512 });
+      const picture = await looks(filePart(raw));
+      if (url.pathname === "/embed/image") return json(200, { embedding: seeded(`image:${picture}`, 512), dim: 512 });
+      if (url.pathname === "/animals") return json(200, { animals: [{ box: [0.1, 0.5, 0.4, 0.4], species: "DOG", confidence: 0.9, embedding: seeded(`animal:${picture}`, 512) }], dim: 512 });
+      return json(200, { faces: [{ box: [0.3, 0.2, 0.25, 0.35], confidence: 0.98, embedding: seeded(`face:${picture}`, 512), age: 34 }], dim: 512 });
     }
     // --- Anthropic Messages API stand-in ---
     if (url.pathname === "/v1/messages" && req.method === "POST") {
@@ -166,8 +206,9 @@ export function startMocks(port = 3201) {
         const isVideo = /\.(mp4|mov|webm)$/i.test(name);
         pickerLog.downloads.push({ name, mode: mode ?? "" });
         if (mode !== (isVideo ? "dv" : "d")) return json(400, { error: `${name} asked for with "=${mode ?? ""}"; a ${isVideo ? "video needs =dv" : "photo needs =d"}` });
+        const bytes = isVideo ? fixtureBytes(name) : await pickedPhoto(name);
         res.writeHead(200, { "content-type": isVideo ? "video/mp4" : "image/jpeg" });
-        res.end(fixtureBytes(name));
+        res.end(bytes);
         return;
       }
       if (!authorized) return json(401, { error: { code: 401, status: "UNAUTHENTICATED" } });

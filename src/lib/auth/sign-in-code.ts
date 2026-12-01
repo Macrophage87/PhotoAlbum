@@ -15,7 +15,10 @@ export const SIGN_IN_CODE_DIGITS = 6;
 export const MAX_CODE_ATTEMPTS = 5;
 export const MAX_DAILY_CODE_FAILURES = 10;
 
-/** The cookie that holds the asking browser's request id. Only the sign-in pages need it. */
+/**
+ * The cookie that holds the asking browser's request id. It is sent to every page, not only /auth: the code box is
+ * also on the invitation page (/invite/<token>), whose form posts there, and a cookie kept to /auth never reached it.
+ */
 export const SIGN_IN_REQUEST_COOKIE = "signin_request";
 
 export function signInRequestCookieOptions() {
@@ -23,7 +26,7 @@ export function signInRequestCookieOptions() {
     httpOnly: true,
     sameSite: "lax" as const,
     secure: process.env.NODE_ENV === "production",
-    path: "/auth",
+    path: "/",
     // As long as a link lasts (MAGIC_LINK_TTL_MS in magic-link.ts).
     maxAge: 15 * 60,
   };

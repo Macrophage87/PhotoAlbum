@@ -538,7 +538,7 @@
       "blocks": [
         {
           "kind": "p",
-          "text": "Open a trip or a collection and press **Slideshow**. The photographs fill the screen one at a time and move on by themselves. **Pause** and **Play** stop and start it, **Previous photo** and **Next photo** step through by hand, and **Speed** chooses **Slow**, **Medium** or **Fast**."
+          "text": "Open a trip or a collection and press **Slideshow**. The photographs fill the screen one at a time and move on by themselves. **Pause** and **Play** stop and start it, **Previous** and **Next** step through by hand, and **Speed** chooses **Slow**, **Medium** or **Fast**."
         },
         {
           "kind": "h3",
@@ -646,7 +646,7 @@
             ],
             [
               "A photograph that should not be there",
-              "Open the photograph (from the viewer, **More about this photo**) and press **Move to trash**, and say why. It leaves the album at once but is not gone: an admin can put it back. Anyone in the family can do this."
+              "Open the photograph (from the viewer, **More about this photo**, or **Edit details** on a photograph you added) and press **Move to trash**, and say why. It leaves the album at once but is not gone: an admin can put it back. Anyone in the family can do this."
             ],
             [
               "The same photograph twice",
@@ -688,7 +688,7 @@
       "blocks": [
         {
           "kind": "p",
-          "text": "If the writing is hard to read, press **Make the text bigger and clearer** (marked **A+**) at the top of any page, or on **Your account**. Everything gets larger and darker. The album remembers it for you, on every phone and computer you sign in on. Press it again to go back."
+          "text": "If the writing is hard to read, press **Bigger text** (marked **A+**) at the top of any page, or **Make the text bigger and clearer** on **Your account**. Everything gets larger and darker. The album remembers it for you, on every phone and computer you sign in on. Press it again to go back."
         },
         {
           "kind": "p",

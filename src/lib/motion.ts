@@ -11,3 +11,11 @@ export function prefersReducedMotion(): boolean {
 export function scrollBehaviour(): ScrollBehavior {
   return prefersReducedMotion() ? "auto" : "smooth";
 }
+
+/** Calls `onChange` whenever that setting is changed; for `useSyncExternalStore`, with `prefersReducedMotion`. */
+export function subscribeReducedMotion(onChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+  const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+  query.addEventListener?.("change", onChange);
+  return () => query.removeEventListener?.("change", onChange);
+}

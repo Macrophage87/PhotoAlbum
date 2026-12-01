@@ -108,15 +108,15 @@ export function PhotoEditor({ photoId, src, initial, onDone }: { photoId: string
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" onClick={() => set("rotate", (((rotate + 270) % 360) as 0 | 90 | 180 | 270))}>Turn left</Button>
         <Button size="sm" variant="secondary" onClick={() => set("rotate", (((rotate + 90) % 360) as 0 | 90 | 180 | 270))}>Turn right</Button>
-        <Button size="sm" variant={edits.flip ? "primary" : "secondary"} aria-pressed={Boolean(edits.flip)} onClick={() => set("flip", !edits.flip)}>Mirror</Button>
+        <Button size="sm" variant={edits.flip ? "primary" : "secondary"} pressed={Boolean(edits.flip)} onClick={() => set("flip", !edits.flip)}>Mirror</Button>
         <Button size="sm" variant={cropping ? "primary" : "secondary"} onClick={() => setCropping((c) => !c)}>{cropping ? "Done cropping" : "Crop"}</Button>
         {(crop.w < 1 || crop.h < 1) && <Button size="sm" variant="ghost" onClick={() => setCrop(FULL)}>Whole picture</Button>}
         {/* Crops in one press, for anybody for whom dragging small corners is fiddly or impossible. */}
         {cropping && CROP_PRESETS.map((p) => (
           <Button key={p.label} size="sm" variant="secondary" onClick={() => setCrop(p.crop)}>{p.label}</Button>
         ))}
-        <Button size="sm" variant={edits.auto ? "primary" : "secondary"} aria-pressed={Boolean(edits.auto)} onClick={() => set("auto", !edits.auto)}>Auto levels</Button>
-        <Button size="sm" variant={edits.sharpen ? "primary" : "secondary"} aria-pressed={Boolean(edits.sharpen)} onClick={() => set("sharpen", !edits.sharpen)}>Sharpen</Button>
+        <Button size="sm" variant={edits.auto ? "primary" : "secondary"} pressed={Boolean(edits.auto)} onClick={() => set("auto", !edits.auto)}>Auto levels</Button>
+        <Button size="sm" variant={edits.sharpen ? "primary" : "secondary"} pressed={Boolean(edits.sharpen)} onClick={() => set("sharpen", !edits.sharpen)}>Sharpen</Button>
       </div>
       {cropping && <p className="text-sm text-muted">Drag the frame or its corners, or choose a corner or the frame with the Tab key and move it with the arrow keys (hold Shift for bigger steps).</p>}
       {(edits.auto && !levels) || edits.sharpen ? (

@@ -102,6 +102,6 @@ export async function signInWithCode(_prev: CodeState, formData: FormData): Prom
   const result = await verifySignInCode(looksLikeRequestId(requestId) ? requestId : "", formData.get("code"), { db, adminEmail: env().ADMIN_EMAIL });
   if (!result.ok) return { status: "error", message: CODE_MESSAGES[result.reason] };
   await createSession(result.userId);
-  jar.delete({ name: SIGN_IN_REQUEST_COOKIE, path: "/auth" });
+  jar.delete({ name: SIGN_IN_REQUEST_COOKIE, path: signInRequestCookieOptions().path });
   redirect(safeNextPath(formData.get("next")));
 }

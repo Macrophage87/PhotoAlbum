@@ -174,7 +174,7 @@ export function TripGallery({ photos: initialPhotos, activities, editable, empty
                   Take off this trip
                 </Button>
               )}
-              <BulkTrashControl ids={ids} count={ids.length} disabled={!ids.length || pending} onTrash={async (reason, note) => { await bulkTrash(ids, reason, note); setSelected(new Set()); }} />
+              <BulkTrashControl count={ids.length} disabled={!ids.length || pending} onTrash={async (reason, note) => { const went = await bulkTrash(ids, reason, note); setSelected(new Set()); return went; }} />
               <Button variant="ghost" size="sm" onClick={() => { setSelecting(false); setSelected(new Set()); }}>
                 Done
               </Button>

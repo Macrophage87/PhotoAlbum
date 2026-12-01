@@ -110,7 +110,8 @@ export function TrackCharts({ trackId, type, onHover, member = true }: { trackId
   if (error) return <p className="text-sm text-red-600">{error}</p>;
   if (!series) return <div className="h-40 bg-surface-alt animate-pulse rounded-theme" />;
   // A short outing seen from outside the family: all of it is near where it started, which is kept for the family.
-  if (series.xs.length < 2) return <p className="text-muted">The details of this route are shown to the family only.</p>;
+  // The family sees every point, so for them too few means the route itself is too short to draw.
+  if (series.xs.length < 2) return <p className="text-muted">{member ? "This route is too short to draw charts for." : "The details of this route are shown to the family only."}</p>;
 
   return (
     <div className="space-y-3">

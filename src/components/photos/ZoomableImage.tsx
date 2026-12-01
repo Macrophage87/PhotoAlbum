@@ -42,6 +42,8 @@ export function ZoomableImage({ src, alt, onSwipe }: { src: string; alt: string;
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<Gesture | null>(null);
   const lastTap = useRef(0);
+  // A touch screen also sends a double-click after a double tap: the tap already zoomed, so that one is let go.
+  const lastPointer = useRef("mouse");
 
   useEffect(() => {
     const el = frame.current;
@@ -78,6 +80,7 @@ export function ZoomableImage({ src, alt, onSwipe }: { src: string; alt: string;
   }, [size]);
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+    lastPointer.current = e.pointerType;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const ps = [...pointers.current.values()];
@@ -134,7 +137,7 @@ export function ZoomableImage({ src, alt, onSwipe }: { src: string; alt: string;
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
-        onDoubleClick={() => setScale(bigger ? 1 : ZOOM_TAP)}
+        onDoubleClick={() => lastPointer.current === "mouse" && setScale(bigger ? 1 : ZOOM_TAP)}
         data-testid="lightbox-zoom"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}

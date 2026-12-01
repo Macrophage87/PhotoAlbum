@@ -44,14 +44,14 @@ export function ActivityGallery({ photos, emptyMessage }: { photos: GridPhoto[];
               {pending ? "Working…" : ids.length ? `Take ${ids.length} off this activity` : "Take off this activity"}
             </Button>
             <BulkTrashControl
-              ids={ids}
               count={ids.length}
               disabled={!ids.length || pending}
               onTrash={async (reason, note) => {
-                await bulkTrash(ids, reason, note);
+                const went = await bulkTrash(ids, reason, note);
                 setSelected(new Set());
                 setSelecting(false);
                 // Said, with Undo, by the notice above the grid.
+                return went;
               }}
             />
             <Button size="sm" variant="ghost" onClick={() => { setSelecting(false); setSelected(new Set()); }}>Cancel</Button>

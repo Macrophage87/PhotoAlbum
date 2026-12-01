@@ -14,7 +14,7 @@ export type NavLink = { href: string; label: string; hint?: string };
  * The desktop link row is hidden below the `lg` breakpoint, and this component is hidden above it,
  * so each link exists exactly once at any viewport width.
  */
-export function MobileNav({ links, signedIn, name }: { links: NavLink[]; signedIn: boolean; name?: string | null }) {
+export function MobileNav({ links, signedIn, name, iconClassName = "" }: { links: NavLink[]; signedIn: boolean; name?: string | null; iconClassName?: string }) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   const close = () => setOpen(false);
@@ -46,10 +46,10 @@ export function MobileNav({ links, signedIn, name }: { links: NavLink[]; signedI
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls="mobile-nav-panel"
-        className="inline-flex h-12 min-w-12 items-center justify-center gap-1.5 px-2.5 rounded-theme border border-border hover:bg-surface-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex h-12 min-w-12 items-center justify-center gap-1.5 px-2.5 [.large-text_&]:gap-1 [.large-text_&]:px-2 rounded-theme border border-border hover:bg-surface-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         data-testid="nav-menu"
       >
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <svg className={iconClassName} width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
           {open ? (
             <path d="M6 6l12 12M18 6L6 18" />
           ) : (

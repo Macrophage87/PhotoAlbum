@@ -7,7 +7,7 @@ import { LargeTextToggle } from "./LargeTextToggle";
  */
 export function TextSizeBar({ largeText }: { largeText: boolean }) {
   return (
-    <div className="print-hide bg-surface-alt border-b border-border">
+    <div data-print="hide" className="bg-surface-alt border-b border-border">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 py-1 flex justify-end">
         <LargeTextToggle on={largeText} short />
       </div>

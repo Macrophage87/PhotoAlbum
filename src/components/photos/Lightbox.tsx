@@ -10,6 +10,7 @@ import { PetTagger } from "@/components/people/PetTagger";
 import { LightboxInfo } from "./LightboxInfo";
 import { trapTab } from "@/components/ui/focus-trap";
 import { ZoomableImage } from "./ZoomableImage";
+import { prefersReducedMotion } from "@/lib/motion";
 
 export type LightboxPhoto = { id: string; mediumUrl: string; width: number | null; height: number | null; caption: string | null; alt: string; /** Shown to members only; never set for anonymous viewers. */ uploadedBy?: string | null; /** Set for embedded videos: the lightbox shows the click-to-play facade instead of the image. */ youtubeId?: string | null; title?: string | null; /** Set for uploaded clips: plays inline with controls. */ videoUrl?: string | null; durationS?: number | null; /** Its uploader and admins can tag a pet from here (and take a scan's first still). */ canTag?: boolean; /** The picture at full size, opened from the viewer's "Full size" in a tab of its own. */ originalUrl?: string | null; /** A panorama, shown filling the height and panned sideways rather than shrunk to fit. */ panorama?: { projection: string | null; panoUrl: string } | null; /** A 3D scan, turned in place; `withheld` when this viewer may not have its file at all. */ scan?: { format: string | null; modelUrl: string; hasPoster: boolean; withheld?: boolean } | null };
 
@@ -35,11 +36,6 @@ export function lightboxKeyAction(e: { key: string; defaultPrevented: boolean; t
 /** The viewer's own buttons: words, not glyphs, at least 48px, on its black. */
 const DARK_BUTTON = "inline-flex min-h-12 min-w-12 items-center justify-center gap-1.5 rounded-theme px-3 text-base font-medium text-white hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-40";
 
-/** Whether this person has asked their device for less movement: a clip then waits to be started. */
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-}
-
 /** "Photo 3 of 20" said to a screen reader on every change, with what it shows. */
 export function lightboxAnnouncement(alt: string, index: number, total: number): string {
   return total > 1 ? `${alt}. ${index + 1} of ${total}.` : alt;
@@ -51,6 +47,7 @@ export function Lightbox({ photos, index, onClose, onNavigate, share = null }: {
   const next = useCallback(() => onNavigate((index + 1) % photos.length), [index, photos.length, onNavigate]);
   // On a phone the photograph has the screen, and its details are a sheet opened by "Details".
   const [details, setDetails] = useState(false);
+  // Less movement asked for: a clip waits to be started.
   const [calm] = useState(prefersReducedMotion);
 
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -206,11 +203,6 @@ export function Lightbox({ photos, index, onClose, onNavigate, share = null }: {
           aria-label="Details"
           className={`${details ? "fixed inset-x-0 bottom-0 z-10 max-h-[75vh] rounded-t-2xl border-t border-white/20 shadow-2xl" : "hidden print:block"} overflow-y-auto bg-neutral-950 focus:outline-none lg:static lg:z-auto lg:block lg:max-h-none lg:w-96 lg:flex-none lg:rounded-none lg:border-t-0 lg:border-l lg:border-white/10 lg:bg-black/40 lg:shadow-none`}
         >
-          {details && (
-            <div className="sticky top-0 z-10 flex justify-end bg-neutral-950 px-2 pt-2 lg:hidden" data-print="hide">
-              <button type="button" onClick={closeDetails} className={DARK_BUTTON}>Hide details</button>
-            </div>
-          )}
           <LightboxInfo key={photo.id} photoId={photo.id} share={share} />
           {photo.canTag && <div className="px-4 pb-4 text-base text-white/90" data-print="hide"><PetTagger photoId={photo.id} dark /></div>}
           {/* Anybody who can see the photograph can write to the family about it; the note page checks that again. */}
