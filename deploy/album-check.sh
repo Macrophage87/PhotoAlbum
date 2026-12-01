@@ -147,12 +147,17 @@ if [ "${MAIL_CHECK:-on}" != off ]; then
   if [ -z "$(env_value SMTP_HOST)" ]; then
     say WARN mail "SMTP_HOST is empty: sign-in links go only to the log"
   else
+    # The same connection the album makes (src/lib/auth/email.ts), including its insistence on TLS, so a relay that
+    # the album refuses to send through is a FAIL here too.
     # shellcheck disable=SC2016 # read inside the container
     if OUT=$(docker compose exec -T app node -e '
-      const t = require("nodemailer").createTransport({ host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587),
-        secure: process.env.SMTP_SECURE === "true", auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
-        connectionTimeout: 15000 });
-      t.verify().then(() => process.exit(0)).catch((e) => { console.log(e.message); process.exit(1); });' 2>&1); then
+      const e = process.env, flag = (v) => ["1", "true", "yes", "on"].includes(String(v || "").toLowerCase());
+      const h = e.SMTP_HOST.trim().toLowerCase().replace(/^\[|\]$/g, "");
+      const local = h === "localhost" || h.endsWith(".localhost") || /^127\./.test(h) || h === "::1" || !/[.:]/.test(h);
+      const secure = flag(e.SMTP_SECURE), requireTLS = !secure && (e.SMTP_REQUIRE_TLS ? flag(e.SMTP_REQUIRE_TLS) : !local);
+      const t = require("nodemailer").createTransport({ host: e.SMTP_HOST, port: Number(e.SMTP_PORT || 587), secure, requireTLS,
+        auth: e.SMTP_USER ? { user: e.SMTP_USER, pass: e.SMTP_PASS } : undefined, connectionTimeout: 15000 });
+      t.verify().then(() => process.exit(0)).catch((err) => { console.log(err.message); process.exit(1); });' 2>&1); then
       say OK mail "$(env_value SMTP_HOST) accepts the album's login"
     else
       say FAIL mail "$(env_value SMTP_HOST): ${OUT:-no answer}. Nobody can sign in until this is fixed."
