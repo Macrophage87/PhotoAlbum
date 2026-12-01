@@ -55,7 +55,11 @@ with their location intact.
     moves on. Several phones can hold one television's remote: the page tells them all what is on it and which
     phone is moving it on, so each shows the same and only one phone's clock runs (`ShowPlayer.heard`). A phone
     that connects to a television already showing something follows it rather than replacing it, and leaving the
-    remote ends the show only when no other phone is connected.
+    remote ends the show only when no other phone is connected. On a map (the album's, a trip's, an activity's or a
+    collection's), "Show this map on the TV" fills the television with that map, following the phone's as it moves;
+    a pin tapped puts its photo up, and "Back to photos on the TV" ends it. The button shows only when the
+    television's page says it can (`can: ["map"]`). The messages both ways are listed at the top of the website's
+    `src/lib/cast/receiver-page.ts`.
 14. Browsing and arranging (`Album.kt`). "Browse the album" lists trips and collections with their covers; one opens
     to its photos by day, and a photo opens to be swiped through. From there a member makes a trip, an activity or
     a collection (`POST /api/v1/trips`, `/api/v1/trips/<id>/activities`, `/api/v1/collections`) and, with "Select

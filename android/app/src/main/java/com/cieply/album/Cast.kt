@@ -194,6 +194,48 @@ internal fun TvMapSwitch() {
     SwitchRow("Map on the TV", if (map) "On: a small map shows where each photo was taken." else "Off. Turn on to show where each photo was taken.", map) { ShowPlayer.setMap(it) }
 }
 
+/**
+ * On a map, while a television is connected whose page can show one: puts this map on the whole of the TV's screen,
+ * following this one as it moves, and takes it off again. Each step is said in words, and to a screen reader.
+ * `view` is what the phone's map shows now, or null before it has drawn.
+ */
+@Composable
+internal fun TvMapPanel(of: MapOf, title: String, view: () -> TvMapView?) {
+    val link by ShowPlayer.link.collectAsState()
+    val can by ShowPlayer.canMap.collectAsState()
+    val state by ShowPlayer.tvMap.collectAsState()
+    val tv by ShowPlayer.tv.collectAsState()
+    if (link !is TvLink.On || !can) return
+    TvMapPanel(tv ?: "the TV", state, onShow = { ShowPlayer.showMap(of, title, view()) }, onBack = { ShowPlayer.hideMap() })
+}
+
+/** The panel above, for one state of the map on the TV `name`: drawn by itself in the screenshots. */
+@Composable
+internal fun TvMapPanel(name: String, state: ShowPlayer.TvMap, onShow: () -> Unit, onBack: () -> Unit) {
+    val back: @Composable (Modifier) -> Unit = { m -> OutlinedButton(modifier = m, onClick = onBack) { Text("Back to photos on the TV") } }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        when (state) {
+            ShowPlayer.TvMap.OFF -> Button(onClick = onShow) { ButtonIcon(AlbumIcons.Tv); Text("Show this map on the TV") }
+            ShowPlayer.TvMap.SENDING -> {
+                Progress("Putting the map on $name…")
+                back(Modifier.fillMaxWidth())
+            }
+            ShowPlayer.TvMap.SHOWING -> {
+                Said("The map is on $name. It moves when you move this map. Tap a pin to show that photo on the TV.")
+                back(Modifier.fillMaxWidth())
+            }
+            ShowPlayer.TvMap.FAILED -> {
+                Problem("The map did not reach $name. Check the TV is on and connected to the internet.")
+                ButtonRow(
+                    Modifier,
+                    share(1f) { m -> Button(modifier = m, onClick = onShow) { Text("Try again") } },
+                    share(1f) { m -> back(m) },
+                )
+            }
+        }
+    }
+}
+
 /** How long each photo stays up when they play by themselves, as a slider. Never quicker than a TV can keep up with. */
 @Composable
 internal fun TvPaceSlider() {

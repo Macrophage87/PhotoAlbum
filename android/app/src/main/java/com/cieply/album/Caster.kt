@@ -50,7 +50,24 @@ data class TvState(
     val away: Boolean = false,
     /** The page's own count of what it has said, so no two answers are ever equal (0 from an older page). */
     val n: Long = 0,
+    /** Whether the page can fill the screen with a map; an older page cannot, and is never asked to. */
+    val canMap: Boolean = false,
+    /** The full-screen map: "off", "loading", "on" or "failed". */
+    val map: String = "off",
+    /** The number this phone put on the question this answers, or -1 when the page says none. */
+    val seq: Long = -1,
 )
+
+/**
+ * What the phone's map shows, for the television's to follow: its centre, its zoom on 256-pixel tiles (the phone's
+ * map draws 512-pixel ones, so one more than the phone's own), and the box west, south, east, north it shows.
+ */
+data class TvMapView(val lat: Double, val lng: Double, val zoom: Double, val west: Double, val south: Double, val east: Double, val north: Double) {
+    fun into(message: JSONObject) {
+        message.put("lat", lat).put("lng", lng).put("zoom", zoom)
+        if (listOf(west, south, east, north).all { it.isFinite() } && east > west) message.put("box", JSONArray(listOf(west, south, east, north)))
+    }
+}
 
 /** How far connecting to a television has got, for the remote to say in words. */
 sealed interface TvLink {
@@ -191,6 +208,9 @@ class Caster(context: Context) {
                     reports = o.has("shown"),
                     away = o.optBoolean("away", false),
                     n = o.optLong("n", 0),
+                    canMap = o.optJSONArray("can")?.let { can -> (0 until can.length()).any { can.optString(it) == "map" } } ?: false,
+                    map = o.optString("map", "off").ifBlank { "off" },
+                    seq = if (o.isNull("seq")) -1L else o.optLong("seq", -1L),
                 ).also { onState?.invoke(it) }
                 "clipEnded" -> onClipEnded?.invoke(if (o.isNull("id")) null else o.optString("id"))
                 "stale" -> onStale?.invoke(o.optString("what"), if (o.isNull("id")) null else o.optString("id").ifBlank { null }, o.optInt("index", 0))
@@ -204,20 +224,22 @@ class Caster(context: Context) {
      * Says something to the album's page on the television, numbered so its answer can be told from the last.
      * Nothing happens when there is no such page or no television; `notSent` is called when it could not be sent.
      */
-    private fun say(message: JSONObject, notSent: (() -> Unit)? = null) {
-        if (!OWN_PAGE) return
+    private fun say(message: JSONObject, notSent: (() -> Unit)? = null): Long {
+        if (!OWN_PAGE) return -1
         val s = session
         if (s == null) {
             notSent?.invoke()
-            return
+            return -1
         }
+        val number = ++seq
         try {
-            message.put("seq", ++seq)
+            message.put("seq", number)
             s.sendMessage(NAMESPACE, message.toString()).setResultCallback { status -> if (!status.isSuccess) notSent?.invoke() }
         } catch (e: Exception) {
             // The television has gone; the session's own listener says so.
             notSent?.invoke()
         }
+        return number
     }
 
     private fun over(message: String?) {
@@ -389,7 +411,9 @@ class Caster(context: Context) {
     }
 
     /** Tells the television, and through it the other phones, that this phone is (or has stopped) moving the slideshow on. */
-    fun playing(on: Boolean, seconds: Int, from: String) = say(JSONObject().put("type", "playing").put("on", on).put("seconds", seconds).put("from", from))
+    fun playing(on: Boolean, seconds: Int, from: String) {
+        say(JSONObject().put("type", "playing").put("on", on).put("seconds", seconds).put("from", from))
+    }
 
     /**
      * Has the television play these songs (their signed addresses), one after another and round again, from `start`.
@@ -402,11 +426,38 @@ class Caster(context: Context) {
         say(message)
     }
 
-    fun pauseMusic() = say(JSONObject().put("type", "musicPause"))
+    fun pauseMusic() {
+        say(JSONObject().put("type", "musicPause"))
+    }
 
-    fun resumeMusic() = say(JSONObject().put("type", "musicPlay"))
+    fun resumeMusic() {
+        say(JSONObject().put("type", "musicPlay"))
+    }
 
-    fun nextSong() = say(JSONObject().put("type", "musicNext"))
+    fun nextSong() {
+        say(JSONObject().put("type", "musicNext"))
+    }
+
+    /**
+     * Fills the television's screen with a map, fetched from `data` (an address the album signed), at the view the
+     * phone shows. Gives back the number put on the question, which the television's answer carries, or -1 when it
+     * could not be sent.
+     */
+    fun showMap(data: String, title: String, view: TvMapView?, notSent: () -> Unit): Long {
+        val message = JSONObject().put("type", "map").put("data", data).put("title", title)
+        view?.into(message)
+        return say(message, notSent)
+    }
+
+    /** The map on the phone has moved: the television follows. Not answered. */
+    fun moveMap(view: TvMapView) {
+        val message = JSONObject().put("type", "mapView")
+        view.into(message)
+        say(message)
+    }
+
+    /** Back to the photos on the television. */
+    fun hideMap(): Long = say(JSONObject().put("type", "mapOff"))
 
     companion object {
         /** Whether this build casts to the album's own page, which can play music, or to Google's built-in player, which cannot. */

@@ -52,4 +52,24 @@ class TvWordsTest {
         assertTrue(TvWords.found(1).startsWith("Found 1 TV."))
         assertTrue(TvWords.found(3).startsWith("Found 3 TVs."))
     }
+
+    @Test
+    fun `the album is asked to sign the map that is open, and no other`() {
+        assertEquals("?trip=maine-2025", MapJson.castMapQuery(MapOf("trip", "maine-2025", "Maine")))
+        assertEquals("?trip=maine-2025&activity=a1", MapJson.castMapQuery(MapOf("trip", "maine-2025", "Maine", "a1")))
+        assertEquals("?collection=best", MapJson.castMapQuery(MapOf("collection", "best")))
+        assertEquals("", MapJson.castMapQuery(MapOf("album")))
+    }
+
+    @Test
+    fun `the television is told what the phone's map shows, and no box that makes no sense`() {
+        val o = org.json.JSONObject()
+        TvMapView(44.0, -70.0, 10.5, -70.2, 43.9, -69.8, 44.1).into(o)
+        assertEquals(10.5, o.getDouble("zoom"), 0.0)
+        assertEquals(4, o.getJSONArray("box").length())
+        val none = org.json.JSONObject()
+        TvMapView(44.0, -70.0, 10.5, Double.NaN, 43.9, -69.8, 44.1).into(none)
+        assertFalse(none.has("box"))
+        assertTrue(none.has("lat"))
+    }
 }

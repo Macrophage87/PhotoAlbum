@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -161,6 +162,16 @@ object MapJson {
             trackCount = kept.length(),
             bounds = listOf(west, south, east, north),
         )
+    }
+
+    /** Which map the album is asked to sign for a television: a trip's (or one activity's), a collection's, or the album's. */
+    fun castMapQuery(of: MapOf): String {
+        fun q(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        return when (of.kind) {
+            "trip" -> "?trip=${q(of.slug)}" + (of.activityId?.let { "&activity=${q(it)}" } ?: "")
+            "collection" -> "?collection=${q(of.slug)}"
+            else -> ""
+        }
     }
 
     /** A slug as one part of a path: a space there is %20, not the + a query would take. */
@@ -362,6 +373,13 @@ fun AlbumApi.mapView(of: MapOf, west: Double, south: Double, east: Double, north
     throw AlbumException("The album's map could not be read.")
 }
 
+/** The address a television fetches this map from, signed by the album for an hour for this member (see `ShowPlayer.showMap`). */
+fun AlbumApi.castMapAddress(of: MapOf): String = try {
+    JSONObject(getJson("/api/v1/album/cast-map${MapJson.castMapQuery(of)}")).getString("data")
+} catch (e: org.json.JSONException) {
+    throw AlbumException("The map for the TV could not be read.")
+}
+
 /** What the photographs a tap landed on are: their pictures, captions and trips. */
 fun AlbumApi.mapPhotos(ids: List<String>): List<AlbumItem> = try {
     val some = ids.distinct().take(MapJson.MOST_LISTED)
@@ -461,6 +479,40 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
 
     val loaded = data
     val mapTitle = if (of.kind == "album") "Album map" else "Map of ${of.title}"
+
+    // The map on the television, when the member has put it there, follows this one: a few times a second at most
+    // while it moves, and once more where it comes to rest.
+    DisposableEffect(drawn) {
+        val map = drawn ?: return@DisposableEffect onDispose { }
+        var sentAt = 0L
+        val moving = MapLibreMap.OnCameraMoveListener {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - sentAt >= 250) {
+                sentAt = now
+                tvView(map)?.let { ShowPlayer.moveMap(it) }
+            }
+        }
+        val resting = MapLibreMap.OnCameraIdleListener { tvView(map)?.let { ShowPlayer.moveMap(it) } }
+        map.addOnCameraMoveListener(moving)
+        map.addOnCameraIdleListener(resting)
+        onDispose {
+            map.removeOnCameraMoveListener(moving)
+            map.removeOnCameraIdleListener(resting)
+        }
+    }
+    // Leaving the map puts the television back to the photos: a map there would no longer follow anything.
+    DisposableEffect(Unit) { onDispose { ShowPlayer.hideMap() } }
+    // A pin tapped while the map is on the television puts that photo up there; closing the photo puts the map back.
+    val tvMap by ShowPlayer.tvMap.collectAsState()
+    var mapWasOnTv by remember { mutableStateOf(false) }
+    LaunchedEffect(viewing != null) {
+        if (viewing != null) {
+            mapWasOnTv = tvMap == ShowPlayer.TvMap.SHOWING || tvMap == ShowPlayer.TvMap.SENDING
+        } else if (mapWasOnTv) {
+            mapWasOnTv = false
+            ShowPlayer.showMap(of, mapTitle, drawn?.let { tvView(it) })
+        }
+    }
     // While a photo is open over the map, a screen reader is kept off the map underneath it.
     val covered = viewing != null
     LaunchedEffect(covered, loaded) {
@@ -531,6 +583,7 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
                     }
                 }
                 if (busy) Text("Getting the photos…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
+                if (loaded != null) TvMapPanel(of, mapTitle) { drawn?.let { tvView(it) } }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(
@@ -581,6 +634,19 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
             }
         }
     }
+}
+
+/**
+ * What the map shows now, for the television's map to follow. The television draws 256-pixel tiles where this map
+ * draws 512-pixel ones, so the same view there is one zoom level more. Null if the map cannot say (it is closing).
+ */
+private fun tvView(map: MapLibreMap): TvMapView? = try {
+    val camera = map.cameraPosition
+    val target = camera.target
+    val box = map.projection.visibleRegion.latLngBounds
+    if (target == null) null else TvMapView(target.latitude, target.longitude, camera.zoom + 1, box.longitudeWest, box.latitudeSouth, box.longitudeEast, box.latitudeNorth)
+} catch (e: RuntimeException) {
+    null
 }
 
 /** Puts the tracks and photographs on a map whose style has loaded, and answers taps on them. */

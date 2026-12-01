@@ -99,6 +99,107 @@ object ShowPlayer {
 
     private var confirming: Job? = null
 
+    /** How far a map put on the whole of the television's screen has got (see `showMap`). */
+    enum class TvMap { OFF, SENDING, SHOWING, FAILED }
+
+    private val atlas = MutableStateFlow(TvMap.OFF)
+    private val mapsToo = MutableStateFlow(false)
+
+    /** The map on the whole of the television's screen: asked for, up (the television has said so), or not coming. */
+    val tvMap: StateFlow<TvMap> get() = atlas
+
+    /** Whether the television's page can show a map on its whole screen. An older page cannot, and is never asked to. */
+    val canMap: StateFlow<Boolean> get() = mapsToo
+
+    private var mapWhich: MapOf? = null
+    private var mapAddress: String? = null
+    private var mapTitle = ""
+    private var mapView: TvMapView? = null
+    private var mapSeq = -1L
+    private var mapping: Job? = null
+    private var mapRenewedAt = 0L
+
+    /**
+     * Fills the television's screen with this map, at the view the phone shows, and has it follow the phone's map
+     * from then on (see `moveMap`). A slideshow playing by itself is paused, so the map is not swapped for a photo.
+     * The television is given an address the album signs for this member and this map, as it is for a photo.
+     */
+    fun showMap(of: MapOf, title: String, view: TvMapView?) {
+        val tv = caster ?: return
+        if (linked.value !is TvLink.On || !mapsToo.value) return
+        if (going.value) setPlaying(false)
+        // A photo still being asked for again would put itself over the map.
+        confirming?.cancel()
+        if (mapWhich != of) mapAddress = null
+        mapWhich = of
+        mapTitle = title
+        if (view != null) mapView = view
+        atlas.value = TvMap.SENDING
+        // Nothing the television says counts as an answer until this map has been sent to it.
+        mapSeq = Long.MAX_VALUE
+        mapping?.cancel()
+        mapping = scope.launch {
+            val address = mapAddress?.takeUnless { TvWords.renewDue(it, System.currentTimeMillis()) } ?: try {
+                val api = album() ?: throw AlbumException("Not signed in.")
+                withContext(Dispatchers.IO) { api.castMapAddress(of) }.also { mapAddress = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                atlas.value = TvMap.FAILED
+                return@launch
+            }
+            // Casting loses a message now and then: asked once more before the member is told it did not come.
+            repeat(2) {
+                if (atlas.value != TvMap.SENDING || linked.value !is TvLink.On) return@launch
+                mapSeq = tv.showMap(address, mapTitle, mapView) { if (atlas.value == TvMap.SENDING) atlas.value = TvMap.FAILED }
+                delay(CONFIRM_MS)
+            }
+            if (atlas.value == TvMap.SENDING) atlas.value = TvMap.FAILED
+        }
+    }
+
+    /**
+     * The phone's map has moved: the television's follows, while it is showing one. The map screen sends this a few
+     * times a second at most while a finger is on the map, and once more when it comes to rest.
+     */
+    fun moveMap(view: TvMapView) {
+        mapView = view
+        if (atlas.value == TvMap.SENDING || atlas.value == TvMap.SHOWING) caster?.moveMap(view)
+    }
+
+    /** Back to the photos on the television. */
+    fun hideMap() {
+        mapping?.cancel()
+        if (atlas.value != TvMap.OFF) caster?.hideMap()
+        atlas.value = TvMap.OFF
+    }
+
+    /** What the television says of its map, for the question this phone last asked of it (or a newer one). */
+    private fun heardMap(said: TvState) {
+        mapsToo.value = said.canMap
+        val mine = said.seq < 0 || said.seq >= mapSeq
+        when (atlas.value) {
+            TvMap.SENDING -> when {
+                said.map == "on" && mine -> { mapping?.cancel(); atlas.value = TvMap.SHOWING }
+                said.map == "failed" && mine && (SystemClock.elapsedRealtime() - mapRenewedAt > 5_000) -> { mapping?.cancel(); atlas.value = TvMap.FAILED }
+            }
+            // A photo was put up (a pin tapped, here or on another phone), or another phone went back to the photos.
+            TvMap.SHOWING -> if (said.map == "off" || said.map == "failed") atlas.value = if (said.map == "off") TvMap.OFF else TvMap.FAILED
+            // It came after all, later than the phone waited.
+            TvMap.FAILED -> if (said.map == "on" && mine && said.seq >= 0) atlas.value = TvMap.SHOWING
+            TvMap.OFF -> {}
+        }
+    }
+
+    /** The map's address ran out on the television: a fresh one is fetched and the map sent again, at most once a minute. */
+    private fun staleMap() {
+        val of = mapWhich ?: return
+        if (atlas.value == TvMap.OFF || SystemClock.elapsedRealtime() - mapRenewedAt < 60_000) return
+        mapRenewedAt = SystemClock.elapsedRealtime()
+        mapAddress = null
+        showMap(of, mapTitle, mapView)
+    }
+
     fun setMap(on: Boolean) {
         mapped.value = on
         app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(MAP, on)?.apply()
@@ -208,10 +309,18 @@ object ShowPlayer {
                             settle()
                             app?.let { ShowService.start(it) }
                         }
-                        // The clock waits while touch is lost; the photo goes up again when it is back.
-                        is TvLink.Lost -> settle()
+                        // The clock waits while touch is lost; the photo goes up again when it is back. A map is not put
+                        // back by itself (the photo is); the member can show it again.
+                        is TvLink.Lost -> {
+                            mapping?.cancel()
+                            atlas.value = TvMap.OFF
+                            settle()
+                        }
                         is TvLink.Connecting -> {}
                         TvLink.None -> {
+                            mapping?.cancel()
+                            atlas.value = TvMap.OFF
+                            mapsToo.value = false
                             going.value = false
                             other.value = false
                             dark.value = false
@@ -262,6 +371,7 @@ object ShowPlayer {
      * on: this phone shows the same, and never has two phones moving it on at once.
      */
     private fun heard(said: TvState) {
+        heardMap(said)
         if (dark.value != said.away) {
             dark.value = said.away
             settle()
@@ -311,6 +421,7 @@ object ShowPlayer {
         when (what) {
             "photo" -> now.value?.takeIf { it.id == id }?.let { renewThen(it) }
             "music" -> renewSongs(index, keep = false)
+            "map" -> staleMap()
         }
     }
 
@@ -321,6 +432,11 @@ object ShowPlayer {
         confirming?.cancel()
         renewing?.cancel()
         renewingSongs?.cancel()
+        mapping?.cancel()
+        atlas.value = TvMap.OFF
+        mapsToo.value = false
+        mapWhich = null
+        mapAddress = null
         greeting = null
         greeted = true
         other.value = false
@@ -369,9 +485,15 @@ object ShowPlayer {
 
     private fun put(slide: Slide, chosen: Boolean) {
         val changed = slide.id != now.value?.id
+        // A photo chosen while the map is on the television (a pin tapped) goes up over it, even the one that was up before.
+        val overMap = chosen && (atlas.value == TvMap.SENDING || atlas.value == TvMap.SHOWING)
+        if (overMap) {
+            mapping?.cancel()
+            atlas.value = TvMap.OFF
+        }
         now.value = slide
         if (chosen) asked = true
-        if (changed) cast()
+        if (changed || overMap) cast()
         settle()
     }
 
