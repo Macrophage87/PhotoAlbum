@@ -21,8 +21,9 @@
 #      and the compose override are untracked and survive the reset),
 #   3b. make FORGET_KEY in .env if it has none (printed loudly: back it up), unless the database already
 #      keeps forgotten names under one: then stop, for the original to be put back,
-#   4. build the new images as <project>-app:next (and -ml:next) while the running version keeps serving; a failed
-#      build puts the checkout back and changes nothing else,
+#   4. build the new images as <project>-app:next (and -ml:next) while the running version keeps serving, and fetch
+#      the database image the compose file names; a failed build or fetch puts the checkout back and changes nothing
+#      else,
 #   5. dump the database to $BACKUP_DIR (one folder per instance), now, just before anything touches the database,
 #      so the restore point has every upload made during the build; a failed or truncated dump stops the deploy.
 #      Only the newest KEEP_DUMPS dumps are kept,
@@ -31,7 +32,7 @@
 #      version first. A failed migration stops the deploy with the old version still running (or started again),
 #      and says how to clear it (docs/DEPLOY.md, "When a migration fails"),
 #   7. keep what ran as <project>-app:previous, make the new build :current, and `docker compose up -d`
-#      (in-flight photo processing gets 45 s to finish),
+#      (in-flight photo processing gets 45 s to finish). If that fails, step 8 still runs,
 #   8. wait for /api/health where the port is published. If it never answers, put :previous back as :current and
 #      the checkout back at the commit before, start that, and fail the deploy,
 #   9. prune dangling images and day-old build cache, and ask the public address for /api/health, from the outside.
@@ -216,6 +217,14 @@ if ! as_root env APP_IMAGE_TAG=next GIT_SHA="$TARGET" docker compose build "${BU
   echo "!! the build failed. Not deployed: the album keeps running $(as_owner git rev-parse --short "$PREVIOUS_COMMIT") as before." >&2
   exit 1
 fi
+# The database image is pinned in the compose file and changes with it. Fetched now, so a registry that cannot be
+# reached stops the deploy here, before the dump, the migrations or the swap, rather than halfway through the swap.
+if ! as_root docker compose pull -q db; then
+  checkout_back
+  echo "!! could not fetch the database image the new version names (Docker Hub unreachable?). Not deployed: the" >&2
+  echo "!! album keeps running $(as_owner git rev-parse --short "$PREVIOUS_COMMIT") as before. Re-run this deploy later." >&2
+  exit 1
+fi
 
 RUNNING=
 DUMP="(none: the album was not running)"
@@ -282,7 +291,15 @@ if [ -n "$RUNNING" ]; then
   echo "== applying database migrations =="
   if ! as_root env APP_IMAGE_TAG=next docker compose run --rm --no-deps -T --entrypoint ./node_modules/.bin/prisma app migrate deploy; then
     checkout_back
-    if [ -n "$STOP_FIRST" ]; then as_root docker compose up -d --no-build; fi
+    if [ -n "$STOP_FIRST" ]; then
+      # The first deploy after images were named per instance has no :current yet: start what was running.
+      for svc in "${BUILT[@]}"; do
+        if ! have_image "$(image_of "$svc" current)" && have_image "$(image_of "$svc" previous)"; then
+          as_root docker tag "$(image_of "$svc" previous)" "$(image_of "$svc" current)"
+        fi
+      done
+      as_root docker compose up -d --no-build || echo "!! could not start the old version again: docker compose ps, then docker compose up -d" >&2
+    fi
     echo "!! A database migration failed. Not deployed: the album is running $(as_owner git rev-parse --short "$PREVIOUS_COMMIT"), as before." >&2
     echo "!! Prisma now records that migration as failed, and refuses every later deploy until it is cleared:" >&2
     echo "!! docs/DEPLOY.md, 'When a migration fails' (prisma migrate resolve). The restore point is $DUMP." >&2
@@ -292,7 +309,12 @@ fi
 
 # 7. swap
 for svc in "${BUILT[@]}"; do as_root docker tag "$(image_of "$svc" next)" "$(image_of "$svc" current)"; done
-as_root docker compose up -d --no-build
+# A failure here (a container that will not start, a port taken, the database not turning healthy) must not end the
+# script: the containers may be half replaced, and only step 8 puts the version before back.
+if ! as_root docker compose up -d --no-build; then
+  echo "!! 'docker compose up' failed (its message is above). Waiting to see whether the new version answers anyway;" >&2
+  echo "!! if it does not, the version before is put back." >&2
+fi
 
 # 8. health, where the app's port is really published: APP_BIND may be a LAN address rather than loopback.
 health_addr() {
