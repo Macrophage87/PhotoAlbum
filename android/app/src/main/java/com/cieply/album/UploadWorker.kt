@@ -134,6 +134,15 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                         Notifier.updateApp(applicationContext, count(queue, ItemState.WAITING))
                         return@withContext Result.failure()
                     }
+                    // The album's storage is full: nothing more can go in until somebody makes room, so this file is
+                    // not tried again and again. It says the album's own words; the rest wait, and go when the member
+                    // next adds or opens the app, or with the next new photo.
+                    e.status == 507 -> {
+                        queue.finish(item.id, ItemState.FAILED, e.message)
+                        queue.releaseSending()
+                        Notifier.waiting(applicationContext, count(queue, ItemState.WAITING), Settings.wifiOnly(applicationContext), count(queue, ItemState.FAILED))
+                        return@withContext Result.success()
+                    }
                     // The trip, activity or collection chosen for it has gone from the album since: it is sent again
                     // without it, and the album files it by its date. Its line says so.
                     e.status == 404 && queue.refile(item.id, e.code) -> Unit
