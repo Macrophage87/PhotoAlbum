@@ -56,6 +56,11 @@ data class TvState(
     val map: String = "off",
     /** The number this phone put on the question this answers, or -1 when the page says none. */
     val seq: Long = -1,
+    /**
+     * The number the phone that asked for the map now up put on that question, or -1 from an older page. Each phone
+     * counts its own, so `seq` may be another phone's; this one is the map's own.
+     */
+    val mapSeq: Long = -1,
 )
 
 /**
@@ -211,6 +216,7 @@ class Caster(context: Context) {
                     canMap = o.optJSONArray("can")?.let { can -> (0 until can.length()).any { can.optString(it) == "map" } } ?: false,
                     map = o.optString("map", "off").ifBlank { "off" },
                     seq = if (o.isNull("seq")) -1L else o.optLong("seq", -1L),
+                    mapSeq = if (!o.has("mapSeq") || o.isNull("mapSeq")) -1L else o.optLong("mapSeq", -1L),
                 ).also { onState?.invoke(it) }
                 "clipEnded" -> onClipEnded?.invoke(if (o.isNull("id")) null else o.optString("id"))
                 "stale" -> onStale?.invoke(o.optString("what"), if (o.isNull("id")) null else o.optString("id").ifBlank { null }, o.optInt("index", 0))

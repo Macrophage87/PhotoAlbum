@@ -45,7 +45,6 @@ class ShowService : Service() {
         // Android requires the notification promptly once the service is started, whatever was asked of it.
         post()
         when (intent?.action) {
-            BACK -> ShowPlayer.step(-1)
             NEXT -> ShowPlayer.step(1)
             TOGGLE -> ShowPlayer.setPlaying(!(ShowPlayer.playing.value || ShowPlayer.elsewhere.value))
             STOP -> ShowPlayer.stopShow()
@@ -114,7 +113,6 @@ class ShowService : Service() {
     companion object {
         private const val CHANNEL = "slideshow"
         private const val ID = 2
-        private const val BACK = "com.cieply.album.show.BACK"
         private const val NEXT = "com.cieply.album.show.NEXT"
         private const val TOGGLE = "com.cieply.album.show.TOGGLE"
         private const val STOP = "com.cieply.album.show.STOP"

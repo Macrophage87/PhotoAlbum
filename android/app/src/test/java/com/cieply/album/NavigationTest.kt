@@ -57,10 +57,40 @@ class NavigationTest {
 
     @Test
     fun aListIsKeptOnlyForAWhile() {
-        val kept = ExploreKept(emptyList(), null, at = 1_000L)
+        val one = listOf(AlbumItem("p1", "/t/p1", null, video = false, mine = false))
+        val kept = ExploreKept(one, null, at = 1_000L)
         assertTrue(kept.fresh(now = 1_000L + 60_000L))
         assertFalse(kept.fresh(now = 1_000L + ExploreKept.KEPT_FOR_MS))
-        assertFalse(ExploreKept(emptyList(), null, at = 0L).fresh(now = ExploreKept.KEPT_FOR_MS + 1))
+        assertFalse(ExploreKept(one, null, at = 0L).fresh(now = ExploreKept.KEPT_FOR_MS + 1))
+        // An empty list ("No favorites yet") is never drawn from memory: it is the most likely to have changed.
+        assertFalse(ExploreKept(emptyList(), null, at = 1_000L).fresh(now = 1_000L + 60_000L))
+    }
+
+    @Test
+    fun fillingInDetailsReopensWhereTheMemberWas() {
+        assertEquals(Screen.FillIn, ScreenWords.read(ScreenWords.write(Screen.FillIn)!!))
+    }
+
+    @Test
+    fun aKeptListStartsAgainWhenTheAlbumsFirstPageHasChanged() {
+        fun items(vararg ids: String) = ids.map { AlbumItem(it, "/t/$it", null, video = false, mine = false) }
+        assertFalse(ExploreKept.changed(items("a", "b", "c", "d"), items("a", "b")))
+        assertTrue(ExploreKept.changed(items("a", "b", "c"), items("n", "a")))
+        assertTrue(ExploreKept.changed(items("a", "b", "c"), items("b", "c")))
+        assertTrue(ExploreKept.changed(items("a"), emptyList()))
+        assertTrue(ExploreKept.changed(items("a"), items("a", "b")))
+    }
+
+    @Test
+    fun aHeartOrAMoveDropsTheKeptAlbumWidePagesOnly() {
+        val one = listOf(AlbumItem("p1", "/t/p1", null, video = false, mine = false))
+        val key = ExploreKept.key(ExploreKind.FAVOURITES, BrowseFilter(), true, false)
+        Kept.put(key, ExploreKept(one, null))
+        Kept.put("place:trip:italy", one)
+        Kept.forgetPhotos()
+        assertNull(Kept.get<ExploreKept>(key))
+        assertEquals(one, Kept.get<List<AlbumItem>>("place:trip:italy"))
+        Kept.clear()
     }
 
     @Test

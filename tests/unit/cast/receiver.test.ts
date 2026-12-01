@@ -281,6 +281,39 @@ describe("the television's page", () => {
       expect(t.last("state")).toMatchObject({ map: "off", id: "p1" });
     });
 
+    it("stops a slideshow another phone is playing, so its next photo does not take the map off", () => {
+      (globalThis as Record<string, unknown>).fetch = vi.fn(async () => ({ ok: true, json: async () => answer }));
+      const t = tv();
+      t.send({ type: "playing", on: true, seconds: 10, from: "Ann" }, "phone-a");
+      expect(t.last("state")).toMatchObject({ playing: true, driver: "Ann" });
+      t.send({ type: "map", data: mapLink(Date.now() + 3_600_000), seq: 1 }, "phone-b");
+      expect(t.last("state")).toMatchObject({ playing: false, driver: null, map: "loading" });
+    });
+
+    it("says back the number the phone that asked for the map put on it, whatever another phone asks meanwhile", async () => {
+      (globalThis as Record<string, unknown>).fetch = vi.fn(async () => ({ ok: true, json: async () => answer }));
+      const t = tv();
+      t.send({ type: "map", data: mapLink(Date.now() + 3_600_000), seq: 9 }, "phone-b");
+      // Another phone, counting from 0, asks something while the map is on its way.
+      t.send({ type: "hello", seq: 2 }, "phone-a");
+      await flush();
+      expect(t.last("state")).toMatchObject({ map: "on", mapSeq: 9, seq: 2 });
+    });
+
+    it("does not start a clip under the map when its photo lands after the map went up", () => {
+      (globalThis as Record<string, unknown>).fetch = vi.fn(async () => ({ ok: true, json: async () => answer }));
+      const t = tv();
+      const audio = t.els.music!;
+      const clip = t.els.clip!;
+      t.send({ type: "music", songs: [song("s1", Date.now() + 3_600_000)] });
+      t.send({ type: "photo", id: "v1", url: link("v1", Date.now() + 3_600_000), video: `/api/photos/v1/video?v=1&cast=${Date.now() + 3_600_000}.${"A".repeat(43)}` });
+      t.send({ type: "map", data: mapLink(Date.now() + 3_600_000) });
+      t.images[0]!.onload!();
+      vi.runOnlyPendingTimers();
+      expect(clip.getAttribute("src")).toBeNull();
+      expect(audio.paused).toBe(false);
+    });
+
     it("will not fetch anything but a map address, whoever asks", () => {
       const fetch = vi.fn();
       (globalThis as Record<string, unknown>).fetch = fetch;

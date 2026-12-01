@@ -368,10 +368,11 @@ internal fun CastButton(api: AlbumApi, baseUrl: String, title: String, modifier:
 /**
  * These photos on a television: choose the TV, and the photo at `first` goes up. Next and Previous move through the
  * rest, or they play by themselves. Closing this leaves the television on: the member can go on looking through
- * the album, and any photo they open goes up. Stop ends it.
+ * the album, and any photo they open goes up. Stop ends it. `putUp` false opens it as the remote for photos already
+ * on the television (from the bar or the notification): nothing is put up or taken off just by opening it.
  */
 @Composable
-internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List<String>, first: Int = 0, onClose: () -> Unit) {
+internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List<String>, first: Int = 0, putUp: Boolean = true, onClose: () -> Unit) {
     val context = LocalContext.current
     val caster = remember { Casting.ready(context, baseUrl, title) }
     val connected by caster.connected.collectAsState()
@@ -390,6 +391,11 @@ internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List
     // The album gives a television's addresses for a few dozen photos at a time. The ones around the photo that was
     // open are asked for first, so it can go up straight away; the rest follow.
     LaunchedEffect(ids, asked) {
+        // The remote for what is already on: its list and its photo are the slideshow's own, left as they are.
+        if (!putUp) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         problem = null
         val start = first.coerceIn(0, (ids.size - 1).coerceAtLeast(0))

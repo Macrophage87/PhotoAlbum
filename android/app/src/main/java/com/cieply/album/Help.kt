@@ -49,8 +49,9 @@ object HelpLinks {
         Uri.parse("mailto:${Uri.encode(admin.email)}?subject=${Uri.encode(subject)}")
 }
 
+/** `me` is the signed-in member's email, so the member who looks after the album is not told to email themselves. */
 @Composable
-internal fun HelpScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit) {
+internal fun HelpScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit, me: String? = null) {
     val context = LocalContext.current
     var problem by remember { mutableStateOf<String?>(null) }
     val admin = AlbumAdmin.who.value
@@ -81,7 +82,9 @@ internal fun HelpScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit) {
             problem?.let { Problem(it) }
 
             SectionTitle("Who to ask")
-            if (admin != null) {
+            if (admin != null && me != null && admin.email.equals(me, ignoreCase = true)) {
+                Text("You look after the album. The others are told to ask you about anything the app will not let them do, or a photo moved to the trash by mistake.")
+            } else if (admin != null) {
                 Text("${Helpers.adminCalled(admin, "The person who looks after the album")} looks after the album. Ask them about anything the app will not let you do, or a photo moved to the trash by mistake.")
                 Button(modifier = Modifier.fillMaxWidth(), onClick = { open(Intent(Intent.ACTION_SENDTO, HelpLinks.email(admin))) }) {
                     Text("Email ${Helpers.adminCalled(admin, "them")}")
@@ -92,10 +95,10 @@ internal fun HelpScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit) {
             }
 
             SectionTitle("Find a photo")
-            Text("On Home, type in \"Find a photo\": a place, a year, or somebody's name, then tap Find. Or tap Photos at the bottom to go through every photo by date, newest first.")
+            Text("On Home, type in \"Find a photo\": a place, a year, or somebody's name, then tap Find. Or tap Photos, at the bottom of the screen or down its left side, to go through every photo by date, newest first.")
 
             SectionTitle("Add photos and videos")
-            Text("Tap Add at the bottom. Choose the photos and videos, say which trip they are from, and tap to add them. They go one by one, also with the app closed.")
+            Text("Tap Add, at the bottom of the screen or down its left side. Choose the photos and videos, say which trip they are from, and tap to add them. They go one by one, also with the app closed.")
 
             SectionTitle("Show photos on the TV")
             Text("Under More, choose \"Show on TV\", then the trip. The TV and this phone must be on the same Wi-Fi. This phone becomes the remote control.")

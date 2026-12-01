@@ -193,9 +193,10 @@ fun AlbumApi.photoDetails(id: String): PhotoAnswer = readPhoto { PhotoJson.answe
 
 fun AlbumApi.saveWords(id: String, caption: String, title: String?): PhotoAnswer = readPhoto { PhotoJson.answer(postJson(photoPath(id), PhotoJson.wordsRequest(caption, title))) }
 
-fun AlbumApi.setFavourite(id: String, on: Boolean): Heart = readPhoto { PhotoJson.favourite(postJson("${photoPath(id)}/favourite", JSONObject().put("on", on).toString())) }
+// A heart or the trash changes the album-wide pages: their kept lists go (Kept.forgetPhotos).
+fun AlbumApi.setFavourite(id: String, on: Boolean): Heart = readPhoto { PhotoJson.favourite(postJson("${photoPath(id)}/favourite", JSONObject().put("on", on).toString())) }.also { Kept.forgetPhotos() }
 
-fun AlbumApi.moveToTrash(id: String, reason: String, note: String): PhotoAnswer = readPhoto { PhotoJson.answer(postJson("${photoPath(id)}/trash", PhotoJson.trashRequest(reason, note))) }
+fun AlbumApi.moveToTrash(id: String, reason: String, note: String): PhotoAnswer = readPhoto { PhotoJson.answer(postJson("${photoPath(id)}/trash", PhotoJson.trashRequest(reason, note))) }.also { Kept.forgetPhotos() }
 
 /**
  * The viewer's copy of an item, with the words the album now holds for it. With no title of its own, the helper's

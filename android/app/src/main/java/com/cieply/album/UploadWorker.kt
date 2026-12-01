@@ -183,6 +183,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             if (sentOne) {
                 setTrouble(applicationContext, false)
                 setFull(applicationContext, false)
+                // The album-wide pages kept in memory no longer show everything (Kept.forgetPhotos).
+                Kept.forgetPhotos()
             }
         }
         // Stopped by Android between two files (time is up, the connection went, or the work was replaced). What is
