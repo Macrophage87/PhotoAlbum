@@ -8,6 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -327,7 +333,10 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                             if (photo.trashed) Problem("In the trash. It is out of every gallery and share link, and an admin can put it back from the trash on the website.")
                             // First, as on the website, so a heart is one tap away.
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                OutlinedButton(enabled = !busy, onClick = {
+                                // The heart filled or empty, and the word, say whether it is marked; a screen reader is also
+                                // told what a tap will do, as on the viewer's own heart.
+                                val mine = photo.heart.mine
+                                OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth().semantics { contentDescription = if (mine) "One of my favorites. Tap to take it out." else "Mark as a favorite" }, onClick = {
                                     val on = !photo.heart.mine
                                     act({ api.setFavourite(photo.id, on) }) { heart ->
                                         // Told to the viewer behind as well, so its own heart stays in step.
@@ -335,7 +344,11 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                         answer = next
                                         onChanged(next.photo)
                                     }
-                                }) { Text(if (photo.heart.mine) "♥ Favorite" else "♡ Favorite") }
+                                }) {
+                                    Icon(if (mine) AlbumIcons.Heart else AlbumIcons.HeartOutline, contentDescription = null, tint = if (mine) LocalAlbumColors.current.heart else LocalContentColor.current, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (mine) "Favorited" else "Mark as a favorite")
+                                }
                                 Hint(PhotoJson.heartLine(photo.heart))
                             }
                             // With no title of its own, the helper's is shown to read; it is never saved as the photo's title.
@@ -385,7 +398,12 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                     reason = null
                                     note = ""
                                     mode = DetailsMode.TRASH
-                                }) { Problem("Move to trash") }
+                                }) {
+                                    // A plain button in the warning colour: the box that says something went wrong is not a label.
+                                    Icon(AlbumIcons.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Move to trash", color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                         DetailsMode.WORDS -> {

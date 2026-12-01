@@ -19,6 +19,9 @@ import androidx.core.content.ContextCompat
  */
 object Notifier {
     private const val CHANNEL = "uploads"
+
+    /** The notices that need the member to do something (some not added, sign in again): these are heard and seen. */
+    private const val NEEDS_YOU = "uploads-needs-you"
     private const val ID = 1
 
     /** Its own number, so that "Sign in again" stays until it is dealt with, whatever else is shown. (2 and 3 are taken.) */
@@ -38,9 +41,14 @@ object Notifier {
         val channel = NotificationChannel(CHANNEL, "Adding to the album", NotificationManager.IMPORTANCE_LOW)
         channel.description = "Shows how many photos and videos are still to be added to the album."
         context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        // Usual importance: a sound and a pop-up, so that photos not added, or a phone signed out, are not missed in
+        // the quiet part of the shade.
+        val needsYou = NotificationChannel(NEEDS_YOU, "Adding needs you", NotificationManager.IMPORTANCE_DEFAULT)
+        needsYou.description = "Says when some photos could not be added, or when the app needs you to sign in again."
+        context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(needsYou)
     }
 
-    private fun builder(context: Context, title: String, text: String): NotificationCompat.Builder {
+    private fun builder(context: Context, title: String, text: String, needsYou: Boolean = false): NotificationCompat.Builder {
         channel(context)
         val open = PendingIntent.getActivity(
             context,
@@ -48,7 +56,7 @@ object Notifier {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(context, CHANNEL)
+        return NotificationCompat.Builder(context, if (needsYou) NEEDS_YOU else CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_upload)
             .setContentTitle(title)
             .setContentText(text)
@@ -81,7 +89,7 @@ object Notifier {
             else -> " $notAdded others were not added: open the app to see why."
         }
         val text = "${Helpers.progressLine(left)}. They will be added on their own.$others"
-        val builder = builder(context, if (notAdded > 0) "$title, with some not added" else title, text)
+        val builder = builder(context, if (notAdded > 0) "$title, with some not added" else title, text, needsYou = notAdded > 0)
         // Two sentences do not fit on the one line a notification shows closed.
         if (notAdded > 0) builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
         show(context, builder)
@@ -90,7 +98,7 @@ object Notifier {
     /** Nothing left to send. */
     fun finished(context: Context, inAlbum: Int, failed: Int, tooBig: Int) = show(
         context,
-        builder(context, if (failed + tooBig > 0) "Finished, with some not added" else "All added to the album", Helpers.finishedLine(inAlbum, failed, tooBig))
+        builder(context, if (failed + tooBig > 0) "Finished, with some not added" else "All added to the album", Helpers.finishedLine(inAlbum, failed, tooBig), needsYou = failed + tooBig > 0)
             .setAutoCancel(true),
     )
 
@@ -105,6 +113,7 @@ object Notifier {
             "Sign in again to keep adding photos",
             if (waiting == 1) "1 photo or video is waiting on this phone. Tap to open the app and sign in."
             else "$waiting photos and videos are waiting on this phone. Tap to open the app and sign in.",
+            needsYou = true,
         ).setAutoCancel(true),
         SIGN_IN_ID,
     )
