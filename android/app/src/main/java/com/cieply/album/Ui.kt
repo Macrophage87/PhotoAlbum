@@ -408,7 +408,27 @@ fun ChoiceChip(label: String, chosen: Boolean, modifier: Modifier = Modifier, mu
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         if (chosen) Icon(AlbumIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, color = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, color = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+/**
+ * Choices or buttons in rows of equal widths that fill the page: `narrow` to a row on a phone, `wide` on a tablet.
+ * Wide, even places to tap are easier to hit than ones sized by their words, and no label is cut short to fit.
+ */
+/** One place in `EvenRows`, given the width it is to fill. */
+fun cell(content: @Composable (Modifier) -> Unit): @Composable (Modifier) -> Unit = content
+
+@Composable
+fun EvenRows(cells: List<@Composable (Modifier) -> Unit>, narrow: Int = 2, wide: Int = 4, modifier: Modifier = Modifier) {
+    val perRow = if (bigText()) 1 else if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) wide else narrow
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (row in cells.chunked(perRow)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (cell in row) cell(Modifier.weight(1f).fillMaxHeight())
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
     }
 }
 
@@ -483,7 +503,7 @@ fun SearchField(value: String, onChange: (String) -> Unit, label: String, modifi
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        placeholder = { Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        placeholder = { Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         singleLine = true,
         shape = RoundedCornerShape(28.dp),
         leadingIcon = { Icon(AlbumIcons.Search, contentDescription = null) },

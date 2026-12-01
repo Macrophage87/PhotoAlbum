@@ -472,9 +472,7 @@ private fun EditActivityDialog(api: AlbumApi, page: ActivityPage, onSaved: (Acti
                 if (page.kinds.isNotEmpty()) {
                     SectionTitle("Kind of activity")
                     // Wraps onto as many rows as it needs, so every kind can be seen without scrolling sideways.
-                    FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (k in page.kinds) KindChip(k.label, k.type == kind, Modifier.weight(1f)) { kind = k.type }
-                    }
+                    EvenRows(page.kinds.map { k -> cell { m -> KindChip(k.label, k.type == kind, m) { kind = k.type } } }, narrow = 2, wide = 2, modifier = Modifier.selectableGroup())
                 }
                 SectionTitle("Starts")
                 // The day and the time sit side by side when there is room, and one under the other at a large text size.

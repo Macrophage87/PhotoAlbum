@@ -235,31 +235,30 @@ private fun FilterPage(choices: FilterChoices?, problem: String?, filter: Browse
                     if (list.isEmpty()) continue
                     SectionTitle(heading)
                     if (heading != "Pets") Hint("Choose several for the photos they are all in.")
-                    FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
-                        for (who in list) {
-                            val on = who.id in draft.people
-                            ChoiceChip(who.name, on, Modifier.weight(1f), multi = true) { draft = draft.copy(people = if (on) draft.people - who.id else draft.people + who.id) }
-                        }
-                    }
+                    EvenRows(list.map { who -> cell { m ->
+                        val on = who.id in draft.people
+                        ChoiceChip(who.name, on, m, multi = true) { draft = draft.copy(people = if (on) draft.people - who.id else draft.people + who.id) }
+                    } })
                 }
                 if (choices.years.isNotEmpty()) {
                     SectionTitle("Year")
-                    FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
-                        ChoiceChip("Any year", draft.year == null, Modifier.weight(1f)) { draft = draft.copy(year = null) }
-                        for (y in choices.years) ChoiceChip(y.toString(), draft.year == y, Modifier.weight(1f)) { draft = draft.copy(year = y) }
-                    }
+                    EvenRows(
+                        listOf<@Composable (Modifier) -> Unit>({ m -> ChoiceChip("Any year", draft.year == null, m) { draft = draft.copy(year = null) } }) +
+                            choices.years.map { y -> cell { m -> ChoiceChip(y.toString(), draft.year == y, m) { draft = draft.copy(year = y) } } },
+                        narrow = 3, wide = 6,
+                    )
                 }
                 SectionTitle("Type")
-                FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
-                    ChoiceChip("Photos and videos", draft.kind == null, Modifier.weight(1f)) { draft = draft.copy(kind = null) }
-                    for (k in Exploring.KINDS) ChoiceChip(k.second, draft.kind == k.first, Modifier.weight(1f)) { draft = draft.copy(kind = k.first) }
-                }
+                EvenRows(
+                    listOf<@Composable (Modifier) -> Unit>({ m -> ChoiceChip("Photos and videos", draft.kind == null, m) { draft = draft.copy(kind = null) } }) +
+                        Exploring.KINDS.map { k -> cell { m -> ChoiceChip(k.second, draft.kind == k.first, m) { draft = draft.copy(kind = k.first) } } },
+                )
                 if (withSender && choices.uploaders.isNotEmpty()) {
                     SectionTitle("Added by")
-                    FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
-                        ChoiceChip("Anyone", draft.uploader == null, Modifier.weight(1f)) { draft = draft.copy(uploader = null) }
-                        for (u in choices.uploaders) ChoiceChip(u.label, draft.uploader == u.id, Modifier.weight(1f)) { draft = draft.copy(uploader = u.id) }
-                    }
+                    EvenRows(
+                        listOf<@Composable (Modifier) -> Unit>({ m -> ChoiceChip("Anyone", draft.uploader == null, m) { draft = draft.copy(uploader = null) } }) +
+                            choices.uploaders.map { u -> cell { m -> ChoiceChip(u.label, draft.uploader == u.id, m) { draft = draft.copy(uploader = u.id) } } },
+                    )
                 }
             }
         }

@@ -251,9 +251,7 @@ internal fun NewOutingDialog(api: AlbumApi, trip: Trip, kinds: List<OutingKind>,
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (kinds.isNotEmpty()) {
                     // Wraps onto as many rows as it needs, so every kind is in view.
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (k in kinds) Chip(k.label, k.type == kind, Modifier.weight(1f)) { kind = k.type }
-                    }
+                    EvenRows(kinds.map { k -> cell { m -> Chip(k.label, k.type == kind, m) { kind = k.type } } }, narrow = 2, wide = 2)
                 }
                 SectionTitle("Starts")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -862,9 +860,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                         outings?.outings?.takeIf { it.isNotEmpty() }?.let { list ->
                             SectionTitle("Activities")
                             // A tap opens the activity's own page, where photos are added to it and it is shared.
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (o in list) OutlinedButton(modifier = Modifier.weight(1f), onClick = { outingPage = o.id }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) { Text(o.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            }
+                            EvenRows(list.map { o -> cell { m -> OutlinedButton(modifier = m, onClick = { outingPage = o.id }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) { Text(o.title, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } } }, narrow = 2, wide = 3)
                         }
                     }
                     if (selecting && forSending) Hint("Tap photos to choose them, then send them to another app: Messages, WhatsApp, email. $MOST_TO_SEND at a time is the most.")
@@ -878,7 +874,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     if (all.isNotEmpty()) {
                         val look = { words = typed.trim() }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SearchField(typed, { typed = it; if (it.isEmpty()) words = "" }, if (isTrip) "Find a photo in this trip" else "Find a photo here", Modifier.weight(1f), onSearch = look)
+                            SearchField(typed, { typed = it; if (it.isEmpty()) words = "" }, if (isTrip) "Find in this trip" else "Find in here", Modifier.weight(1f), onSearch = look)
                             Button(modifier = Modifier.heightIn(min = 56.dp), onClick = look) { Text("Find") }
                         }
                         if (words.isNotBlank()) {

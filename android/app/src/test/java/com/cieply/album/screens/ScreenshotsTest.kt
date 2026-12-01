@@ -125,7 +125,7 @@ class ScreenshotsTest {
     private fun Home() = HomeScreen(api, album.url, anna, onMember = {}, onUpload = {}, onQueue = {}, onSlideshow = {}, onBrowse = {}, onPeople = {}, onOpen = {}, frame = { TabFrame(Tab.HOME, {}, it) })
 
     @Composable
-    private fun Photos() = ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}, frame = { TabFrame(Tab.PHOTOS, {}, it) })
+    private fun Photos() = ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}, frame = { TabFrame(Tab.PHOTOS, {}, it) }, onMap = {})
 
     @Composable
     private fun Trips() = BrowseScreen(api, onOpen = {}, frame = { TabFrame(Tab.TRIPS, {}, it) })
