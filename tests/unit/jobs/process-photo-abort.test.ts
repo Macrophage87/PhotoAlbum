@@ -15,11 +15,13 @@ vi.mock("@/lib/jobs/shutdown", () => ({ workerStopping: () => stopping.now, mark
 const during = vi.hoisted(() => ({ render: null as null | (() => Promise<void>) }));
 vi.mock("@/lib/images/renditions", async (orig) => {
   const real = (await orig()) as typeof import("@/lib/images/renditions");
-  return { ...real, makeRenditions: async (...args: Parameters<typeof real.makeRenditions>) => {
+  const slow = async (...args: Parameters<typeof real.makeRenditions>) => {
     const out = await real.makeRenditions(...args);
     await during.render?.();
     return out;
-  } };
+  };
+  // The job calls the second; in a test the pictures are small, so it is the same thing.
+  return { ...real, makeRenditions: slow, makeRenditionsSafely: slow };
 });
 
 import { processPhoto } from "@/lib/jobs/handlers/process-photo";
