@@ -448,7 +448,10 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
     val page: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().semantics { paneTitle = if (frame != null) "Photos" else kind.title }) {
             TopBar(if (frame != null) "Photos" else kind.title, if (frame != null) null else goBack)
-            if (canNarrow && !selecting) {
+            // On a short screen (a phone on its side) the search box scrolls away with the photos rather than
+            // staying put over them, so the photos keep the little height there is.
+            val short = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+            if (canNarrow && !selecting && !short) {
                 // Stays put above the photos, so looking for something is always one tap away.
                 // At a large font "Find" goes under the box, so the box keeps the width for the words. Kept to a
                 // comfortable width in the middle of a tablet, as the page's other words are.
@@ -465,6 +468,11 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }, contentType = "top") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (canNarrow && !selecting && short) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                                SearchRow(typed, { typed = it }, if (kind == ExploreKind.SEARCH) "What to look for" else "Find a photo", onSearch = search, modifier = Modifier.widthIn(max = ReadingWidth))
+                            }
+                        }
                         when (kind) {
                             ExploreKind.TIMELINE -> {}
                             ExploreKind.SEARCH -> if (filter.words.isBlank()) Hint("Look through captions, notes, titles, trips and collections. Try a place, a food, a year, or somebody's name.")

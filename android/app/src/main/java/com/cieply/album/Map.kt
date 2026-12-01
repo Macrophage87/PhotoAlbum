@@ -399,6 +399,8 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
     // How to use the map, said in full only when asked for, so that at a large font size the words leave room for the map.
     var helpOpen by remember { mutableStateOf(false) }
     val fontScale = LocalDensity.current.fontScale
+    // A phone on its side has little height: the words above the map are cut to the buttons, and said in How to use the map.
+    val short = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
 
     LaunchedEffect(of, again) { data = askAlbum({ problem = it }) { MapJson.focus(api.albumMap(of), of.activityId) } ?: data }
 
@@ -488,6 +490,7 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
             title = { Text("How to use the map") },
             text = {
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    data?.let { Text("${MapJson.summary(it.trackCount, it.total)}.", fontWeight = FontWeight.Bold) }
                     Text("Tap a photo's pin to see that photo.")
                     Text("A circle with a number holds that many photos taken close together. Tap it to zoom in, or use the + and − buttons at the side.")
                     Text("Tap a route to see what it is.")
@@ -508,16 +511,24 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
                     loaded != null && loaded.total == 0 && loaded.trackCount == 0 ->
                         Text("Nothing to put on the map here yet. A photo gets its place from the camera, from a route covering the moment it was taken, or from one a family member sets on the website.")
                     loaded != null && loaded.total == 0 -> Hint("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a route to see what it is.")
-                    loaded != null -> Hint("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a pin to see its photo.")
+                    loaded != null && !short -> Hint("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a pin to see its photo.")
                 }
-                if (loaded != null && loaded.total > 0) {
+                if (loaded != null && loaded.total > 0 && !short) {
                     TextButton(onClick = { helpOpen = true }) { ButtonIcon(AlbumIcons.Info); Text("How to use the map") }
                 }
                 if (loaded != null && wrong != null) Problem(wrong)
                 if (loaded != null && loaded.total > 0) {
                     // The pins can only be tapped by sight: this opens the same photos without touching the map.
                     // Never greyed out: a tap before the map has drawn does nothing, and one while photos are coming is let be.
-                    OutlinedButton(onClick = { if (!busy) openInView() }) { Text("Photos on this map") }
+                    if (short) {
+                        ButtonRow(
+                            Modifier,
+                            share(1f) { m -> OutlinedButton(modifier = m, onClick = { if (!busy) openInView() }) { Text("Photos on this map") } },
+                            share(1f) { m -> OutlinedButton(modifier = m, onClick = { helpOpen = true }) { ButtonIcon(AlbumIcons.Info); Text("How to use the map") } },
+                        )
+                    } else {
+                        OutlinedButton(onClick = { if (!busy) openInView() }) { Text("Photos on this map") }
+                    }
                 }
                 if (busy) Text("Getting the photos…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
             }
