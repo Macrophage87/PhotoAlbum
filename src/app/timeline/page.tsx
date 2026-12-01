@@ -35,7 +35,7 @@ export default async function GlobalTimelinePage({ searchParams }: PageProps<"/t
   const trips = filter ? [] : await listVisibleTrips(viewer, { order });
   // The question is asked of the whole album once, not again for every trip, and each trip is counted in one query
   // so the page can be cut before any trip's timeline is loaded.
-  const restrict = !filter && searching ? await timelineIds(narrow, null) : null;
+  const restrict = !filter && searching ? await timelineIds(narrow, null, { personsInWhere: true }) : null;
   const counts = await timelineCounts(trips.map((t) => t.id), narrow, restrict);
   const { onPage, page, pages } = timelinePage(trips, counts, { searching, page: sp.page });
   const [all, collectionGroups] = await Promise.all([

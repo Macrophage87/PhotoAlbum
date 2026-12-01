@@ -51,6 +51,21 @@ export async function renderTvCopy(input: string | Buffer, file: string): Promis
 }
 
 /**
+ * At most this many television copies are asked for per hour by one process. A slideshow of "the whole album" on a
+ * 4K set would otherwise queue one per slide, each pulling its original back from S3 with tiered storage; past this
+ * the medium copy (which is what a 1080p set shows) is good enough until the next hour.
+ */
+export const TV_COPIES_PER_HOUR = 120;
+const tvQueued: number[] = [];
+
+function tvQueueAllowed(now = Date.now()): boolean {
+  while (tvQueued.length && now - tvQueued[0] > 3600_000) tvQueued.shift();
+  if (tvQueued.length >= TV_COPIES_PER_HOUR) return false;
+  tvQueued.push(now);
+  return true;
+}
+
+/**
  * The key of this photograph's copy for a 4K television, or null while there is none, in which case the worker is
  * asked to make it (once per picture, and not again for a while after a making that failed) and the caller shows
  * the medium copy meanwhile. Never renders anything itself.
@@ -62,7 +77,7 @@ export async function tvPicture(photo: VisitorCopyItem & { id: string }): Promis
   // Too big to make safely, or too small to be worth it: the medium copy is this picture's for good.
   if (await store.exists(`${stem}.withheld`)) return null;
   const failed = await stat(store.localPath?.(`${stem}.failed`) ?? "").catch(() => null);
-  if (!failed || Date.now() - failed.mtimeMs > VISITOR_RETRY_AFTER_MS) {
+  if ((!failed || Date.now() - failed.mtimeMs > VISITOR_RETRY_AFTER_MS) && tvQueueAllowed()) {
     await enqueue(QUEUES.visitorCopy, { photoId: photo.id, imageVersion: photo.imageVersion, tv: true }, { singletonKey: `tv:${photo.id}:${photo.imageVersion}`, singletonSeconds: 3600 }).catch((err) =>
       console.error(`[photos] could not queue a television copy of ${photo.id}:`, err),
     );

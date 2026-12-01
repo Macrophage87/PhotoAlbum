@@ -13,6 +13,9 @@ describe("deciding whether an upload is worth another go", () => {
 
   it("tries again when the album was busy or broken, but not when it said no", () => {
     expect(isRetryable(failureForStatus(503))).toBe(true);
+    // A full disk is said once, not retried: nothing changes until somebody makes room.
+    expect(isRetryable(failureForStatus(507, "The album's storage is full"))).toBe(false);
+    expect(failureForStatus(507, "The album's storage is full").message).toBe("The album's storage is full");
     expect(isRetryable(failureForStatus(429))).toBe(true);
     expect(isRetryable(failureForStatus(415, "Unsupported file type: notes.pdf"))).toBe(false);
     expect(isRetryable(failureForStatus(413, "File is larger than 100 MB"))).toBe(false);

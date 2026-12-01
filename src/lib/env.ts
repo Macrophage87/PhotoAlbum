@@ -51,6 +51,9 @@ const schema = z.object({
   MIN_APP_VERSION: z.string().optional().transform((v) => (v ? Number(v) : undefined)).pipe(z.number().int().positive().optional()),
   // 3D scans: a gaussian-splat .ply from a phone scanner is often several hundred MB, so scans get their own cap.
   MAX_SCAN_UPLOAD_BYTES: z.coerce.number().int().positive().default(1024 * 1024 * 1024),
+  // Uploads are refused, and the health check reports the disk, once less than this is free on the photo volume (in
+  // MB; 5% of the disk instead when that is more), so a full disk never takes the database down with it.
+  MIN_FREE_DISK_MB: z.coerce.number().int().nonnegative().default(2048),
   RUN_WORKER: boolish.transform((v) => v ?? true),
   // External services are reached only through these base URLs so tests can point them at a mock server.
   YOUTUBE_OEMBED_URL: urlWithDefault("https://www.youtube.com/oembed"),

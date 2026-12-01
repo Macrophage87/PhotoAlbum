@@ -78,6 +78,35 @@ describe("tiered storage (Option 2)", () => {
     await expect(store.deletePrefix("photos")).rejects.toThrow(/Refusing/);
   });
 
+  it("never asks S3 about files that only ever live on the disk, so an S3 outage cannot fail them", async () => {
+    const { remote, store } = setup();
+    let asked = 0;
+    remote.head = async () => {
+      asked++;
+      throw new Error("S3 is down");
+    };
+    remote.get = async () => {
+      asked++;
+      throw new Error("S3 is down");
+    };
+    expect(await store.exists("photos/c1/visitor-3-abcdef12.webp")).toBe(false);
+    expect(await store.exists("photos/c1/tv-3-abcdef12.withheld")).toBe(false);
+    expect(await store.stat("photos/c1/medium.webp")).toBeNull();
+    await expect(store.getStream("photos/c1/medium.webp")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(asked).toBe(0);
+    // An original may be in S3, so that one is still asked about.
+    await expect(store.exists("photos/c1/original.jpg")).rejects.toThrow(/S3 is down/);
+    expect(asked).toBe(1);
+  });
+
+  it("gives an original's size from S3 without opening it", async () => {
+    const { store } = setup();
+    await store.putBuffer("photos/c1/original.jpg", Buffer.from("hello"));
+    await store.offload("photos/c1/original.jpg", { storageClass: "STANDARD" });
+    expect(await store.evict("photos/c1/original.jpg")).toBe(true);
+    expect(await store.stat("photos/c1/original.jpg")).toMatchObject({ size: 5 });
+  });
+
   it("needs a prefix that ends in a slash", () => {
     expect(() => new TieredStorage("/tmp/x", new FakeRemote(), "live")).toThrow(/must end in/);
   });

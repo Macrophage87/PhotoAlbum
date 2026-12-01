@@ -17,6 +17,7 @@ import { uploadByteLimits } from "@/lib/media/upload-limits";
 import { processAgainIfStuck } from "@/lib/media/requeue";
 import { isResend } from "@/lib/media/resend";
 import { appTooOld } from "@/lib/app-api/app-version";
+import { refuseWhenFull } from "@/lib/storage/free-space";
 
 export const dynamic = "force-dynamic";
 
@@ -87,6 +88,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "Collection not found", code: "collection-missing" }, { status: 404 });
   }
 
+  // A full disk takes the database down with it: nothing more is taken once the album's floor is reached.
+  const full = await refuseWhenFull(request);
+  if (full) return full;
   const isVideo = VIDEO.has(mime);
   const kind = kindForMime(mime);
   const photo = await db.photo.create({

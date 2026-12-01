@@ -51,6 +51,9 @@ export async function sendMail(mail: Mail): Promise<void> {
   await t.sendMail({ from: env().SMTP_FROM, ...mail });
 }
 
+/** Text made safe to put into an email's HTML: a name like "Tom & Ann <Cieply>" shows as typed, never as markup. */
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
 /**
  * The sign-in email: the link, and (when the request came from a browser) the short code for typing on the screen
  * that asked. The code is for the case where the email is read on a different device from the one being signed in.
@@ -67,7 +70,7 @@ export function magicLinkEmail(to: string, link: string, code?: string): Mail {
     to,
     subject: code ? `Your sign-in code is ${shown}` : "Your sign-in link",
     text: `Sign in to the family album:\n\n${link}\n\nOpen the link and press Sign in.${codeText}\n\nThe link and the code work once and stop working after 15 minutes.\n\nIf you did not ask to sign in, you can ignore this email.`,
-    html: `<p>Sign in to the family album:</p><p><a href="${link}" style="font-size:18px">Open the album and sign in</a></p><p>Open the link and press <b>Sign in</b>.</p>${codeHtml}<p>The link and the code work once and stop working after 15 minutes.</p><p>If you did not ask to sign in, you can ignore this email.</p>`,
+    html: `<p>Sign in to the family album:</p><p><a href="${escapeHtml(link)}" style="font-size:18px">Open the album and sign in</a></p><p>Open the link and press <b>Sign in</b>.</p>${codeHtml}<p>The link and the code work once and stop working after 15 minutes.</p><p>If you did not ask to sign in, you can ignore this email.</p>`,
   };
 }
 
@@ -76,11 +79,10 @@ export function inviteEmail(to: string, link: string, invitedBy: string): Mail {
     to,
     subject: "You're invited to the family photo album",
     text: `${invitedBy} invited you to the family photo album.\n\nAccept your invite:\n${link}\n\nThe invite expires in 14 days.`,
-    html: `<p>${invitedBy} invited you to the family photo album.</p><p><a href="${link}">Accept your invite</a></p><p>The invite expires in 14 days.</p>`,
+    html: `<p>${escapeHtml(invitedBy)} invited you to the family photo album.</p><p><a href="${escapeHtml(link)}">Accept your invite</a></p><p>The invite expires in 14 days.</p>`,
   };
 }
 
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** Told to the member each time a phone is connected to their account, so one they did not connect is noticed. */
 export function phoneConnectedEmail(to: string, phoneName: string, accountLink: string): Mail {

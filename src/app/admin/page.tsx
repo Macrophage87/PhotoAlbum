@@ -39,6 +39,8 @@ import { PrivatePlacesAdmin } from "@/components/admin/PrivatePlacesAdmin";
 import { listPrivatePlaces } from "@/lib/privacy/manage";
 import { LeaveRequestsAdmin } from "@/components/admin/LeaveRequestsAdmin";
 import { leaveRequests } from "@/lib/account/leave";
+import { systemStatus } from "@/lib/health/status";
+import { SystemStatusPanel } from "@/components/admin/SystemStatusPanel";
 
 export const metadata = { title: "Admin" };
 
@@ -117,6 +119,7 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
   return (
     <AppShell viewer={viewer}>
       <Container className="py-10 max-w-4xl space-y-10">
+        <SystemStatusPanel status={await systemStatus({ fresh: true })} />
         <section className="space-y-4">
           <div>
             <h1 className="font-display text-3xl font-semibold">Family members</h1>

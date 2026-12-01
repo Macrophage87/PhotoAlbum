@@ -10,6 +10,7 @@ import { SelectionProvider } from "@/components/photos/selection";
 import { peopleInPhotos } from "@/lib/people/in-photos";
 import { timelineOrderFor } from "@/lib/timeline/order-choice";
 import { OrderToggle } from "@/components/timeline/OrderToggle";
+import { dayWindow } from "@/lib/timeline/day-window";
 
 /**
  * What a trip opens on: the days it was, in order.
@@ -32,6 +33,14 @@ export default async function TripTimelinePage({ params, searchParams }: PagePro
     editable ? db.user.findMany({ where: { photos: { some: { tripId: trip.id } } }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }) : Promise.resolve([]),
     editable ? peopleInPhotos({ tripId: trip.id }) : Promise.resolve([]),
   ]);
+  // A very big trip is shown a stretch of days at a time (see `dayWindow`); any other is whole, as before.
+  const stretch = dayWindow(groups, order, sp.from);
+  const stretchHref = (from: string) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(sp)) if (k !== "from") for (const one of Array.isArray(v) ? v : v === undefined ? [] : [v]) q.append(k, one);
+    q.set("from", from);
+    return `/trips/${slug}?${q.toString()}`;
+  };
   const timeline = (
     <div className="space-y-4">
       {editable && (
@@ -55,7 +64,16 @@ export default async function TripTimelinePage({ params, searchParams }: PagePro
       {active && matched === 0 ? (
         <p className="text-muted text-sm" data-testid="no-matches">Nothing here matches that. Try fewer words, or clear the search.</p>
       ) : (
-        <Timeline groups={groups} tripSlug={slug} timezone={trip.timezone} member={editable} order={order} />
+        <>
+          {stretch.days !== stretch.last - stretch.first + 1 && (
+            <div className="flex flex-wrap items-center gap-3" data-testid="day-stretch">
+              <p className="text-sm">Showing days {stretch.first} to {stretch.last} of {stretch.days}.</p>
+              {stretch.previous && <ButtonLink href={stretchHref(stretch.previous)} size="sm" variant="secondary">{order === "newest" ? "Show later days" : "Show earlier days"}</ButtonLink>}
+            </div>
+          )}
+          <Timeline groups={stretch.groups} tripSlug={slug} timezone={trip.timezone} member={editable} order={order} />
+          {stretch.next && <ButtonLink href={stretchHref(stretch.next)} variant="secondary">{order === "newest" ? "Show earlier days" : "Show the next days"}</ButtonLink>}
+        </>
       )}
     </div>
   );

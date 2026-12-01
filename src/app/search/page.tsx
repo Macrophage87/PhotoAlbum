@@ -1,6 +1,6 @@
 import type { MediaKind } from "@/generated/prisma/enums";
 import { getViewer } from "@/lib/auth/viewer";
-import { hasSearchFilter, hitWhen, normalizeQuery, searchFacets, searchMedia } from "@/lib/search/query";
+import { hasSearchFilter, hitWhen, normalizeQuery, searchFacets, searchMediaWithStatus } from "@/lib/search/query";
 import { photoUrl } from "@/lib/photos/urls";
 import { outsiderAlt, uploaderLabel } from "@/components/photos/toGrid";
 import { AppShell, Container } from "@/components/layout/AppShell";
@@ -32,9 +32,9 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
   const kind: MediaKind | undefined = kindRaw === "PHOTO" || kindRaw === "VIDEO" || kindRaw === "EXTERNAL_VIDEO" ? (kindRaw as MediaKind) : undefined;
   const year = Number(str(sp.year));
   const params = { q, tripId: str(sp.trip), collectionId: str(sp.collection), uploaderId: member ? str(sp.uploader) : undefined, personIds: member ? list(sp.person) : [], year: isPhotoYear(year) ? year : undefined, kind };
-  const [facets, hits] = await Promise.all([
+  const [facets, { hits, partial }] = await Promise.all([
     searchFacets(viewer),
-    q || hasSearchFilter(params, member) ? searchMedia(viewer, params) : Promise.resolve([]),
+    q || hasSearchFilter(params, member) ? searchMediaWithStatus(viewer, params) : Promise.resolve({ hits: [], partial: false }),
   ]);
   // Something was asked for: words, or only a choice under "More ways to narrow".
   const asked = Boolean(q) || hasSearchFilter(params, member);
@@ -155,6 +155,8 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
               : results.length === 0
                 ? "Nothing matches those choices. Try fewer of them."
                 : `${results.length} result${results.length === 1 ? "" : "s"}, newest first.`}
+          {/* The part that finds photos by what is in them did not answer in time: only the words were matched. */}
+          {asked && partial && " Some photos may be missing because the album is busy. Try again in a minute."}
         </p>
         {results.length > 0 && (member ? (
           <SelectionProvider>

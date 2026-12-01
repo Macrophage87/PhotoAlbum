@@ -6,7 +6,7 @@ import type { TimelineGroups } from "@/components/timeline/Timeline";
 import { NOT_TRASHED } from "@/lib/photos/trash";
 import { filterIsActive, NO_FILTER, type GalleryFilter } from "@/lib/photos/filters";
 import { idsInLocalYear, idsMatching, intersectIds } from "@/lib/photos/page";
-import { idsWithPerson } from "@/lib/people/in-photos";
+import { idsWithPerson, personsWhere } from "@/lib/people/in-photos";
 import { withReadableDescription } from "@/lib/photos/readable-text";
 
 export type TimelineResult = { groups: TimelineGroups; matched: number; total: number; active: boolean };
@@ -41,7 +41,7 @@ export async function tripTimeline(tripId: string, timezone: string, filter: Gal
     return { groups, matched: dated.length + undated.length, total, active };
   }
 
-  const restrict = restricted === undefined ? await timelineIds(filter, tripId) : restricted;
+  const restrict = restricted === undefined ? await timelineIds(filter, tripId, { personsInWhere: true }) : restricted;
   if (restrict && restrict.length === 0) return { groups: [], matched: 0, total, active };
 
   const where: Prisma.PhotoWhereInput = { tripId, ...narrowedWhere(filter, restrict) };
@@ -61,7 +61,7 @@ export async function tripTimeline(tripId: string, timezone: string, filter: Gal
  * Null when nothing is being asked that needs one. Without a trip the lists cover the whole album, so the timeline
  * of everything asks each question once rather than once per trip.
  */
-export async function timelineIds(filter: GalleryFilter, tripId: string | null): Promise<string[] | null> {
+export async function timelineIds(filter: GalleryFilter, tripId: string | null, /** Leave who is in them to `narrowedWhere`, which asks it inside the query, for a caller that uses that. */ opts: { personsInWhere?: boolean } = {}): Promise<string[] | null> {
   const lists: string[][] = [];
   // Who is asking decides what the words may match (see `idsMatching`); across the whole album a visitor's are
   // asked only of what sits somewhere public, so the limit is spent on what they could be shown.
@@ -73,13 +73,17 @@ export async function timelineIds(filter: GalleryFilter, tripId: string | null):
   if (filter.q) lists.push(await idsMatching(filter.q, { member: filter.member, scope: tripId ? { tripId } : filter.member ? {} : { publicOnly: true } }));
   if (filter.year) lists.push(await idsInLocalYear(tripId, filter.year));
   // One list per name, so two names means the photographs they are both on rather than either.
-  for (const id of filter.personIds) lists.push(await idsWithPerson(id));
+  if (!opts.personsInWhere) for (const id of filter.personIds) lists.push(await idsWithPerson(id));
   return lists.length ? intersectIds(lists) : null;
 }
 
-/** What a narrowed timeline keeps, apart from the trip: the plain columns the filter asks about, and the id list. */
+/**
+ * What a narrowed timeline keeps, apart from the trip: the plain columns the filter asks about, who is in it (asked
+ * inside the query, see `personsWhere`), and the id list.
+ */
 export function narrowedWhere(filter: GalleryFilter, restrict: string[] | null): Prisma.PhotoWhereInput {
   return {
+    ...personsWhere(filter.personIds),
     ...NOT_TRASHED,
     status: "READY",
     ...(filter.uploaderId ? { uploaderId: filter.uploaderId } : {}),

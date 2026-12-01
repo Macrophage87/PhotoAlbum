@@ -14,6 +14,15 @@ import { resetTestDb } from "../helpers/reset";
 
 const who = vi.hoisted(() => ({ viewer: null as unknown as Viewer }));
 vi.mock("@/lib/auth/viewer", () => ({ getViewer: async () => who.viewer, getApiViewer: async () => who.viewer }));
+// The worker, run at once: a visitor's copy of a scan is made by a job, never inside the visitor's request.
+vi.mock("@/lib/jobs/boss", () => ({
+  enqueue: async (queue: string, data: never) => {
+    if (queue !== "visitor-copy") return null;
+    const { makeVisitorCopy } = await import("@/lib/jobs/handlers/visitor-copy");
+    await makeVisitorCopy(data).catch(() => undefined);
+    return null;
+  },
+}));
 
 import { GET as bytes } from "@/app/api/photos/[id]/[size]/route";
 
@@ -550,8 +559,11 @@ describe("cleaning the other formats", () => {
 describe("a scan's file, for somebody outside the family", () => {
   let member: Viewer, glbId: string, usdzId: string, original: Buffer;
   const anon: Viewer = { kind: "anonymous", user: null, shareTokens: new Map() };
+  // A copy not made yet is asked for from the worker and answered "not ready yet"; the visitor's next try gets it.
   const get = async (id: string, size: string, query = "") => {
-    const res = await bytes(new Request(`http://album.test/api/photos/${id}/${size}?v=1${query}`), { params: Promise.resolve({ id, size }) });
+    const ask = () => bytes(new Request(`http://album.test/api/photos/${id}/${size}?v=1${query}`), { params: Promise.resolve({ id, size }) });
+    let res = await ask();
+    if (res.status === 404 && res.headers.get("Retry-After")) res = await ask();
     return { res, body: Buffer.from(await res.arrayBuffer()) };
   };
 
@@ -589,7 +601,8 @@ describe("a scan's file, for somebody outside the family", () => {
       const { res, body } = await get(glbId, "model", query);
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Type")).toBe("model/gltf-binary");
-      expect(res.headers.get("Content-Disposition")).toBeNull();
+      // Saved under a neutral name with the extension a 3D app knows; never the name it was uploaded with.
+      expect(res.headers.get("Content-Disposition")).toBe(`attachment; filename="scan.glb"; filename*=UTF-8''scan.glb`);
       expect(res.headers.get("Cache-Control")).toMatch(/^private/);
       for (const leak of LEAKS) expect(body.includes(Buffer.from(leak)), leak).toBe(false);
       parseGlb(body);

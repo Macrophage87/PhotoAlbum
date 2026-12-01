@@ -28,6 +28,12 @@ export const DIGEST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const DIGEST_LONGEST_WINDOW_MS = 21 * 24 * 60 * 60 * 1000;
 /** A run within this long of the last email to somebody skips them, so a retried or doubled job sends nobody two. */
 export const DIGEST_MIN_GAP_MS = 6 * 24 * 60 * 60 * 1000;
+/**
+ * The week an email covers ends this long before it is sent, and the next one starts there. An item counts once it
+ * is ready, and a Saturday-night import or a clip uploaded just before nine is still being processed when the email
+ * goes: it is told of next week rather than in neither.
+ */
+export const DIGEST_SETTLE_MS = 12 * 60 * 60 * 1000;
 export const MOST_PICTURES = 4;
 
 /**
@@ -235,9 +241,11 @@ export async function sendWeeklyDigests(now = new Date()): Promise<{ sent: numbe
   let nothingNew = 0;
   let failed = 0;
   for (const member of members) {
-    const since = new Date(Math.max(now.getTime() - DIGEST_LONGEST_WINDOW_MS, member.digestSentAt?.getTime() ?? now.getTime() - DIGEST_WINDOW_MS));
+    // Both ends held back by DIGEST_SETTLE_MS, so last week's window ends where this one starts.
+    const until = new Date(now.getTime() - DIGEST_SETTLE_MS);
+    const since = new Date(Math.max(now.getTime() - DIGEST_LONGEST_WINDOW_MS, (member.digestSentAt?.getTime() ?? now.getTime() - DIGEST_WINDOW_MS) - DIGEST_SETTLE_MS));
     try {
-      const news = await whatsNew(member.id, since, now);
+      const news = await whatsNew(member.id, since, until);
       if (isEmpty(news)) {
         nothingNew++;
         continue;

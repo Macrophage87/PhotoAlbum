@@ -1,17 +1,20 @@
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
+import path from "node:path";
 import { db } from "@/lib/db";
 import { getApiViewer } from "@/lib/auth/viewer";
 import { storage } from "@/lib/storage";
 import type { Renditions } from "@/lib/images/renditions";
 import type { VideoRenditions } from "@/lib/jobs/handlers/transcode-video";
 import { mediaAccessInclude, mediaBytesAllowed, mediaCacheControl, toMediaAccess } from "@/lib/photos/access";
-import { jpegPreview } from "@/lib/images/preview";
+import { cachedJpegPreview, jpegPreview, touchServed } from "@/lib/images/preview";
 import { MEDIA_CSP } from "@/lib/security/csp";
 import { viewerFor } from "@/lib/auth/access";
 import { largestRendition } from "@/lib/photos/urls";
-import { visitorFullSize } from "@/lib/images/visitor-copy";
+import { DERIVED_COPY, visitorFullSize } from "@/lib/images/visitor-copy";
 import { tvPicture, TV_SIDE } from "@/lib/images/tv-copy";
-import { publicScanCopy } from "@/lib/scans/public-copy";
+import { readyPublicScanCopy } from "@/lib/scans/public-copy";
+import { contentDisposition, SCAN_EXT, withExtension } from "@/lib/http/content-disposition";
 import { castLinkGood } from "@/lib/cast/link";
 import { memberFullSize } from "@/lib/photos/full-size";
 
@@ -54,16 +57,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const { id, size } = await params;
   if (!["thumb", "medium", "pano", "preview", "original", "edited", "source", "video", "poster", "model"].includes(size)) return new Response("Not found", { status: 404 });
 
-  const photo = await db.photo.findUnique({
-    where: { id },
-    select: { id: true, status: true, originalPath: true, originalName: true, renditions: true, videoRenditions: true, storageKey: true, mimeType: true, kind: true, scanFormat: true, edits: true, imageVersion: true, ...mediaAccessInclude },
-  });
-  if (!photo) return new Response("Not found", { status: 404 });
-
   const url = new URL(request.url);
   // A browser's session, or the phone app's token: the app shows the album's pictures as the website does.
   const viewer = await getApiViewer(request);
-  const media = toMediaAccess(photo);
+  const photo = await db.photo.findUnique({
+    where: { id },
+    select: { id: true, status: true, originalPath: true, originalName: true, renditions: true, videoRenditions: true, storageKey: true, mimeType: true, kind: true, scanFormat: true, edits: true, imageVersion: true, trashedAt: true },
+  });
+  if (!photo) return new Response("Not found", { status: 404 });
+  // A member may see every item, so where it is filed is read only for anybody else (or a member's share view,
+  // whose cache headers depend on it): a member's thumbnail is one query for the row, not four.
+  const plainMember = viewer.kind === "user" && !url.searchParams.has("view") && !url.searchParams.has("share") && !url.searchParams.has("cast");
+  const filed = plainMember ? null : await db.photo.findUnique({ where: { id }, select: mediaAccessInclude });
+  const media = filed ? toMediaAccess(filed) : { trashedAt: photo.trashedAt, trip: null, activity: null, collections: [] };
   // A television shown a slideshow from the app: it cannot sign in, so the address itself was signed for this one
   // picture, for a few hours, and only at the size a link's preview gets (a JPEG without the file's metadata).
   const cast = url.searchParams.get("cast");
@@ -76,15 +82,23 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const video = photo.videoRenditions as VideoRenditions | null;
   const outsider = viewerFor(viewer, url.searchParams.get("view")).kind !== "user" || url.searchParams.has("share");
   if (outsider && photo.kind === "SCAN" && size !== "thumb" && size !== "medium" && size !== "pano" && size !== "preview") {
-    // Never the uploaded file, nor its name: the cleaned model, where there is one, and that is all.
-    const key = size === "model" ? await publicScanCopy(photo).catch(() => null) : null;
-    if (!key) return new Response("Not available", { status: 404 });
-    return serve(request, key, photo.mimeType, byViewer(url));
+    // Never the uploaded file, nor its name: the cleaned model, where there is one, and that is all. It is made by the
+    // worker, never inside a visitor's request; until it is there the answer is "not yet".
+    const ready = size === "model" ? await readyPublicScanCopy(photo).catch(() => "none" as const) : "none";
+    if (ready === "queued") return new Response("Not ready yet. Try again in a few minutes.", { status: 404, headers: { "Retry-After": "120", "Cache-Control": "no-store" } });
+    if (ready === "none") return new Response("Not available", { status: 404 });
+    const ext = SCAN_EXT[photo.mimeType] ?? ready.split(".").pop() ?? "bin";
+    return serve(request, ready, photo.mimeType, { ...byViewer(url), "Content-Disposition": contentDisposition("attachment", `scan.${ext}`) });
   }
   const withheld = outsider && (size === "original" || size === "edited" || size === "source");
   if (withheld) {
     if (photo.kind === "PHOTO" && size !== "source") {
-      const answer = await visitorFullSize(photo);
+      // Storage trouble finding the copy (S3 unreachable, say) is no reason to fail: the largest rendition is on disk.
+      const fallback = largestRendition(photo.renditions as Renditions | null)?.rendition.key ?? null;
+      const answer = await visitorFullSize(photo).catch((err) => {
+        console.error(`[photos] could not look for the visitor copy of ${photo.id}:`, err instanceof Error ? err.message : err);
+        return fallback ? { key: fallback, standIn: true, otherwise: null } : null;
+      });
       if (!answer) return new Response("Not ready", { status: 404 });
       // What stands in until the copy is made is kept by nobody, so the next look asks for the copy again.
       const noStore = { "Cache-Control": "private, no-store", Vary: "Cookie, Authorization" };
@@ -116,15 +130,19 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       const res = await serve(request, tv, "image/jpeg", { "Cache-Control": "private, max-age=86400" });
       if (res.status !== 404) return res;
     }
+    const previewCache = { "Cache-Control": forTv ? "private, no-store" : mediaCacheControl(media, url.searchParams.has("v")) };
+    // Made once and kept (see `cachedJpegPreview`), so a slideshow, an email or a crawler walking a trip reads a file.
+    const kept = await cachedJpegPreview(photo, (medium ?? poster!).key).catch((err) => {
+      console.error(`[photos] could not keep a preview of ${photo.id}:`, err instanceof Error ? err.message : err);
+      return null;
+    });
+    if (kept) {
+      const res = await serve(request, kept, "image/jpeg", previewCache);
+      if (res.status !== 404) return res;
+    }
     const jpeg = await jpegPreview((medium ?? poster!).key).catch(() => null);
     if (!jpeg) return new Response("Not found", { status: 404 });
-    return new Response(new Uint8Array(jpeg), {
-      headers: {
-        "Content-Type": "image/jpeg",
-        "Content-Length": String(jpeg.byteLength),
-        "Cache-Control": forTv ? "private, no-store" : mediaCacheControl(media, url.searchParams.has("v")),
-      },
-    });
+    return new Response(new Uint8Array(jpeg), { headers: { "Content-Type": "image/jpeg", "Content-Length": String(jpeg.byteLength), ...previewCache } });
   }
 
   let key: string;
@@ -180,7 +198,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (answer) return answer;
   }
   const extra: Record<string, string> = size === "original" || size === "edited" || size === "source" || size === "model" ? byViewer(url) : { "Cache-Control": mediaCacheControl(media, url.searchParams.has("v")) };
-  if (size === "original") extra["Content-Disposition"] = `inline; filename="${encodeURIComponent(photo.originalName)}"`;
+  // The name it was uploaded with, as it was typed, in every browser.
+  if (size === "original") extra["Content-Disposition"] = contentDisposition("inline", photo.originalName);
+  // A scan is saved rather than shown, under its own name and an extension a 3D app knows ("model" opens in nothing).
+  if (size === "model") extra["Content-Disposition"] = contentDisposition("attachment", withExtension(photo.originalName, SCAN_EXT[photo.mimeType] ?? photo.originalPath.split(".").pop() ?? "bin"));
   return serve(request, key, contentType, extra);
 }
 
@@ -189,14 +210,53 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
  * else): never a shared cache, and a browser keeps it only for the cookie it was fetched with.
  */
 function byViewer(url: URL): Record<string, string> {
-  return { "Cache-Control": url.searchParams.has("v") ? "private, max-age=86400" : "private, max-age=0, must-revalidate", Vary: "Cookie, Authorization" };
+  return { "Cache-Control": url.searchParams.has("v") ? VERSIONED_PRIVATE : "private, max-age=0, must-revalidate", Vary: "Cookie, Authorization" };
+}
+
+/**
+ * A versioned address (`?v=imageVersion`) names one picture as it is: the version moves whenever the picture, its trip
+ * or who may see it changes, and access is checked again each time a page hands out an address. So the browser may
+ * keep it for good, rather than fetch a whole timeline of thumbnails again every day.
+ */
+const VERSIONED_PRIVATE = "private, max-age=31536000, immutable";
+
+/**
+ * A validator for one stored file as one asker gets it: which file (a visitor and a member are given different ones
+ * at the same address), its size and when it last changed. Opaque, so nothing about the key shows.
+ */
+function etagOf(key: string, size: number, mtimeMs: number): string {
+  return `"${createHash("sha256").update(`${key}\0${size}\0${Math.round(mtimeMs)}`).digest("base64url").slice(0, 27)}"`;
+}
+
+/** Whether an If-None-Match header names this ETag (or "*"); weak and strong forms alike. */
+export function matchesEtag(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  return header.split(",").some((t) => {
+    const tag = t.trim().replace(/^W\//, "");
+    return tag === "*" || tag === etag;
+  });
 }
 
 /** Stream one stored file, whole or by the single range asked for. */
 async function serve(request: Request, key: string, contentType: string, extra: Record<string, string>): Promise<Response> {
   const store = storage();
-  const whole = await store.getStream(key).catch(() => null);
-  if (!whole) return new Response("Not found", { status: 404 });
+  // The size and change time first, without opening the file (or, for an original kept in S3, starting a download).
+  const info = store.stat ? await store.stat(key).catch(() => null) : null;
+  if (store.stat && !info) return new Response("Not found", { status: 404 });
+  const etag = info ? etagOf(key, info.size, info.mtimeMs) : null;
+  // A copy kept only for convenience is marked as used, so the sweep does not age it out while it is being shown.
+  const local = store.localPath?.(key);
+  if (local && DERIVED_COPY.test(path.basename(key))) void touchServed(local);
+  if (etag && matchesEtag(request.headers.get("if-none-match"), etag)) {
+    const keep: Record<string, string> = { ETag: etag };
+    for (const h of ["Cache-Control", "Vary", "Content-Disposition"]) if (extra[h]) keep[h] = extra[h];
+    return new Response(null, { status: 304, headers: keep });
+  }
+  const size = info?.size ?? null;
+  const range = size === null ? null : parseRange(request.headers.get("range"), size);
+  if (range === "invalid") return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+  const opened = await store.getStream(key, range ?? undefined).catch(() => null);
+  if (!opened) return new Response("Not found", { status: 404 });
   const headers: Record<string, string> = {
     "Content-Type": contentType,
     "Accept-Ranges": "bytes",
@@ -205,19 +265,14 @@ async function serve(request: Request, key: string, contentType: string, extra: 
     "Content-Security-Policy": MEDIA_CSP,
     ...extra,
   };
-
-  const range = parseRange(request.headers.get("range"), whole.size);
-  if (range === "invalid") {
-    whole.stream.destroy();
-    return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${whole.size}` } });
-  }
+  if (etag) headers.ETag = etag;
   if (range) {
-    whole.stream.destroy();
-    const part = await store.getStream(key, range);
     headers["Content-Length"] = String(range.end - range.start + 1);
-    headers["Content-Range"] = `bytes ${range.start}-${range.end}/${whole.size}`;
-    return new Response(Readable.toWeb(part.stream) as ReadableStream, { status: 206, headers });
+    headers["Content-Range"] = `bytes ${range.start}-${range.end}/${opened.size}`;
+    return new Response(Readable.toWeb(opened.stream) as ReadableStream, { status: 206, headers });
   }
-  headers["Content-Length"] = String(whole.size);
-  return new Response(Readable.toWeb(whole.stream) as ReadableStream, { headers });
+  // A store with no stat: a range is not offered, the whole file is.
+  if (size === null && request.headers.get("range")) delete headers["Accept-Ranges"];
+  headers["Content-Length"] = String(opened.size);
+  return new Response(Readable.toWeb(opened.stream) as ReadableStream, { headers });
 }

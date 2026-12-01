@@ -4,6 +4,7 @@ import { getApiViewer } from "@/lib/auth/viewer";
 import { storage, StorageLimitError } from "@/lib/storage";
 import { decodeHeaderName } from "@/lib/media/header-name";
 import { MAX_SONG_BYTES, SONG_TYPES, songTitle, songType } from "@/lib/music/songs";
+import { refuseWhenFull } from "@/lib/storage/free-space";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,9 @@ export async function POST(request: Request) {
   const mime = songType(fileName, request.headers.get("content-type"));
   if (!mime) return Response.json({ error: "That is not a music file the TV can play. Use MP3, M4A, AAC, OGG, FLAC or WAV." }, { status: 415 });
 
+  // A full disk takes the database down with it: nothing more is taken once the album's floor is reached.
+  const full = await refuseWhenFull(request);
+  if (full) return full;
   const song = await db.song.create({ data: { title: songTitle(fileName), path: "pending", mimeType: mime, sizeBytes: 0, uploaderId: viewer.user.id } });
   const path = `music/${song.id}/song.${SONG_TYPES[mime]}`;
   try {

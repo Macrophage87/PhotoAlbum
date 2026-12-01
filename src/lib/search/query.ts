@@ -102,11 +102,21 @@ export function hasSearchFilter(params: Pick<SearchParams, "tripId" | "collectio
 }
 
 export async function searchMedia(viewer: Viewer, params: SearchParams, limit = 120, embed: ((q: string) => Promise<number[] | null>) | null = defaultEmbed): Promise<SearchHit[]> {
+  return (await searchMediaWithStatus(viewer, params, limit, embed)).hits;
+}
+
+/**
+ * `searchMedia`, saying also whether the results may be partial: the sidecar that finds photos by meaning did not
+ * answer in time (it is busy with an import's faces, or loading its models after a quiet spell), so only the words
+ * were matched. The search never waits on it longer than QUERY_EMBED_DEADLINE_MS.
+ */
+export async function searchMediaWithStatus(viewer: Viewer, params: SearchParams, limit = 120, embed: ((q: string) => Promise<number[] | null>) | null = defaultEmbed): Promise<{ hits: SearchHit[]; partial: boolean }> {
   const q = normalizeQuery(params.q);
   const member = viewer.kind === "user";
   // A filter alone ("Who is in it: Grandma", "Year: 2019") is a search too, newest first; only nothing at all is not.
-  if (!q && !hasSearchFilter(params, member)) return [];
+  if (!q && !hasSearchFilter(params, member)) return { hits: [], partial: false };
   const queryVec = q && member && embed ? await embed(q) : null;
+  const partial = Boolean(q) && member && embed === defaultEmbed && mlConfigured() && queryVec === null;
   const column = member ? Prisma.sql`p."searchVectorMembers"` : Prisma.sql`p."searchVector"`;
   const filters: Prisma.Sql[] = [];
   if (params.tripId) filters.push(Prisma.sql`p."tripId" = ${params.tripId}`);
@@ -156,17 +166,41 @@ export async function searchMedia(viewer: Viewer, params: SearchParams, limit = 
     LIMIT ${limit * 2}
   `;
   const best = rows.reduce((m, r) => Math.max(m, Number(r.rank)), 0);
-  return rows
+  const hits = rows
     .map((r) => ({ ...r, rank: blendScore(Number(r.rank), best, r.similarity === null ? null : Number(r.similarity)) }))
     .sort((a, b) => b.rank - a.rank || (b.takenAt?.getTime() ?? 0) - (a.takenAt?.getTime() ?? 0))
     .slice(0, limit);
+  return { hits, partial };
 }
 
-/** The query embedding from the sidecar, or null when it is not configured or not answering (keyword-only then). */
+/**
+ * How long a search waits for the sidecar to turn the words into a vector. It runs one model call at a time, so
+ * behind a batch of face detection, or after unloading its models, it can take many seconds: the words are matched
+ * meanwhile, and the search goes ahead without the meaning rather than leave somebody looking at a blank page.
+ */
+export const QUERY_EMBED_DEADLINE_MS = 1500;
+/** Recent queries' vectors, so the same search again (paging, a filter changed) does not ask the sidecar twice. */
+const QUERY_VECTOR_CACHE = 200;
+const vectors = new Map<string, number[]>();
+
+/** The query embedding from the sidecar, or null when it is not configured or not answering in time (keyword-only then). */
 async function defaultEmbed(q: string): Promise<number[] | null> {
   if (!mlConfigured()) return null;
+  const key = q.toLowerCase();
+  const known = vectors.get(key);
+  if (known) {
+    // Most recently used last, so the oldest is the one dropped.
+    vectors.delete(key);
+    vectors.set(key, known);
+    return known;
+  }
   try {
-    return (await embedText([q]))[0] ?? null;
+    const v = (await embedText([q], AbortSignal.timeout(QUERY_EMBED_DEADLINE_MS)))[0] ?? null;
+    if (v) {
+      vectors.set(key, v);
+      if (vectors.size > QUERY_VECTOR_CACHE) vectors.delete(vectors.keys().next().value!);
+    }
+    return v;
   } catch {
     return null;
   }

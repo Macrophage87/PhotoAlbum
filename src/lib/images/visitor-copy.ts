@@ -136,7 +136,15 @@ export function visitorStem(item: VisitorCopyItem): string {
  * too big to copy safely, and a file still being written. A television's copy (see `./tv-copy`) is kept the same
  * way under its own name, so the same clearing-out covers it.
  */
-export const VISITOR_FILE = /^(?:visitor|tv)-(\d+)-[0-9a-f]{8}\.(webp|jpg|failed|withheld|[0-9a-f-]{36}\.tmp)$/;
+export const VISITOR_FILE = /^(?:visitor|tv|preview)-(\d+)-[0-9a-f]{8}\.(webp|jpg|failed|withheld|[0-9a-f-]{36}\.tmp)$/;
+
+/**
+ * Copies that are only a convenience, made again whenever they are asked for: a television's, a link preview's and a
+ * visitor's. One nobody has been served for UNUSED_COPY_DAYS is deleted by the hourly sweep, so a slideshow left
+ * running for months does not fill the disk (each serving marks it used, at most once a day).
+ */
+export const UNUSED_COPY_DAYS = 30;
+export const DERIVED_COPY = /^(?:visitor|tv|preview)-\d+-[0-9a-f]{8}\.(?:webp|jpg)$/;
 
 /**
  * Delete the item's visitor files from before `version`, and with `keep`, every other one of that version too. A
@@ -155,6 +163,22 @@ export async function forgetVisitorFiles(storageKey: string, version: number, ke
     // `keep` clears the rest of its own kind only: a visitor's copy and a television's sit side by side.
     const sameKind = keep ? name.split("-")[0] === path.basename(keep).split("-")[0] : false;
     if (of < version || (keep && sameKind && of === version && name !== path.basename(keep))) await store.delete(`${storageKey}/${name}`).then(() => gone++, () => undefined);
+  }
+  return gone;
+}
+
+/** Delete the item's convenience copies nobody has been served for UNUSED_COPY_DAYS. Returns how many went. */
+export async function forgetUnusedCopies(storageKey: string, now = new Date()): Promise<number> {
+  const store = storage();
+  const dir = store.localPath?.(storageKey);
+  if (!dir) return 0;
+  const before = now.getTime() - UNUSED_COPY_DAYS * 86_400_000;
+  let gone = 0;
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    if (!DERIVED_COPY.test(name)) continue;
+    const s = await stat(path.join(dir, name)).catch(() => null);
+    // Read times count too where the disk keeps them (relatime does, once a day).
+    if (s && Math.max(s.mtimeMs, s.atimeMs) < before) await store.delete(`${storageKey}/${name}`).then(() => gone++, () => undefined);
   }
   return gone;
 }

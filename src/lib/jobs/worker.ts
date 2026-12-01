@@ -24,6 +24,33 @@ export async function reconcileStalePhotos(now = new Date()): Promise<number> {
   return res.count;
 }
 
+/** When the worker last started, or why it could not; the health check and the Admin page read it. */
+export const workerState: { startedAt: Date | null; lastError: string | null; attempts: number } = { startedAt: null, lastError: null, attempts: 0 };
+
+/**
+ * `startWorker`, tried again with a growing wait (30 s, 1 min, 2 min … up to 10 min) until it succeeds, rather than
+ * logging once and leaving every upload at "Processing" until somebody restarts the server. Handlers a failed try
+ * had already registered are taken off first, so none ever runs twice.
+ */
+export async function startWorkerWithRetry(opts: { wait?: (ms: number) => Promise<void> } = {}): Promise<void> {
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.()));
+  for (let delay = 30_000; ; delay = Math.min(delay * 2, 600_000)) {
+    workerState.attempts++;
+    try {
+      await startWorker();
+      workerState.startedAt = new Date();
+      workerState.lastError = null;
+      return;
+    } catch (err) {
+      workerState.lastError = err instanceof Error ? err.message : String(err);
+      console.error(`[worker] failed to start (try ${workerState.attempts}); trying again in ${delay / 1000} s`, err);
+      const boss = await getBoss().catch(() => null);
+      if (boss) for (const name of Object.values(QUEUES)) await boss.offWork(name).catch(() => undefined);
+      await wait(delay);
+    }
+  }
+}
+
 /** Registers every handler. Handlers are imported lazily so the web bundle stays light. */
 export async function startWorker(): Promise<void> {
   const boss = await getBoss();
@@ -68,8 +95,10 @@ export async function startWorker(): Promise<void> {
   const { sweepStrandedUploads } = await import("@/lib/media/stranded");
   const { sweepOrphanFiles } = await import("@/lib/storage/sweep");
 
-  await boss.work(QUEUES.processPhoto, { batchSize: 1, localConcurrency: 2, pollingIntervalSeconds: 2 }, async ([job]) =>
-    processPhoto(job.data as never, job.signal),
+  // Two at a time; a picture past LARGE_PICTURE_PIXELS takes the heavy lock while it is rendered, so only one of those
+  // is ever in memory. One that died with the worker twice is not given a third go (see processPhoto).
+  await boss.work(QUEUES.processPhoto, { batchSize: 1, localConcurrency: 2, pollingIntervalSeconds: 2, includeMetadata: true }, async ([job]) =>
+    processPhoto(job.data as never, job.signal, { finalAttempt: job.retryCount >= job.retryLimit && job.retryCount > 0 }),
   );
   await boss.work(QUEUES.importTrack, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 2 }, async ([job]) =>
     importTrack(job.data as never, job.signal),
