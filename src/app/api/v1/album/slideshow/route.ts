@@ -2,7 +2,7 @@ import { db } from "@/lib/db";
 import { getApiViewer } from "@/lib/auth/viewer";
 import { albumSlides, collectionSlides, photoSlides, slideChoices, slideExtras, tripSlides, type Slide, type SlideChoices } from "@/lib/photos/slideshow";
 import { parseGalleryFilter } from "@/lib/photos/filters";
-import { CAST_LINK_MS, castUrl, castVideoUrl } from "@/lib/cast/link";
+import { castLinkLife, castUrl, castVideoUrl } from "@/lib/cast/link";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +26,9 @@ const versionOf = (src: string) => Number(new URL(src, "http://album").searchPar
  *
  * `?photo=<id>` (more than once, a few dozen at most) asks for those photographs alone, in that order: what the app
  * casts when a member sends the photo they are looking at to a television.
+ *
+ * `?renew=1` is an app that asks again before the addresses run out (at `expiresAt`): its addresses last an hour.
+ * An older app, which never asks again, is given the six hours it always had.
  */
 export async function GET(request: Request) {
   const viewer = await getApiViewer(request);
@@ -71,10 +74,11 @@ export async function GET(request: Request) {
   slides = slides.filter((s) => !unplayable.has(s.id));
 
   const now = Date.now();
+  const life = castLinkLife(params);
   return Response.json({
     title,
     // When the televisions' addresses stop working; the app asks again rather than cast a dead one.
-    expiresAt: new Date(now + CAST_LINK_MS).toISOString(),
+    expiresAt: new Date(now + life).toISOString(),
     total: choices.total,
     arranged,
     choices: { members: choices.members, people: choices.people, activities: choices.activities },
@@ -89,11 +93,11 @@ export async function GET(request: Request) {
           dayKey: s.dayKey,
           place: s.place,
           thumb: s.src.replace("/medium?", "/thumb?"),
-          cast: await castUrl({ id: s.id, imageVersion: versionOf(s.src) }, now),
+          cast: await castUrl({ id: s.id, imageVersion: versionOf(s.src) }, now, life),
           people: more?.people ?? [],
           lat: more?.lat ?? null,
           lng: more?.lng ?? null,
-          video: more?.clip ? await castVideoUrl({ id: s.id, imageVersion: more.clip.imageVersion }, now) : null,
+          video: more?.clip ? await castVideoUrl({ id: s.id, imageVersion: more.clip.imageVersion }, now, life) : null,
           seconds: more?.clip?.seconds ?? null,
         };
       }),
