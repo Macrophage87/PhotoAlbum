@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { requireUserOrThrow } from "@/lib/auth/viewer";
+import { cookieMayAct, requireUserOrThrow } from "@/lib/auth/viewer";
 import { canEditMedia } from "@/lib/auth/ownership";
 import { storage } from "@/lib/storage";
 import { makeRenditions } from "@/lib/images/renditions";
@@ -25,6 +25,7 @@ const MAX_POSTER_BYTES = 16 * 1024 * 1024;
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (!cookieMayAct(request)) return Response.json({ error: "Forbidden" }, { status: 403 });
   const user = await requireUserOrThrow();
   const photo = await db.photo.findUnique({ where: { id }, select: { id: true, uploaderId: true, kind: true, storageKey: true, renditions: true } });
   if (!photo || photo.kind !== "SCAN") return Response.json({ error: "Not a scan" }, { status: 404 });

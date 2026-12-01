@@ -5,6 +5,8 @@ import type { Role } from "@/generated/prisma/enums";
 import { db } from "@/lib/db";
 import { readSessionUser } from "./session";
 import { bearerToken, readDeviceUser } from "./device-token";
+import { isSameOriginRequest } from "./same-origin";
+import { env } from "@/lib/env";
 
 export type ViewerUser = { id: string; email: string; name: string | null; role: Role; /** Larger text and stronger contrast on every page (see src/lib/reading/large-text.ts). */ largeText?: boolean };
 
@@ -42,11 +44,23 @@ export const getViewer = cache(async (): Promise<Viewer> => {
  */
 export async function getApiViewer(request: Request): Promise<Viewer> {
   const viewer = await getViewer();
-  if (viewer.kind === "user") return viewer;
+  if (viewer.kind === "user" && cookieMayAct(request)) return viewer;
   const token = bearerToken(request.headers);
   const user = token ? await readDeviceUser(db, token) : null;
-  if (!user) return viewer;
+  // A change sent with the browser's cookie from a page that is not the album's own counts as nobody's.
+  if (!user) return viewer.kind === "user" ? { kind: "anonymous", user: null, shareTokens: viewer.shareTokens } : viewer;
   return { kind: "user", user: { id: user.id, email: user.email, name: user.name, role: user.role }, shareTokens: new Map() };
+}
+
+/**
+ * Whether the browser's session cookie may stand for its member on this request. Reading is always fine; a change
+ * (anything but GET or HEAD) must come from the album's own pages. SameSite=Lax keeps other sites' requests from
+ * carrying the cookie, but not those of a sibling host under the same domain (a staging copy, say), and Server
+ * Actions get this check from Next while route handlers do not. A phone's token is not sent by itself, so it needs
+ * no such check and the app is unaffected.
+ */
+export function cookieMayAct(request: Request): boolean {
+  return request.method === "GET" || request.method === "HEAD" || isSameOriginRequest(request.headers, env().APP_URL);
 }
 
 /** Redirects to sign-in when not a member. Use in pages that always need a member. */

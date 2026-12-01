@@ -15,6 +15,8 @@ import { hashToken } from "@/lib/auth/tokens";
 import { GET as me } from "@/app/api/v1/me/route";
 import { GET as status } from "@/app/api/photos/status/route";
 import { GET as trips } from "@/app/api/v1/trips/route";
+import { getApiViewer } from "@/lib/auth/viewer";
+import { generateToken } from "@/lib/auth/tokens";
 
 const call = (token?: string) => new Request("http://localhost/api/v1/me", { headers: token ? { authorization: `Bearer ${token}` } : {} });
 
@@ -34,6 +36,22 @@ describe("a phone's token", () => {
     expect(bearerToken(new Headers({ authorization: "Bearer short" }))).toBeNull();
     expect(bearerToken(new Headers({ authorization: `Bearer ${token} extra` }))).toBeNull();
     expect(bearerToken(new Headers())).toBeNull();
+  });
+
+  it("lets the browser's cookie change things only from the album's own pages; a phone's token needs no such check", async () => {
+    const raw = generateToken();
+    await db.session.create({ data: { id: hashToken(raw), userId, expiresAt: new Date(Date.now() + 60_000) } });
+    jar.session = raw;
+    const post = (headers: Record<string, string>) => new Request("http://localhost/api/v1/album/share", { method: "POST", headers });
+    expect((await getApiViewer(post({ "sec-fetch-site": "same-origin" }))).kind).toBe("user");
+    expect((await getApiViewer(post({ "sec-fetch-site": "same-site", origin: "https://dev.example.com" }))).kind).toBe("anonymous");
+    expect((await getApiViewer(post({ origin: "https://evil.example" }))).kind).toBe("anonymous");
+    // Reading is fine from anywhere the cookie is sent.
+    expect((await getApiViewer(new Request("http://localhost/api/v1/me", { headers: { "sec-fetch-site": "same-site" } }))).kind).toBe("user");
+    // The app's token, even alongside a cookie, is the token's member.
+    const { token } = await createDeviceToken(db, userId, "Pixel");
+    const viewer = await getApiViewer(post({ "sec-fetch-site": "cross-site", authorization: `Bearer ${token}` }));
+    expect(viewer.user?.id).toBe(userId);
   });
 
   it("names a phone in one short line", () => {
