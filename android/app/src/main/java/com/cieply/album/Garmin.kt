@@ -62,6 +62,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 
 /*
  * Garmin, and route files shared from other apps. A member who wears a Garmin pastes their own Personal API key into

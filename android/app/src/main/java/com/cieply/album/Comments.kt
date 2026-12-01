@@ -287,7 +287,7 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                 if (now != null) {
                     items(now.comments, key = { "comment-${it.id}" }) { c ->
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Hint(CommentJson.byline(c), fontWeight = FontWeight.Bold)
+                            Text(CommentJson.byline(c), style = MaterialTheme.typography.labelMedium)
                             Text(c.body)
                             if (c.canChange) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
