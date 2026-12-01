@@ -97,7 +97,8 @@ export function describeActivityItem(activity: ActivityForDescription, permitted
     if (stats.distanceM) figures.push(`distance ${formatDistance(stats.distanceM)}`);
     if (stats.movingTimeS) figures.push(`moving for ${formatDuration(stats.movingTimeS)}`);
     if (stats.elevGainM) figures.push(`${Math.round(stats.elevGainM * 3.28084)} ft of climbing`);
-    if (stats.avgHr) figures.push(`average heart rate ${Math.round(stats.avgHr)}`);
+    // Never heart rate, cadence, power or calories: a person's body is not the outing's, and nothing the helper writes
+    // needs it. Distance, time and climb are enough to describe a walk.
     if (figures.length) lines.push(`The track recorded: ${figures.join(", ")}.`);
   }
   // The family's own words only: a title the helper gave a photograph may name somebody no longer to be named.
