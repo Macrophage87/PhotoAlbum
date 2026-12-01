@@ -92,6 +92,7 @@ export async function startWorker(): Promise<void> {
   const { purgeVisitorNotes } = await import("@/lib/notes/notes");
   const { mailVisitorNote } = await import("@/lib/notes/mail");
   const { purgeExpiredMagicLinks } = await import("@/lib/auth/magic-link");
+  const { purgeOldCodeFailures } = await import("@/lib/auth/sign-in-code-check");
   const { sweepStrandedUploads } = await import("@/lib/media/stranded");
   const { sweepOrphanFiles } = await import("@/lib/storage/sweep");
 
@@ -167,7 +168,10 @@ export async function startWorker(): Promise<void> {
     const r = await sendWeeklyDigests();
     console.log(`[digest] ${r.sent} weekly email(s) sent, ${r.nothingNew} with nothing new, ${r.failed} failed`);
   });
-  await boss.work(QUEUES.purgeMagicLinks, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async () => void (await purgeExpiredMagicLinks({ db })));
+  await boss.work(QUEUES.purgeMagicLinks, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async () => {
+    await purgeExpiredMagicLinks({ db });
+    await purgeOldCodeFailures({ db });
+  });
   await boss.work(QUEUES.sweepStrandedUploads, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async () => void (await sweepStrandedUploads()));
   const { revokeQueuedConnection } = await import("@/lib/google/account");
   await boss.work(QUEUES.revokeGoogle, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async ([job]) => revokeQueuedConnection(job.data as never));

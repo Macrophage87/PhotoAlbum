@@ -85,7 +85,8 @@ export type CodeState = { status: "idle" } | { status: "error"; message: string 
 const CODE_MESSAGES = {
   wrong: "That code is not right. Type the 6 numbers from the newest email from the album.",
   none: "That code no longer works. A code lasts 15 minutes and works once. Press “Change it” above to get a new email.",
-  locked: "Too many wrong codes. Press the link in the email instead, or press “Change it” above to get a new email.",
+  locked: "Too many wrong codes for this email. Press the link in the email instead, or press “Change it” above to get a new email with a new code.",
+  lockedToday: "Too many wrong codes have been typed for this address today, so codes are switched off until tomorrow. Press the link in the email instead: it still works. If that does not help, ask whoever runs the album.",
   invalid: "This address cannot sign in any more. Ask whoever runs the album.",
 } as const;
 

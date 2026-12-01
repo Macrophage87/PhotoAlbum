@@ -286,6 +286,17 @@ model MagicLinkToken {
   @@index([requestHash])
 }
 
+/// Wrong sign-in codes typed for an address on one day (UTC), over all its links and browsers; the daily cap on
+/// wrong codes is read from here (src/lib/auth/sign-in-code-check.ts). Swept with the expired links.
+model SignInCodeFailure {
+  email String
+  day   DateTime @db.Date
+  count Int      @default(0)
+
+  @@id([email, day])
+  @@index([day])
+}
+
 model Session {
   id        String   @id
   userId    String
