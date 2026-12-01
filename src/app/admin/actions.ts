@@ -80,6 +80,9 @@ export async function setRole(userId: string, role: "ADMIN" | "MEMBER"): Promise
       if (!admins) throw new Error("The album needs at least one admin.");
     }
     await tx.user.update({ where: { id: userId }, data: { role } });
+    // An admin's invitation to join as an admin stands on their word as an admin: made a member, nobody joins as an
+    // admin on it any more. The invitation itself stays, to join as a member, as anyone a member vouches for.
+    if (role !== "ADMIN") await tx.invite.updateMany({ where: { invitedById: userId, acceptedAt: null, role: "ADMIN" }, data: { role: "MEMBER" } });
   });
   revalidatePath("/admin");
 }

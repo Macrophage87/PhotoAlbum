@@ -455,7 +455,7 @@ To have the two work from one set of photographs instead, see [MOVE-MEDIA.md](MO
 | Symptom | What to check |
 |---|---|
 | Certificate error or Caddy cannot get a certificate | DNS must resolve to this server and ports 80 and 443 must be open. `sudo journalctl -u caddy -n 50` shows the reason. |
-| Site loads but sign-in email never arrives | `docker compose logs app \| grep -i smtp`. Wrong port and `SMTP_SECURE` pairing (587 with false, 465 with true) is the usual cause. Uninvited addresses receive nothing by design. |
+| Site loads but sign-in email never arrives | `docker compose logs app \| grep -i smtp`. Wrong port and `SMTP_SECURE` pairing (587 with false, 465 with true) is the usual cause. On 587 the album insists the relay switches to TLS (`SMTP_REQUIRE_TLS`, on by default for any relay not on this machine): a relay that offers none is refused, and only then is `SMTP_REQUIRE_TLS=false` the fix. Uninvited addresses receive nothing by design. |
 | Links in emails point to localhost | `APP_URL` is still the default. Fix it in `.env` and run `docker compose up -d`. |
 | Upload fails part way through | Proxy body limit. Confirm the `max_size` block in the Caddyfile and reload Caddy. |
 | Photo stays on the spinner | `docker compose logs app` shows the processing error. The photo page offers Re-process. HEIC files take a few seconds each. |

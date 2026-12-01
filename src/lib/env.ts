@@ -27,6 +27,9 @@ const schema = z.object({
   SMTP_USER: z.string().optional().transform((v) => (v ? v : undefined)),
   SMTP_PASS: z.string().optional().transform((v) => (v ? v : undefined)),
   SMTP_SECURE: boolish.transform((v) => v ?? false),
+  // Refuse to send over a mail connection that does not switch to TLS (see smtpRequiresTls in src/lib/auth/email.ts).
+  // Unset: on for any relay but one on this machine or this compose network; false turns it off.
+  SMTP_REQUIRE_TLS: boolish,
   SMTP_FROM: z.string().default("Family Album <album@localhost>"),
   // "tiered" is Option 2: originals move to S3 once processed, and S3 moves them to Glacier Instant Retrieval later.
   STORAGE_DRIVER: z.enum(["local", "tiered"]).default("local"),
