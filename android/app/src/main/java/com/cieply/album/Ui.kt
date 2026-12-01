@@ -90,11 +90,17 @@ val ScreenEdge: Dp = 16.dp
 
 private val ButtonPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
 
+/*
+ * A button fills the width it is given unless told otherwise: the wider it is, the easier it is to press. Buttons
+ * that share a row are given equal shares of it (`ButtonRow`, or `Modifier.weight(1f)` each); only a small button
+ * beside a line of words asks for `Modifier` to keep to the size of its own words.
+ */
+
 /** The one thing a screen most wants done: filled. */
 @Composable
 fun Button(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     enabled: Boolean = true,
     colors: ButtonColors = ButtonDefaults.buttonColors(),
     border: BorderStroke? = null,
@@ -117,7 +123,7 @@ fun Button(
 @Composable
 fun OutlinedButton(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     enabled: Boolean = true,
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonPadding,
@@ -138,7 +144,7 @@ fun OutlinedButton(
 @Composable
 fun TonalButton(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     enabled: Boolean = true,
     contentPadding: PaddingValues = ButtonPadding,
     content: @Composable RowScope.() -> Unit,
@@ -264,7 +270,7 @@ fun ButtonRow(modifier: Modifier = Modifier, vararg buttons: Pair<Float, @Compos
     if (bigText()) {
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) { for ((_, button) in buttons) button(Modifier.fillMaxWidth()) }
     } else {
-        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((share, button) in buttons) button(Modifier.weight(share)) }
+        Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((share, button) in buttons) button(Modifier.weight(share).fillMaxHeight()) }
     }
 }
 
@@ -399,7 +405,7 @@ fun ChoiceChip(label: String, chosen: Boolean, modifier: Modifier = Modifier, mu
             .then(if (multi) Modifier.toggleable(value = chosen, role = Role.Checkbox, onValueChange = { onClick() }) else Modifier.selectable(selected = chosen, role = Role.RadioButton, onClick = onClick))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         if (chosen) Icon(AlbumIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
         Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal, color = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)

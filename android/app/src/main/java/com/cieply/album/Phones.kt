@@ -181,7 +181,7 @@ internal fun PhonesScreen(api: AlbumApi, onBack: () -> Unit, onSignedOut: () -> 
                             val detail = PhonesJson.detail(phone, zone)
                             if (detail.isNotEmpty()) Hint(detail)
                         }
-                        OutlinedButton(onClick = { confirming = phone }) { Text("Sign out") }
+                        OutlinedButton(modifier = Modifier, onClick = { confirming = phone }) { Text("Sign out") }
                     }
                 }
             }

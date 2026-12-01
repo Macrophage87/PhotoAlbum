@@ -371,6 +371,15 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                     act({ Keep.save(context, api, file) }) { said = "Saved to this phone, in Pictures › ${Keep.FOLDER}." }
                                 }) { Text("Save to this phone") }
                             }
+                            if (item.page.isNotEmpty()) {
+                                OutlinedButton(onClick = {
+                                    try {
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(api.baseUrl + item.page)))
+                                    } catch (e: Exception) {
+                                        // No browser to open it with: nothing to do.
+                                    }
+                                }) { Text("Open on the website") }
+                            }
                             if (photo.canTrash) {
                                 OutlinedButton(enabled = !busy, onClick = {
                                     reason = null
@@ -394,7 +403,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                             }
                             OutlinedTextField(value = caption, onValueChange = { caption = it.take(1000) }, label = { Text("Caption") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(enabled = !busy, onClick = {
+                                Button(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
                                     val newTitle = if (photo.canEditTitle) title else null
                                     act({ api.saveWords(photo.id, caption, newTitle) }) { next ->
                                         answer = next
@@ -403,7 +412,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                         said = "Saved."
                                     }
                                 }) { Text("Save") }
-                                OutlinedButton(enabled = !busy, onClick = { mode = DetailsMode.LOOK }) { Text("Cancel") }
+                                OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { mode = DetailsMode.LOOK }) { Text("Cancel") }
                             }
                         }
                         DetailsMode.TRASH -> {
@@ -414,7 +423,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                             Hint("It leaves every gallery, the timeline, the map and any share link straight away. Nothing is deleted: an admin can restore it, or delete it for good.")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val chosen = reason
-                                Button(enabled = !busy && chosen != null && (!other || note.isNotBlank()), onClick = {
+                                Button(modifier = Modifier.weight(1f), enabled = !busy && chosen != null && (!other || note.isNotBlank()), onClick = {
                                     val words = note
                                     if (chosen != null) act({ api.moveToTrash(photo.id, chosen, words) }) { next ->
                                         answer = next
@@ -423,7 +432,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                         said = "Moved to the trash. An admin can put it back from the trash on the website."
                                     }
                                 }) { Text("Move to trash") }
-                                OutlinedButton(enabled = !busy, onClick = { mode = DetailsMode.LOOK }) { Text("Cancel") }
+                                OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { mode = DetailsMode.LOOK }) { Text("Cancel") }
                             }
                         }
                     }

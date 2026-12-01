@@ -179,7 +179,7 @@ private fun TimeButton(hour: Int, minute: Int, modifier: Modifier = Modifier, on
 }
 
 @Composable
-private fun Chip(label: String, chosen: Boolean, onClick: () -> Unit) = ChoiceChip(label, chosen, onClick = onClick)
+private fun Chip(label: String, chosen: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) = ChoiceChip(label, chosen, modifier, onClick = onClick)
 
 /** Makes a trip. Its days start as the days of what is being put on it, when anything is. */
 @Composable
@@ -252,7 +252,7 @@ internal fun NewOutingDialog(api: AlbumApi, trip: Trip, kinds: List<OutingKind>,
                 if (kinds.isNotEmpty()) {
                     // Wraps onto as many rows as it needs, so every kind is in view.
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (k in kinds) Chip(k.label, k.type == kind) { kind = k.type }
+                        for (k in kinds) Chip(k.label, k.type == kind, Modifier.weight(1f)) { kind = k.type }
                     }
                 }
                 SectionTitle("Starts")
@@ -554,6 +554,9 @@ internal fun Viewer(
             onClose = { details = null },
         )
     }
+    // Showing on a television, from the photo that was up when Cast was tapped.
+    var casting by remember { mutableStateOf<Int?>(null) }
+    casting?.let { from -> CastPhotos(api, baseUrl, title ?: "Photos", items.map { it.id }, from, onClose = { casting = null }) }
     var heartBusy by remember { mutableStateOf(false) }
     var heartProblem by remember { mutableStateOf<String?>(null) }
     val pager = rememberPagerState(initialPage = first.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
@@ -646,15 +649,8 @@ internal fun Viewer(
                     add { cell -> ViewerAction(AlbumIcons.Info, "Details", modifier = cell) { details = item } }
                     add { cell -> WhoIsInItButton(api, item, cell) }
                     add { cell -> CommentsButton(api, item, cell) }
-                    if (item.page.isNotEmpty()) {
-                        add { cell -> ViewerAction(AlbumIcons.OpenInNew, "Website", says = "Open on the website", modifier = cell) {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(baseUrl + item.page)))
-                            } catch (e: Exception) {
-                                // No browser to open it with: nothing to do.
-                            }
-                        } }
-                    }
+                    // Its page on the website is in Details, for the few who want it.
+                    add { cell -> ViewerAction(AlbumIcons.Tv, "Cast", says = "Show on a TV", modifier = cell) { casting = pager.currentPage } }
                 }
                 // Equal places to tap, three to a row on a phone and all in one row where there is the width.
                 val perRow = if (LocalConfiguration.current.screenWidthDp >= 600) actions.size else 3
@@ -838,22 +834,22 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     } else {
                         // What most people come to a trip to do sits here; the rest is behind "More".
                         val tight = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                        // Adding is the widest thing on the page; sharing and the rest share the row under it equally.
+                        Button(modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), onClick = { onAdd(if (isTrip) Filing(trip = asTrip) else Filing(collection = CollectionName(show.id, show.title))) }) {
+                            ButtonIcon(AlbumIcons.Add)
+                            Text("Add photos")
+                        }
                         ButtonRow(
                             Modifier,
-                            share(1.5f) { m ->
-                                Button(modifier = m, contentPadding = tight, onClick = { onAdd(if (isTrip) Filing(trip = asTrip) else Filing(collection = CollectionName(show.id, show.title))) }) {
-                                    ButtonIcon(AlbumIcons.Add)
-                                    Text("Add photos")
-                                }
-                            },
                             share(1f) { m -> OutlinedButton(modifier = m, contentPadding = tight, onClick = { sharingOpen = true }) { Text("Share") } },
+                            share(1f) { m -> OutlinedButton(modifier = m.semantics { contentDescription = "Cast: show on a TV" }, contentPadding = tight, onClick = { onTv(show) }) { Text("Cast") } },
                             share(1f) { m -> OutlinedButton(modifier = m, contentPadding = tight, onClick = { moreOpen = true }) { Text("More") } },
                         )
                         outings?.outings?.takeIf { it.isNotEmpty() }?.let { list ->
                             SectionTitle("Activities")
                             // A tap opens the activity's own page, where photos are added to it and it is shared.
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (o in list) OutlinedButton(onClick = { outingPage = o.id }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) { Text(o.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                for (o in list) OutlinedButton(modifier = Modifier.weight(1f), onClick = { outingPage = o.id }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) { Text(o.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             }
                         }
                     }

@@ -400,8 +400,8 @@ private fun SendRoute(api: AlbumApi, s: Recorder.Status, capped: Boolean, onDone
                     kind = k?.type
                     if (!titleTouched) title = Route.title(k?.label, s.first?.t ?: s.startedAt, zone)
                 }
-                OutlinedButton(onClick = { pick(null) }) { Text(if (kind == null) "✓ Let the album decide" else "Let the album decide") }
-                for (k in Route.KINDS) OutlinedButton(onClick = { pick(k) }) { Text(if (kind == k.type) "✓ ${k.label}" else k.label) }
+                OutlinedButton(modifier = Modifier.weight(1f), onClick = { pick(null) }) { Text(if (kind == null) "✓ Let the album decide" else "Let the album decide") }
+                for (k in Route.KINDS) OutlinedButton(modifier = Modifier.weight(1f), onClick = { pick(k) }) { Text(if (kind == k.type) "✓ ${k.label}" else k.label) }
             }
             problem?.let { Problem(it) }
             val ended = result

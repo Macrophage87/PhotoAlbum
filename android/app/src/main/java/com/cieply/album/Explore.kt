@@ -238,27 +238,27 @@ private fun FilterPage(choices: FilterChoices?, problem: String?, filter: Browse
                     FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
                         for (who in list) {
                             val on = who.id in draft.people
-                            ChoiceChip(who.name, on, multi = true) { draft = draft.copy(people = if (on) draft.people - who.id else draft.people + who.id) }
+                            ChoiceChip(who.name, on, Modifier.weight(1f), multi = true) { draft = draft.copy(people = if (on) draft.people - who.id else draft.people + who.id) }
                         }
                     }
                 }
                 if (choices.years.isNotEmpty()) {
                     SectionTitle("Year")
                     FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
-                        ChoiceChip("Any year", draft.year == null) { draft = draft.copy(year = null) }
-                        for (y in choices.years) ChoiceChip(y.toString(), draft.year == y) { draft = draft.copy(year = y) }
+                        ChoiceChip("Any year", draft.year == null, Modifier.weight(1f)) { draft = draft.copy(year = null) }
+                        for (y in choices.years) ChoiceChip(y.toString(), draft.year == y, Modifier.weight(1f)) { draft = draft.copy(year = y) }
                     }
                 }
                 SectionTitle("Type")
                 FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
-                    ChoiceChip("Photos and videos", draft.kind == null) { draft = draft.copy(kind = null) }
-                    for (k in Exploring.KINDS) ChoiceChip(k.second, draft.kind == k.first) { draft = draft.copy(kind = k.first) }
+                    ChoiceChip("Photos and videos", draft.kind == null, Modifier.weight(1f)) { draft = draft.copy(kind = null) }
+                    for (k in Exploring.KINDS) ChoiceChip(k.second, draft.kind == k.first, Modifier.weight(1f)) { draft = draft.copy(kind = k.first) }
                 }
                 if (withSender && choices.uploaders.isNotEmpty()) {
                     SectionTitle("Added by")
                     FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
-                        ChoiceChip("Anyone", draft.uploader == null) { draft = draft.copy(uploader = null) }
-                        for (u in choices.uploaders) ChoiceChip(u.label, draft.uploader == u.id) { draft = draft.copy(uploader = u.id) }
+                        ChoiceChip("Anyone", draft.uploader == null, Modifier.weight(1f)) { draft = draft.copy(uploader = null) }
+                        for (u in choices.uploaders) ChoiceChip(u.label, draft.uploader == u.id, Modifier.weight(1f)) { draft = draft.copy(uploader = u.id) }
                     }
                 }
             }
@@ -465,7 +465,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                                     Text(if (n == 0) "Filter" else "Filter ($n)")
                                 }
                             }
-                            val orderButton = share(1.6f) { m ->
+                            val orderButton = share(1f) { m ->
                                 OutlinedButton(
                                     modifier = m.semantics { contentDescription = "Order and grouping: $orderWords" },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -475,9 +475,11 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                                     Text(orderWords, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
+            // What is listed goes on a television, in the order it is listed.
+                            val castButton = share(1f) { m -> CastButton(api, baseUrl, kind.title, m) { shown.map { it.id } } }
                             // Kept to a comfortable width at the left of a tablet's grid.
                             Box(Modifier.fillMaxWidth()) {
-                                ButtonRow(Modifier.widthIn(max = ReadingWidth), *listOfNotNull(filterButton.takeIf { canNarrow }, orderButton.takeIf { kind != ExploreKind.ON_THIS_DAY }).toTypedArray())
+                                ButtonRow(Modifier.widthIn(max = ReadingWidth), *listOfNotNull(filterButton.takeIf { canNarrow }, orderButton.takeIf { kind != ExploreKind.ON_THIS_DAY }, castButton.takeIf { shown.isNotEmpty() }).toTypedArray())
                             }
                         }
                         if (canNarrow && filter.active && !selecting) {

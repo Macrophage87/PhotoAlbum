@@ -1075,7 +1075,7 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
 internal fun DayRow(day: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(day, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { heading() })
-        if (action != null) OutlinedButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text(action) }
+        if (action != null) OutlinedButton(modifier = Modifier, onClick = onAction, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text(action) }
     }
 }
 
@@ -1526,15 +1526,15 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(AlbumIcons.Tv, contentDescription = null, tint = Good, modifier = Modifier.size(26.dp))
                 Text("Showing on $connected", color = Good, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { ShowPlayer.stopShow() }) { Text("Stop") }
+                OutlinedButton(modifier = Modifier, onClick = { ShowPlayer.stopShow() }) { Text("Stop") }
             }
             if (Caster.OWN_PAGE) {
                 FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Hint(Helpers.musicLine(songs, tvMusic?.index, tvMusic?.playing), Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = { choosingMusic = true }) { ButtonIcon(AlbumIcons.Music); Text("Music") }
+                    OutlinedButton(modifier = Modifier.weight(1f), onClick = { choosingMusic = true }) { ButtonIcon(AlbumIcons.Music); Text("Music") }
                     if (songs.isNotEmpty()) {
-                        if (tvMusic?.playing == false) OutlinedButton(onClick = { ShowPlayer.resumeMusic() }) { Text("Play music") } else OutlinedButton(onClick = { ShowPlayer.pauseMusic() }) { Text("Pause music") }
-                        if (songs.size > 1) OutlinedButton(onClick = { ShowPlayer.nextSong() }) { Text("Next song") }
+                        if (tvMusic?.playing == false) OutlinedButton(modifier = Modifier.weight(1f), onClick = { ShowPlayer.resumeMusic() }) { Text("Play music") } else OutlinedButton(modifier = Modifier.weight(1f), onClick = { ShowPlayer.pauseMusic() }) { Text("Pause music") }
+                        if (songs.size > 1) OutlinedButton(modifier = Modifier.weight(1f), onClick = { ShowPlayer.nextSong() }) { Text("Next song") }
                     }
                 }
             }
@@ -1586,7 +1586,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedButton(onClick = { ShowPlayer.setSeconds(Helpers.nextPace(seconds)) }) { Text("Change speed") }
+                OutlinedButton(modifier = Modifier, onClick = { ShowPlayer.setSeconds(Helpers.nextPace(seconds)) }) { Text("Change speed") }
             }
             SwitchRow("Shuffle", if (shuffle) "On: Next and Play pick photos in a mixed-up order." else "Mix up the order.", shuffle) { ShowPlayer.setShuffle(it) }
             if (Caster.OWN_PAGE) {
@@ -1596,7 +1596,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
 
         if (loaded != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { narrowing = true }) { ButtonIcon(AlbumIcons.Tune); Text(if (filter.active) "Search and narrow ✓" else "Search and narrow") }
+                OutlinedButton(modifier = Modifier, onClick = { narrowing = true }) { ButtonIcon(AlbumIcons.Tune); Text(if (filter.active) "Search and narrow ✓" else "Search and narrow") }
                 Text(
                     when {
                         loading -> "Fetching…"
@@ -1607,7 +1607,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     modifier = Modifier.weight(1f),
                 )
                 if (filter.active || picked.isNotEmpty()) {
-                    OutlinedButton(onClick = { filter = ShowFilter(); picked = emptySet() }) { Text("Clear") }
+                    OutlinedButton(modifier = Modifier, onClick = { filter = ShowFilter(); picked = emptySet() }) { Text("Clear") }
                 }
             }
             if (days.size > 1) {
@@ -1799,8 +1799,8 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
                 }
                 SwitchRow("Mix up the order", "", mix) { mix = it }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { chosen = all.map { it.id }.toSet() }) { Text("Tick all") }
-                    OutlinedButton(onClick = { chosen = emptySet() }) { Text("Tick none") }
+                    OutlinedButton(modifier = Modifier.weight(1f), onClick = { chosen = all.map { it.id }.toSet() }) { Text("Tick all") }
+                    OutlinedButton(modifier = Modifier.weight(1f), onClick = { chosen = emptySet() }) { Text("Tick none") }
                 }
                 for (song in all) {
                     val on = song.id in chosen

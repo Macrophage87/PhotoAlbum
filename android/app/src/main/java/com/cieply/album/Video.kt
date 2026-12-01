@@ -187,6 +187,7 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
             val shown = seeking?.let { (it * length).toLong() } ?: position
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
+                    modifier = Modifier,
                     onClick = {
                         player?.let { p ->
                             when {

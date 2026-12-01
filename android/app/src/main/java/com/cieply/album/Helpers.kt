@@ -208,6 +208,31 @@ object Helpers {
         return parts.joinToString("&")
     }
 
+    /** How many photos the album gives a television's addresses for in one asking (its `NAMED_SLIDES`). */
+    const val CAST_CHUNK = 60
+
+    /** The most photos cast from a list at once: a long search is shown from around the photo that was open. */
+    const val CAST_MOST = 600
+
+    /** The address that asks for these photos alone, in this order. */
+    fun photoQuery(ids: List<String>, clips: Boolean = false): String =
+        (ids.map { "photo=${encodeFileName(it)}" } + listOfNotNull("clips=1".takeIf { clips })).joinToString("&")
+
+    /** The part of a long list that is cast: all of a short one, otherwise `CAST_MOST` photos with the one at `start` a little way in. */
+    fun castWindow(ids: List<String>, start: Int): List<String> {
+        val all = ids.distinct()
+        if (all.size <= CAST_MOST) return all
+        val from = (start - CAST_CHUNK).coerceIn(0, all.size - CAST_MOST)
+        return all.subList(from, from + CAST_MOST)
+    }
+
+    /** The list in the pieces it is asked for in, the piece holding `first` before the others. */
+    fun castChunks(ids: List<String>, first: String?): List<List<String>> {
+        val chunks = ids.chunked(CAST_CHUNK)
+        val lead = chunks.indexOfFirst { first != null && first in it }
+        return if (lead <= 0) chunks else listOf(chunks[lead]) + chunks.filterIndexed { i, _ -> i != lead }
+    }
+
     /**
      * A slideshow laid out by day, as the album's timeline is: the days in order, the photos nobody can date last.
      * Each day keeps its photos in the order they came. A collection somebody arranged is one run, in their order.

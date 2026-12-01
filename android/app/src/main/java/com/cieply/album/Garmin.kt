@@ -459,7 +459,7 @@ internal fun GarminSettings() {
                     Text("Last asked ${dayText(at.toLocalDate())} at ${timeText(at.toLocalTime())}.", style = MaterialTheme.typography.bodySmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = !busy, onClick = {
+                    OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
                         busy = true
                         scope.launch {
                             if (trying({ problem = it }) { withContext(Dispatchers.IO) { GarminApi.check(context) } } != null) {
@@ -470,7 +470,7 @@ internal fun GarminSettings() {
                             again++
                         }
                     }) { Text(if (busy) "Asking Garmin…" else "Ask Garmin now") }
-                    OutlinedButton(enabled = !busy, onClick = { removing = true }) { Text("Remove the key") }
+                    OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { removing = true }) { Text("Remove the key") }
                 }
             }
             (problem ?: stored.takeIf { connected })?.let { Problem(it) }
@@ -615,8 +615,8 @@ internal fun OutingsScreen(api: AlbumApi, onBack: () -> Unit) {
                         Text(outing.name, fontWeight = FontWeight.Bold)
                         Hint(TrackFiles.line(outing))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(enabled = busy == null, onClick = { problem = null; choosing = outing }) { Text("Add to a trip") }
-                            OutlinedButton(enabled = busy == null, onClick = { skipping = outing }) { Text("Skip") }
+                            Button(modifier = Modifier.weight(1f), enabled = busy == null, onClick = { problem = null; choosing = outing }) { Text("Add to a trip") }
+                            OutlinedButton(modifier = Modifier.weight(1f), enabled = busy == null, onClick = { skipping = outing }) { Text("Skip") }
                         }
                     }
                 }

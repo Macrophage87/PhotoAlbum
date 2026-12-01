@@ -377,6 +377,8 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
                     if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the photos…")
                 } else if (all.isEmpty()) {
                     Text("No photos of ${person.name} yet.")
+                } else {
+                    Box(Modifier.fillMaxWidth()) { CastButton(api, baseUrl, person.name, Modifier.widthIn(max = ReadingWidth).fillMaxWidth()) { all.map { it.id } } }
                 }
             }
         }
@@ -531,7 +533,7 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(if (tag.kind == "PET") "${tag.name} (pet)" else tag.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                     if (now.canEdit) {
-                                        OutlinedButton(enabled = !busy, onClick = { removing = tag.personId to tag.name }) { Text("Take off") }
+                                        OutlinedButton(modifier = Modifier, enabled = !busy, onClick = { removing = tag.personId to tag.name }) { Text("Take off") }
                                     }
                                 }
                             }

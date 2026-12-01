@@ -423,9 +423,9 @@ private fun OutingDayButton(day: LocalDate, modifier: Modifier = Modifier, onCha
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OutingTimeButton(hour: Int, minute: Int, onChange: (Int, Int) -> Unit) {
+private fun OutingTimeButton(hour: Int, minute: Int, modifier: Modifier = Modifier, onChange: (Int, Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }) { Text(Helpers.clock(hour, minute)) }
+    OutlinedButton(modifier = modifier, onClick = { open = true }) { Text(Helpers.clock(hour, minute)) }
     if (open) {
         val state = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = false)
         AlertDialog(
@@ -438,8 +438,8 @@ private fun OutingTimeButton(hour: Int, minute: Int, onChange: (Int, Int) -> Uni
 }
 
 @Composable
-private fun KindChip(label: String, chosen: Boolean, onClick: () -> Unit) {
-    ChoiceChip(label, chosen, onClick = onClick)
+private fun KindChip(label: String, chosen: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    ChoiceChip(label, chosen, modifier, onClick = onClick)
 }
 
 /** Changes an activity as the website's edit form does: title, kind, times, who was there and its description. */
@@ -473,19 +473,19 @@ private fun EditActivityDialog(api: AlbumApi, page: ActivityPage, onSaved: (Acti
                     SectionTitle("Kind of activity")
                     // Wraps onto as many rows as it needs, so every kind can be seen without scrolling sideways.
                     FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (k in page.kinds) KindChip(k.label, k.type == kind) { kind = k.type }
+                        for (k in page.kinds) KindChip(k.label, k.type == kind, Modifier.weight(1f)) { kind = k.type }
                     }
                 }
                 SectionTitle("Starts")
                 // The day and the time sit side by side when there is room, and one under the other at a large text size.
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutingDayButton(startDay) { startDay = it; if (endDay.isBefore(it)) endDay = it }
-                    OutingTimeButton(startHour, startMinute) { h, m -> startHour = h; startMinute = m }
+                    OutingDayButton(startDay, Modifier.weight(1f)) { startDay = it; if (endDay.isBefore(it)) endDay = it }
+                    OutingTimeButton(startHour, startMinute, Modifier.weight(1f)) { h, m -> startHour = h; startMinute = m }
                 }
                 SectionTitle("Ends")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutingDayButton(endDay) { endDay = it }
-                    OutingTimeButton(endHour, endMinute) { h, m -> endHour = h; endMinute = m }
+                    OutingDayButton(endDay, Modifier.weight(1f)) { endDay = it }
+                    OutingTimeButton(endHour, endMinute, Modifier.weight(1f)) { h, m -> endHour = h; endMinute = m }
                 }
                 Hint("Times are the clock's where the trip was (${page.timezone}). Photos taken in these hours are put on the activity.")
                 if (page.members.isNotEmpty()) {
@@ -577,20 +577,23 @@ private fun DeleteActivityDialog(api: AlbumApi, page: ActivityPage, onDeleted: (
 /** The top of an activity's page: what and when it was, what can be done with it, its figures, route and description. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, problem: String?, onAdd: () -> Unit, onShare: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, problem: String?, cast: @Composable (Modifier) -> Unit, onAdd: () -> Unit, onShare: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Hint(listOf(shown.label, shown.tripTitle).filter { it.isNotBlank() }.joinToString(" · "))
         Text(ActivityText.whenLine(shown.start, shown.end))
         // Wraps onto as many rows as it needs, so no button is ever off the side of the screen.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Add photos has a row to itself; the others share the rows under it in equal widths.
             Button(onClick = onAdd) {
                 ButtonIcon(AlbumIcons.Add)
                 Text("Add photos")
             }
-            OutlinedButton(onClick = onShare) { Text("Share") }
-            if (shown.canEdit) OutlinedButton(onClick = onEdit) { Text("Change") }
-            if (shown.canEdit) OutlinedButton(onClick = onDelete) { Text("Delete") }
+            val even = Modifier.weight(1f)
+            OutlinedButton(modifier = even, onClick = onShare) { Text("Share") }
+            if (shown.items.isNotEmpty()) cast(even)
+            if (shown.canEdit) OutlinedButton(modifier = even, onClick = onEdit) { Text("Change") }
+            if (shown.canEdit) OutlinedButton(modifier = even, onClick = onDelete) { Text("Delete") }
             if (shown.page.isNotEmpty()) {
                 OutlinedButton(onClick = {
                     try {
@@ -678,7 +681,7 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
                     val failed = problem
                     if (failed == null) Progress("Fetching the activity…") else TryAgain(failed) { again++ }
                 } else {
-                    ActivityHeader(baseUrl, shown, said, problem, onAdd = { onAdd(shown.outing) }, onShare = { sharing = true }, onEdit = { said = null; editing = true }, onDelete = { said = null; deleting = true })
+                    ActivityHeader(baseUrl, shown, said, problem, cast = { m -> CastButton(api, baseUrl, shown.title, m) { shown.items.map { it.id } } }, onAdd = { onAdd(shown.outing) }, onShare = { sharing = true }, onEdit = { said = null; editing = true }, onDelete = { said = null; deleting = true })
                 }
             }
             }
