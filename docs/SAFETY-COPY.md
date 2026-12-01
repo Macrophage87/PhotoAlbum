@@ -194,7 +194,7 @@ photos volume, owned by the album's user (uid 1000), with the volume asked of Do
 
 ```bash
 cd /cieply/sites/cieply.com/PhotoAlbum-live && docker compose create
-sudo APP_DIR="$PWD" deploy/safety-copy-restore.sh put-back /restore
+sudo env APP_DIR="$PWD" deploy/safety-copy-restore.sh put-back /restore
 ```
 
 `download` already gives the files to uid 1000; copying by hand with `cp -a` from a download made by an older copy of
