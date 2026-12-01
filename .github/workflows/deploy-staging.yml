@@ -1,17 +1,17 @@
 # Push to `staging` → once CI passes for that commit, GitHub logs into the
 # server and updates the staging instance to it: one job, one SSH step, one shared script (deploy/update.sh),
-# which dumps the database, resets the checkout to the branch, rebuilds the
-# image with `docker compose up --build -d` and waits for /api/health.
+# which builds the new image while the old one serves, dumps the database, applies migrations, swaps, waits for
+# /api/health and rolls back by itself if it never comes; then this job checks the public address from outside.
 # Details in docs/DEPLOY.md → "Continuous deployment".
 #
-# Needs three repository secrets (Settings → Secrets and variables → Actions):
+# Needs four repository secrets (Settings → Secrets and variables → Actions):
 #   DEPLOY_HOST     the server's hostname (a name, not an IP, so the pipeline
 #                   follows DNS if the server ever moves)
-#   DEPLOY_USER     the deploy login on the server (a user with sudo)
-#   DEPLOY_SSH_KEY  the private half of a keypair made just for deploys
-# Until they exist the job prints a note and exits green. A fourth,
-#   DEPLOY_HOST_FINGERPRINT  the server's SSH host key fingerprint (SHA256:…),
-# is optional but strongly advised: without it the host key is not checked.
+#   DEPLOY_USER     the deploy login on the server
+#   DEPLOY_SSH_KEY  the private half of a keypair made just for deploys (best restricted to deploy/ssh-deploy-gate.sh)
+#   DEPLOY_HOST_FINGERPRINT  the server's SSH host key fingerprint (SHA256:…). Required: an armed deploy without it
+#                   fails rather than hand the key to a server it cannot recognise.
+# Until the first three exist the job prints a note and exits green.
 name: Deploy staging
 on:
   # Called only by ci.yml, after its test and docker jobs pass for the pushed
@@ -34,10 +34,23 @@ jobs:
       cancel-in-progress: false # deploys queue, never overlap
     env:
       ARMED: ${{ secrets.DEPLOY_SSH_KEY != '' && secrets.DEPLOY_HOST != '' && secrets.DEPLOY_USER != '' }}
+      # The address the family uses: checked from out here once the server says the deploy is done.
+      PUBLIC_URL: ${{ vars.STAGING_URL || 'https://dev.cieply.com' }}
     steps:
       - name: Not armed yet
         if: env.ARMED != 'true'
         run: echo "DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY secrets are not set — skipping the deploy (see docs/DEPLOY.md)."
+      # Without the server's host key fingerprint the action would hand the deploy key to whichever machine answers
+      # for DEPLOY_HOST, so an armed deploy without one does not run.
+      - name: The server's host key must be known
+        if: env.ARMED == 'true'
+        env:
+          FINGERPRINT: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}
+        run: |
+          if [ -z "$FINGERPRINT" ]; then
+            echo "::error::The DEPLOY_HOST_FINGERPRINT secret is not set, so the server cannot be told from an impostor. Add it (docs/OWNER-CHECKLIST.md), then re-run this job."
+            exit 1
+          fi
       - name: SSH in and run deploy/update.sh
         if: env.ARMED == 'true'
         # Pinned to the commit v1 (v1.2.5) pointed at, since this step is handed the deploy key: a moved tag cannot
@@ -54,14 +67,26 @@ jobs:
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           # The server's host key fingerprint (SHA256:…), so the runner refuses a machine pretending to be the server.
-          # Unset, the action does not check the host key at all.
+          # Required: the step above stops the job without it.
           fingerprint: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}
           command_timeout: 30m # the image rebuild takes a few minutes
           envs: APP_DIR,BRANCH,APP_PORT,DEPLOY_SHA
+          # The first line is all a key restricted to deploy/ssh-deploy-gate.sh reads (docs/DEPLOY.md, "A deploy key
+          # that can only deploy"); with an unrestricted key it is a comment and the rest runs as before.
           script: |
+            # photoalbum-deploy branch=staging sha=${{ github.sha }}
             set -e
             if [ ! -d "$APP_DIR/.git" ]; then
               echo "Staging instance is not set up yet ($APP_DIR) — skipping. See docs/DEPLOY.md."
               exit 0
             fi
             bash "$APP_DIR/deploy/update.sh"
+      - name: Check the site from outside
+        if: env.ARMED == 'true'
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS -m 20 -o /dev/null "$PUBLIC_URL/api/health"; then echo "$PUBLIC_URL answers"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::The deploy finished, but $PUBLIC_URL/api/health does not answer from outside. Check nginx, the certificate and docker compose ps on the server."
+          exit 1
