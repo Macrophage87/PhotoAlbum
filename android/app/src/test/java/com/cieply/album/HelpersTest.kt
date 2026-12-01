@@ -342,9 +342,9 @@ class HelpersTest {
     fun `a long list is cast from around the photo that was open`() {
         val ids = (0 until 1000).map { "p$it" }
         assertEquals(ids.take(5), Helpers.castWindow(ids.take(5), 3))
-        val window = Helpers.castWindow(ids, 500)
+        val window = Helpers.castWindow(ids, 300)
         assertEquals(Helpers.CAST_MOST, window.size)
-        assertEquals("p440", window.first())
+        assertEquals("p240", window.first())
         assertEquals("p0", Helpers.castWindow(ids, 10).first())
         assertEquals("p999", Helpers.castWindow(ids, 999).last())
     }
