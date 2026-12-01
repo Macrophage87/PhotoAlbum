@@ -94,7 +94,13 @@ export function visitorMatchWithoutPlaceSql(query: Prisma.Sql): Prisma.Sql {
 export function dropPrivatePlaceMatches<T extends { lat: number | null; lng: number | null; matchesWithoutPlace: boolean }>(rows: T[], places: readonly PrivatePlace[]): Omit<T, "lat" | "lng" | "matchesWithoutPlace">[] {
   return rows
     .filter((r) => r.matchesWithoutPlace || r.lat === null || r.lng === null || !insidePrivatePlace(r.lat, r.lng, places))
-    .map(({ lat: _lat, lng: _lng, matchesWithoutPlace: _m, ...r }) => r);
+    .map((r) => {
+      const hit: Partial<T> = { ...r };
+      delete hit.lat;
+      delete hit.lng;
+      delete hit.matchesWithoutPlace;
+      return hit as Omit<T, "lat" | "lng" | "matchesWithoutPlace">;
+    });
 }
 
 /**
