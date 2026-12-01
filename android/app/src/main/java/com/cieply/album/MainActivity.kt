@@ -67,6 +67,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,7 +104,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 
 /** Where the app is. A handful of places, and no need of a navigation library. */
-private sealed interface Screen {
+internal sealed interface Screen {
     data object Setup : Screen
     data object Home : Screen
 
@@ -238,10 +240,11 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
     // The website handing the member back to finish a sign-in this phone asked for: the sign-in screen deals with it,
     // also when the phone is signed in already (signing in again after the album signed it out, say).
     val finishing = remember(handedBack) { Helpers.codeFrom(handedBack) != null && store.pending() != null }
-    var screen by remember { mutableStateOf<Screen>(if (signIn == null || finishing) Screen.Setup else Screen.Home) }
+    // Where the member is, kept also when Android ends the app while they are in another one (Navigation.kt).
+    var screen by rememberSaveable(stateSaver = ScreenSaver) { mutableStateOf<Screen>(if (signIn == null || finishing) Screen.Setup else Screen.Home) }
     LaunchedEffect(finishing) { if (finishing) screen = Screen.Setup }
     // The page of the bottom bar that was open last: Back from anything opened from it returns there.
-    var hub by remember { mutableStateOf<Screen>(Screen.Home) }
+    var hub by rememberSaveable(stateSaver = ScreenSaver) { mutableStateOf<Screen>(Screen.Home) }
     val go: (Tab) -> Unit = { tab ->
         val to = when (tab) {
             Tab.HOME -> Screen.Home
@@ -277,6 +280,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         Recorder.discard(context)
         pictures.evictAll()
         largePictures.evictAll()
+        Kept.clear()
         store.forgetMember()
         // "Sign in again to keep adding photos" has nothing left to say.
         Notifier.signedIn(context)
@@ -424,6 +428,17 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         if (permission != null && !Notifier.allowed(context)) notifications.launch(permission)
     }
 
+    // Each screen's own saved state (its place in a list, the tab chosen, a filter) is kept under its name while
+    // another is shown, so Back finds it as it was left. What belongs to one task only (choosing photos, the list of
+    // what is waiting, a file being tried) starts afresh the next time.
+    val kept = rememberSaveableStateHolder()
+    val here = keyOf(screen)
+    val before = remember { arrayOf(here) }
+    if (before[0] != here) {
+        if (before[0].substringBefore(':') in OneTask) kept.removeState(before[0])
+        before[0] = here
+    }
+    kept.SaveableStateProvider(here) {
     when (val at = screen) {
         is Screen.Item -> {
             BackHandler { screen = Screen.Testing }
@@ -545,7 +560,11 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             frame = { TabFrame(Tab.HOME, go, it) },
         )
     }
+    }
 }
+
+/** Screens for one task, whose saved state is let go once they are left (see App). */
+private val OneTask = setOf("pick", "queue", "youtube", "item", "incoming", "tracks", "Testing", "Setup")
 
 /**
  * The album no longer takes this phone's sign-in: it was signed out from the website or another phone, or not used
@@ -1303,7 +1322,7 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val queue by UploadQueue.get(context).state.collectAsState()
     val item = queue.items.firstOrNull { it.id == itemId }
-    var link by remember { mutableStateOf("") }
+    var link by rememberSaveable(itemId) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
 
