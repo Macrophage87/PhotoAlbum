@@ -46,8 +46,16 @@ export function mediaTripNameable(viewer: Viewer, trip: ContainerAccessFields | 
   return Boolean(tripToken) && trip.visibility === "LINK" && Boolean(trip.shareToken) && trip.shareToken === share!.token;
 }
 
-/** Cache directive for a media response: shared caches only for items anyone on the internet could fetch anyway. */
+/**
+ * How long anybody may keep a public item's picture without asking again. A public trip can be made private later
+ * (a child's photographs, a mistake), and from then on nobody should go on being handed its pictures from a copy:
+ * not a proxy or a CDN in front of the site, and not for long a browser that once saw it. So never "a year,
+ * immutable", however public it is today: a shared cache keeps it a few minutes, a browser an hour.
+ */
+export const PUBLIC_MEDIA_CACHE = "public, max-age=3600, s-maxage=300";
+
+/** Cache directive for a media response: shared caches only for items anyone on the internet could fetch anyway, and briefly. */
 export function mediaCacheControl(media: MediaAccessFields, versioned: boolean): string {
   if (!versioned) return "private, max-age=0, must-revalidate";
-  return isPubliclyViewable(media) ? "public, max-age=31536000, immutable" : "private, max-age=86400";
+  return isPubliclyViewable(media) ? PUBLIC_MEDIA_CACHE : "private, max-age=86400";
 }
