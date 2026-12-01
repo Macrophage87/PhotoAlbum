@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { TieredStorage } from "@/lib/storage/tiered";
+import { mayBeRemote, TieredStorage } from "@/lib/storage/tiered";
 import { FakeRemote } from "./fake-remote";
 
 async function text(s: NodeJS.ReadableStream): Promise<string> {
@@ -97,6 +97,27 @@ describe("tiered storage (Option 2)", () => {
     // An original may be in S3, so that one is still asked about.
     await expect(store.exists("photos/c1/original.jpg")).rejects.toThrow(/S3 is down/);
     expect(asked).toBe(1);
+  });
+
+  it("reads an original named for a Google Photos download or a same-picture swap once it is only in S3", async () => {
+    const { store } = setup();
+    // As google-picker-import.ts and same-photo.ts name them.
+    for (const key of ["photos/c1/original-0b6f3c1e-2a4d-4e8f-9c1a-5d7e8f9a0b1c.jpg", "photos/c2/original-cm4x1y2z3000008l0abcd1234.heic"]) {
+      await store.putBuffer(key, Buffer.from("picked"));
+      await store.offload(key, { storageClass: "GLACIER_IR" });
+      expect(await store.evict(key)).toBe(true);
+      expect(await store.exists(key)).toBe(true);
+      expect(await store.stat(key)).toMatchObject({ size: 6 });
+      expect(await text((await store.getStream(key)).stream)).toBe("picked");
+    }
+  });
+
+  it("knows which keys may be in S3", () => {
+    expect(mayBeRemote("photos/c1/original.jpg")).toBe(true);
+    expect(mayBeRemote("photos/c1/original-0b6f3c1e-2a4d-4e8f-9c1a-5d7e8f9a0b1c.mp4")).toBe(true);
+    expect(mayBeRemote("photos/c1/original-converted.jpg")).toBe(false);
+    expect(mayBeRemote("photos/c1/medium.webp")).toBe(false);
+    expect(mayBeRemote("photos/c1/visitor-3-abcdef12.webp")).toBe(false);
   });
 
   it("gives an original's size from S3 without opening it", async () => {
