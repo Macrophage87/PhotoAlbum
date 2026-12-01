@@ -233,7 +233,7 @@ test("a share link opens the trip read-only, and stops working when rotated", as
   await crawler.close();
   await setVisibility("acadia", "LINK", "rotated-token");
   await page.goto("/share/e2e-share-token");
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
   await anon.close();
 });
 
