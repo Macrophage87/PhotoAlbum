@@ -261,7 +261,10 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
     }
     // The album has stopped taking this phone's sign-in (AlbumApi says so on any 401). Said again after a restart
     // from what the phone kept, so a phone signed out from the website does not open on the album while offline.
-    remember { if (signIn != null && store.refused()) AlbumApi.signedOut.value = true }
+    remember {
+        if (signIn != null && store.refused()) AlbumApi.signedOut.value = true
+        true
+    }
     val refused by AlbumApi.signedOut.collectAsState()
     // Once refused, the album's pictures kept on the phone go: nobody signed in may see them any more. What is waiting
     // to be added stays, for the member signing in again.
@@ -623,7 +626,8 @@ internal fun SetupScreen(
     val builtIn = remember { Helpers.normalizeBaseUrl(BuildConfig.ALBUM_URL) }
     var address by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var waiting by remember { mutableStateOf(store.pending() != null) }
+    // Waiting for the email of a round still under way; one left from long ago is not waited for.
+    var waiting by remember { mutableStateOf(store.pending()?.let { TokenStore.reusable(it, it.baseUrl, System.currentTimeMillis()) } == true) }
     var problem by remember { mutableStateOf<String?>(null) }
 
     // The website has handed the member back with a one-time code: trade it, with our secret, for this phone's token.
