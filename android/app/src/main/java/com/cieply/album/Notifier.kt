@@ -1,6 +1,7 @@
 package com.cieply.album
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -23,6 +24,16 @@ object Notifier {
 
     /** Its own number, so that "Sign in again" stays until it is dealt with, whatever else is shown. (2 and 3 are taken.) */
     private const val SIGN_IN_ID = 5
+
+    /**
+     * The notice while files are going. Its own number, because Android takes it away when the sender stops running
+     * in front, which must not take "All added" or "Waiting" with it.
+     */
+    const val FOREGROUND_ID = 6
+
+    /** "Update the app", and "new photos are no longer added by themselves": each stays until it is dealt with. */
+    private const val UPDATE_ID = 7
+    private const val AUTO_STOPPED_ID = 8
 
     /** The permission to ask for before the first send, on the Android versions that ask at all. */
     val permission: String? = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
@@ -65,9 +76,14 @@ object Notifier {
         }
     }
 
-    /** While files are going. */
-    fun sending(context: Context, left: Int) =
-        show(context, builder(context, "Adding to the album", Helpers.progressLine(left)).setOngoing(true).setProgress(0, 0, true))
+    private fun sendingBuilder(context: Context, left: Int) =
+        builder(context, "Adding to the album", Helpers.progressLine(left)).setOngoing(true).setProgress(0, 0, true)
+
+    /** While files are going: the same notice the sender runs in front with (see UploadWorker). */
+    fun sending(context: Context, left: Int) = show(context, sendingBuilder(context, left), FOREGROUND_ID)
+
+    /** The notice Android shows while the sender runs in front. Built whether or not notifications are allowed. */
+    fun sendingNotice(context: Context, left: Int): Notification = sendingBuilder(context, left).build()
 
     /**
      * Stopped part way with files still to go: no connection, or Android called time. They go on their own later.
@@ -84,15 +100,21 @@ object Notifier {
         val builder = builder(context, if (notAdded > 0) "$title, with some not added" else title, text)
         // Two sentences do not fit on the one line a notification shows closed.
         if (notAdded > 0) builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        stopSending(context)
         show(context, builder)
     }
 
     /** Nothing left to send. */
-    fun finished(context: Context, inAlbum: Int, failed: Int, tooBig: Int) = show(
-        context,
-        builder(context, if (failed + tooBig > 0) "Finished, with some not added" else "All added to the album", Helpers.finishedLine(inAlbum, failed, tooBig))
-            .setAutoCancel(true),
-    )
+    fun finished(context: Context, inAlbum: Int, failed: Int, tooBig: Int) {
+        stopSending(context)
+        show(
+            context,
+            builder(context, if (failed + tooBig > 0) "Finished, with some not added" else "All added to the album", Helpers.finishedLine(inAlbum, failed, tooBig))
+                .setAutoCancel(true),
+        )
+    }
+
+    private fun stopSending(context: Context) = NotificationManagerCompat.from(context).cancel(FOREGROUND_ID)
 
     /**
      * The album no longer accepts this phone's sign-in, found out while adding photos in the background. Nothing is
@@ -112,5 +134,36 @@ object Notifier {
     /** The sign-in works again. */
     fun signedIn(context: Context) = NotificationManagerCompat.from(context).cancel(SIGN_IN_ID)
 
-    fun clear(context: Context) = NotificationManagerCompat.from(context).cancel(ID)
+    /** The album says this app is too old for it. What was waiting stays on the phone and goes once it is updated. */
+    fun updateApp(context: Context, waiting: Int) = show(
+        context,
+        builder(
+            context,
+            "Update the app to keep adding photos",
+            if (waiting == 1) "1 photo or video is waiting on this phone. Update Family Album from the Play Store, then open it."
+            else "$waiting photos and videos are waiting on this phone. Update Family Album from the Play Store, then open it.",
+        ).setAutoCancel(true),
+        UPDATE_ID,
+    )
+
+    /**
+     * "Add new photos by themselves" is on, but Android no longer lets the app see the photos (it takes permissions
+     * from apps not opened for months, or the member chose "limited access"). Said once, until it is dealt with.
+     */
+    fun autoStopped(context: Context) {
+        val text = "Android has taken away the app's access to your photos, so new ones are no longer added to the album. Tap to open the app and allow it again."
+        show(
+            context,
+            builder(context, "New photos are no longer being added", text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true),
+            AUTO_STOPPED_ID,
+        )
+    }
+
+    /** Access is back, or adding by themselves was switched off: the notice has nothing left to say. */
+    fun autoWorking(context: Context) = NotificationManagerCompat.from(context).cancel(AUTO_STOPPED_ID)
+
+    fun clear(context: Context) {
+        NotificationManagerCompat.from(context).cancel(ID)
+        stopSending(context)
+    }
 }

@@ -35,6 +35,7 @@ import com.cieply.album.SetupScreen
 import com.cieply.album.Show
 import com.cieply.album.ShowsScreen
 import com.cieply.album.TokenStore
+import com.cieply.album.UpdateScreen
 import com.cieply.album.Viewer
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.After
@@ -307,6 +308,12 @@ class ScreenshotsTest {
     fun tvShows() {
         show { ShowsScreen(api, onBack = {}, onChoose = {}) }
         capture("tv-shows")
+    }
+
+    @Test
+    fun updateTheApp() {
+        show { UpdateScreen() }
+        capture("update-the-app")
     }
 
     @Test

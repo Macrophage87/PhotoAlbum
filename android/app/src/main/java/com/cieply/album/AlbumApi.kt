@@ -15,8 +15,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
-/** The album said no, or could not be understood. The message is written to be shown as it is. */
-class AlbumException(message: String, val status: Int = 0) : IOException(message)
+/**
+ * The album said no, or could not be understood. The message is written to be shown as it is. `code`, when the album
+ * sent one, says which kind of no it was for the app to act on ("trip-missing", "update-needed").
+ */
+class AlbumException(message: String, val status: Int = 0, val code: String? = null) : IOException(message)
 
 data class UploadResult(val photoId: String, val duplicate: Boolean)
 
@@ -31,7 +34,7 @@ data class PhotoStatus(
 )
 
 /** A file the album already holds, found by its hash. */
-data class Have(val photoId: String, val mine: Boolean)
+data class Have(val photoId: String, val mine: Boolean, val status: String? = null)
 
 /**
  * A trip the member can add to, as `/api/v1/trips` lists it. Dates are calendar days ("2025-08-10"). `timezone` is the
@@ -224,7 +227,7 @@ object AlbumJson {
         val root = JSONObject(body)
         if (root.isNull("have")) return null
         val have = root.getJSONObject("have")
-        return Have(have.getString("id"), have.optBoolean("mine", false))
+        return Have(have.getString("id"), have.optBoolean("mine", false), if (have.isNull("status")) null else have.optString("status").takeIf { it.isNotBlank() })
     }
 
     fun trips(body: String): List<Trip> {
@@ -415,6 +418,13 @@ object AlbumJson {
         null
     }
 
+    /** Which kind of no it was, when the album said (see [AlbumException.code]). */
+    fun code(body: String?): String? = try {
+        JSONObject(body ?: "").optString("code").takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        null
+    }
+
     private fun strings(array: JSONArray): Set<String> = (0 until array.length()).map { array.getString(it) }.toSet()
 }
 
@@ -440,6 +450,9 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
             if (response.isSuccessful && body != null) return body
             refused(response.code)
             val said = AlbumJson.error(body)
+            val code = AlbumJson.code(body)
+            // This app is older than the album now answers: the whole app says so (see AppUpdate.kt).
+            if (response.code == 426 || code == UPDATE_NEEDED) updateNeeded.value = true
             throw AlbumException(
                 when {
                     response.code == 401 -> SIGNED_OUT
@@ -447,6 +460,7 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
                     else -> "The album answered with an error (${response.code})."
                 },
                 response.code,
+                code,
             )
         }
     }
@@ -658,6 +672,12 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
          */
         val signedOut = MutableStateFlow(false)
 
+        /** What the album answers (with HTTP 426) to an app older than it still works with. */
+        const val UPDATE_NEEDED = "update-needed"
+
+        /** True once the album has said this app is too old for it: the app then shows only "Update the app". */
+        val updateNeeded = MutableStateFlow(false)
+
         /** The sign-in the app is using now, once it has said so; a 401 to any other does not count. */
         @Volatile
         internal var current: String? = null
@@ -714,7 +734,9 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
         }
 
         // One client for the app. No read timeout shorter than a slow phone upload of a clip would need.
+        // Every call says which build of the app is asking, so the album can tell an app too old for it to update.
         private val client: OkHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("X-App-Version", BuildConfig.VERSION_CODE.toString()).build()) }
             .connectTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)

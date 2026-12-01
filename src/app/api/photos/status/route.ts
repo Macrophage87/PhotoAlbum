@@ -53,7 +53,7 @@ export async function GET(request: Request) {
       lng: p.lng,
       gpsSource: p.gpsSource,
       takenAt: p.takenAt,
-      trip: p.trip ? { slug: p.trip.slug, title: p.trip.title } : null,
+      trip: p.trip ? { id: p.tripId, slug: p.trip.slug, title: p.trip.title } : null,
       // Taken out of the album (in its trash): the app stops calling it "in the album" and lets it be added again. One
       // deleted for good is simply not in this list.
       trashed: p.trashedAt !== null,

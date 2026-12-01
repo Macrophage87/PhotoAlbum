@@ -17,7 +17,8 @@ describe("telling a phone its app is too old", () => {
   });
 
   it("answers 426 with the update signal to an app older than the minimum, or one too old to say", async () => {
-    for (const headers of [{ authorization: `Bearer ${TOKEN}`, "x-app-version": "4" }, { authorization: `Bearer ${TOKEN}` }]) {
+    const asked: Record<string, string>[] = [{ authorization: `Bearer ${TOKEN}`, "x-app-version": "4" }, { authorization: `Bearer ${TOKEN}` }];
+    for (const headers of asked) {
       const r = appTooOld(call(headers), 5)!;
       expect(r.status).toBe(426);
       const body = await r.json();

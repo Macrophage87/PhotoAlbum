@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -345,6 +346,12 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         SignedOutScreen(onSignIn = { screen = Screen.Setup }, onSignOut = { confirmingSignOut = true })
         return
     }
+    // The album has said this app is too old for it: one plain screen, the way to update, and nothing else.
+    val tooOld by AlbumApi.updateNeeded.collectAsState()
+    if (tooOld) {
+        UpdateScreen()
+        return
+    }
     val api = remember(current) { AlbumApi(current.baseUrl, current.token) }
     // Something shared from another app opens straight onto adding it, once signed in.
     LaunchedEffect(shared) {
@@ -391,7 +398,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         }
         is Screen.Queue -> {
             BackHandler { screen = at.back }
-            QueueScreen(current.baseUrl, onBack = { screen = at.back }, onPickMore = { screen = Screen.Pick(at.filing, at) }, onYouTube = { screen = Screen.YouTube(it, at) })
+            QueueScreen(api, current.baseUrl, onBack = { screen = at.back }, onPickMore = { screen = Screen.Pick(at.filing, at) }, onYouTube = { screen = Screen.YouTube(it, at) }, onOpenTrip = { screen = Screen.Place(it) }, onUnassigned = { screen = Screen.Explore(ExploreKind.UNASSIGNED) })
         }
         Screen.Shows -> {
             BackHandler { screen = hub }
@@ -486,6 +493,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             onMap = { screen = Screen.OnMap(MapOf("album"), hub) },
             onOutings = { screen = Screen.Outings },
             onSearch = { screen = Screen.Explore(ExploreKind.SEARCH, it) },
+            onSettings = { screen = Screen.More },
             frame = { TabFrame(Tab.HOME, go, it) },
         )
     }
@@ -661,6 +669,7 @@ internal fun HomeScreen(
     onMap: () -> Unit = {},
     onOutings: () -> Unit = {},
     onSearch: (String) -> Unit = {},
+    onSettings: () -> Unit = {},
     frame: @Composable (@Composable () -> Unit) -> Unit = { it() },
 ) {
     val context = LocalContext.current
@@ -676,6 +685,15 @@ internal fun HomeScreen(
         // A Garmin key pasted before an update that brought the daily check is given one (it was the front page's
         // Garmin button that did this, which now lives under More).
         if (GarminKey(context).read() != null) GarminWorker.schedule(context)
+        // What the album has made of what was sent (where it went, whether it could read it, whether it was taken
+        // out since), so the list and the ticks say what is true.
+        try {
+            withContext(Dispatchers.IO) { UploadCheck.check(context, api) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // No answer just now: asked again next time.
+        }
     }
     var problem by remember { mutableStateOf<String?>(null) }
     var asked by remember { mutableIntStateOf(0) }
@@ -729,6 +747,7 @@ internal fun HomeScreen(
                     Text("Add photos and videos")
                 }
                 summaryOf(queue)?.let { Line("Waiting to be added", it, icon = AlbumIcons.Upload, onClick = onQueue) }
+                AutoAddLine(onSettings)
             }
 
             if (latest.isNotEmpty()) {
@@ -819,7 +838,12 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
     val context = LocalContext.current
     // Bumped whenever a permission answer comes back, so everything below is read again.
     var asked by remember { mutableIntStateOf(0) }
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked++ }
+    // Android said no, or stopped asking: the steps to allow it in the phone's settings are shown.
+    var refused by remember { mutableStateOf(false) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        asked++
+        refused = Media.libraryAccess(context) != LibraryAccess.ALL || !Media.mediaLocationGranted(context)
+    }
     val systemPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPick(uri, Origin.SYSTEM_PICKER)
     }
@@ -835,7 +859,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
 
     Page("Settings", onBack) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 104.dp),
+        columns = GridCells.Adaptive(minSize = tileSize()),
         modifier = Modifier.fillMaxSize().padding(horizontal = ScreenEdge),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -864,6 +888,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) {
                             Text(if (access == LibraryAccess.NONE) "Allow access" else "Change what is allowed")
                         }
+                        if (refused) AccessSteps("Photos and videos") { asked++; refused = Media.libraryAccess(context) != LibraryAccess.ALL || !Media.mediaLocationGranted(context) }
                     }
                 }
 
@@ -959,7 +984,10 @@ internal fun BottomPanel(content: @Composable ColumnScope.() -> Unit) {
 
 private fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
 
-/** The library by day, to choose what goes to the album. Added from this phone already: ticked, and not chosen again. */
+/**
+ * The library by day, to choose what goes to the album. Added from this phone already: ticked, and chosen again only
+ * when the member says it was taken out of the album since.
+ */
 @Composable
 private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueued: (Filing) -> Unit) {
     val context = LocalContext.current
@@ -967,13 +995,50 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
     var choosingWhere by remember { mutableStateOf(false) }
     val queue by UploadQueue.get(context).state.collectAsState()
     var asked by remember { mutableIntStateOf(0) }
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked++ }
+    // Android said no, or did not even ask (it stops asking once told no): the steps to allow it in Settings are shown.
+    var refused by remember { mutableStateOf(false) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        asked++
+        refused = Media.libraryAccess(context) == LibraryAccess.NONE || !Media.mediaLocationGranted(context)
+    }
     val access = remember(asked) { Media.libraryAccess(context) }
     val location = remember(asked) { Media.mediaLocationGranted(context) }
     val library by produceState<List<GridItem>?>(initialValue = null, asked) {
         value = withContext(Dispatchers.IO) { Media.library(context) }
     }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
+    // The tile ticked "in the album" that was tapped, to ask whether to choose it again.
+    var again by remember { mutableStateOf<GridItem?>(null) }
+    // Said when the button is tapped with nothing it can do yet.
+    var notice by remember { mutableStateOf<String?>(null) }
+    // Back with photos ticked asks first: thirty ticks are not lost to one press.
+    var leaving by remember { mutableStateOf(false) }
+    val back: () -> Unit = {
+        if (chosen.isNotEmpty()) {
+            leaving = true
+        } else {
+            onBack()
+        }
+    }
+    BackHandler(enabled = chosen.isNotEmpty()) { leaving = true }
+    if (leaving) {
+        AlertDialog(
+            onDismissRequest = { leaving = false },
+            title = { Text("Leave without adding these?") },
+            text = { Text(if (chosen.size == 1) "The photo you chose will not be added." else "The ${chosen.size} you chose will not be added.") },
+            confirmButton = { Button(onClick = { leaving = false; onBack() }) { Text("Leave") } },
+            dismissButton = { OutlinedButton(onClick = { leaving = false }) { Text("Keep choosing") } },
+        )
+    }
+    again?.let { item ->
+        AddAgainDialog(
+            onAgain = {
+                UploadQueue.get(context).forgetSent(item.key)
+                chosen = chosen + item.uri.toString()
+            },
+            onDismiss = { again = null },
+        )
+    }
     if (choosingWhere) {
         // A new trip or activity made here starts from the days and hours of what is chosen.
         val span = Helpers.span((library ?: emptyList()).filter { it.uri.toString() in chosen }.map { it.takenMs })
@@ -984,34 +1049,41 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
     LaunchedEffect(Unit) {
         if (access == LibraryAccess.NONE || !location) permissions.launch(Media.wantedPermissions())
     }
+    // Looked at again on coming back from Android's settings, where the member may have allowed it.
+    val lookAgain: () -> Unit = {
+        asked++
+        refused = Media.libraryAccess(context) == LibraryAccess.NONE || !Media.mediaLocationGranted(context)
+    }
 
     val all = library
     val days = remember(all) { (all ?: emptyList()).groupBy { dayOf(it.takenMs) }.toList() }
     val busy = remember(queue) { queue.items.filter { it.state == ItemState.WAITING || it.state == ItemState.SENDING }.map { it.key }.toSet() }
 
-    Page("Choose what to add", onBack) {
+    Page("Choose what to add", back) {
         Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 access == LibraryAccess.NONE -> {
                     Text("The app needs to see this phone's photos to show them here.")
                     Button(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow access") }
+                    if (refused) AccessSteps("Photos and videos", lookAgain)
                 }
                 !location -> {
                     Problem("Android is not letting the app read the location inside photos. Adding them without their place would defeat the point, so nothing is added until that is allowed.")
                     Button(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow location in photos") }
+                    if (refused) AccessSteps("Photos and videos", lookAgain)
                 }
                 access == LibraryAccess.SELECTED -> {
                     Hint("Android is only showing the app the photos you selected, so this list is short.")
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Choose which photos") }
                 }
-                else -> Hint("Tap photos to choose them. A tick means it is chosen.")
+                else -> Unit
             }
         }
         if (all == null) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { Progress("Looking through this phone's photos…") }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 92.dp),
+                columns = GridCells.Adaptive(minSize = tileSize()),
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ScreenEdge),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1026,22 +1098,26 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
                     item(key = "day-$day", span = { GridItemSpan(maxLineSpan) }, contentType = "day") {
                         DayRow(dayText(day), if (open.isEmpty()) null else if (allChosen) "Clear day" else "Select day") { chosen = if (allChosen) chosen - open.toSet() else chosen + open }
                     }
-                    items(ofDay, key = { it.uri.toString() }, contentType = { "item" }) { entry ->
+                    itemsIndexed(ofDay, key = { _, e -> e.uri.toString() }, contentType = { _, _ -> "item" }) { index, entry ->
                         val id = entry.uri.toString()
                         val sent = entry.key in queue.sent
                         val waiting = entry.key in busy
                         val picked = id in chosen
-                        // Said whole to a screen reader: what it is, when, and whether it is chosen or already there.
-                        val says = listOf(if (entry.video) "Video" else "Photo", dayText(day)) + listOfNotNull(if (sent) "already in the album" else if (waiting) "waiting to be added" else null)
+                        // Said whole to a screen reader: what it is, which of the day's it is, when, and whether it is
+                        // chosen or already there.
+                        val says = listOf("${if (entry.video) "Video" else "Photo"} ${index + 1} of ${ofDay.size}", dayText(day), timeOf(entry.takenMs)) +
+                            listOfNotNull(if (sent) "already in the album" else if (waiting) "waiting to be added" else null)
                         Box(
-                            Modifier.photoTile().selectable(selected = picked, enabled = !sent && !waiting && location, role = Role.Checkbox) {
-                                chosen = if (picked) chosen - id else chosen + id
+                            Modifier.photoTile().selectable(selected = picked, enabled = !waiting && location, role = Role.Checkbox) {
+                                notice = null
+                                if (sent) again = entry else chosen = if (picked) chosen - id else chosen + id
                             },
                         ) {
                             Thumbnail(entry.uri, Modifier.fillMaxSize(), description = says.joinToString(", "))
                             if (picked) PickedOverlay()
-                            if (sent || waiting) DimOverlay()
+                            if ((sent || waiting) && !picked) DimOverlay()
                             val mark = when {
+                                picked -> null
                                 sent -> "✓ In the album"
                                 waiting -> "Waiting"
                                 entry.video -> "Video"
@@ -1051,24 +1127,47 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
                         }
                     }
                 }
+                if (all.isNotEmpty()) {
+                    // The end of the grid says it is the end, and where else a photo might be.
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Hint(
+                            (if (all.size >= Media.LIBRARY_LIMIT) "These are the newest ${all.size} photos and videos on this phone. "
+                            else "That is everything this phone has: ${all.size} photos and videos. ") +
+                                "Missing one? A photo kept only in the cloud is not on the phone itself: open your Gallery or Photos app, choose it, tap Share, then Family Album.",
+                            Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                }
             }
         }
         BottomPanel {
             WhereRow(Helpers.filingLine(filing, byDate = true)) { choosingWhere = true }
+            val said = notice
+            if (said != null) Problem(said) else if (chosen.isEmpty()) Hint("Tap photos to choose them. A tick means it is chosen.")
             Button(
                 modifier = Modifier.fillMaxWidth(),
-                enabled = chosen.isNotEmpty() && location,
                 onClick = {
-                    val picked = (all ?: emptyList()).filter { it.uri.toString() in chosen }
-                    UploadQueue.get(context).add(picked.map { queueItem(it, filing) })
-                    UploadWorker.kick(context)
-                    chosen = emptySet()
-                    onQueued(filing)
+                    when {
+                        !location -> notice = "Allow location in photos first, with the button at the top."
+                        chosen.isEmpty() -> notice = "No photos are chosen yet. Tap the photos you want, then tap this again."
+                        else -> {
+                            val picked = (all ?: emptyList()).filter { it.uri.toString() in chosen }
+                            UploadQueue.get(context).add(picked.map { queueItem(it, filing) })
+                            UploadWorker.kick(context)
+                            chosen = emptySet()
+                            notice = null
+                            onQueued(filing)
+                        }
+                    }
                 },
-            ) { Text(if (chosen.isEmpty()) "Choose photos to add" else "Add ${chosen.size} to the album") }
+            ) { Text(if (chosen.isEmpty()) "Add to the album" else "Add ${chosen.size} to the album") }
         }
     }
 }
+
+/** The hour a photo was taken, as the phone shows times ("3:04 PM"), for a screen reader to tell photos apart. */
+private fun timeOf(ms: Long): String =
+    Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalTime().format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
 
 /** A day's heading in a grid of photos, with the button that chooses or lets go of the whole day when there is one. */
 @Composable
@@ -1107,7 +1206,16 @@ private fun IncomingScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit, o
     var filing by remember { mutableStateOf(Filing()) }
     var choosingWhere by remember { mutableStateOf(false) }
     var asked by remember { mutableIntStateOf(0) }
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked++ }
+    // Android said no, or stopped asking: the steps to allow it in Settings are shown.
+    var refused by remember { mutableStateOf(false) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        asked++
+        refused = !Media.mediaLocationGranted(context) || Media.libraryAccess(context) == LibraryAccess.NONE
+    }
+    val lookAgain: () -> Unit = {
+        asked++
+        refused = !Media.mediaLocationGranted(context) || Media.libraryAccess(context) == LibraryAccess.NONE
+    }
     val location = remember(asked) { Media.mediaLocationGranted(context) }
     val queue by UploadQueue.get(context).state.collectAsState()
     val found by produceState<Pair<List<GridItem>, Int>?>(initialValue = null, uris, asked) {
@@ -1118,6 +1226,10 @@ private fun IncomingScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit, o
     }
     val shown = found?.first ?: emptyList()
     val fresh = shown.filter { it.key !in queue.sent }
+    // The tile ticked "in the album" that was tapped, to ask whether to add it again; and what the button has to say.
+    var again by remember { mutableStateOf<GridItem?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    again?.let { item -> AddAgainDialog(onAgain = { UploadQueue.get(context).forgetSent(item.key) }, onDismiss = { again = null }) }
     if (choosingWhere) {
         FilingDialog(api, filing, byDate = true, span = Helpers.span(shown.map { it.takenMs }), onChange = { filing = it }, onClose = { choosingWhere = false })
     }
@@ -1127,6 +1239,7 @@ private fun IncomingScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit, o
                 Problem("Android is not letting the app read the location inside photos, so nothing is added until that is allowed.")
                 Button(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow location in photos") }
             }
+            if (refused) AccessSteps("Photos and videos", lookAgain)
             val others = found?.second ?: 0
             if (others > 0) {
                 Problem(
@@ -1134,21 +1247,24 @@ private fun IncomingScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit, o
                         " not on this phone as a photo or video of its own (it may be in the cloud, or a copy from a message), so it would reach the album without its place. Add it from the phone's Gallery, or download it to the phone first.",
                 )
             }
-            if (found != null && shown.isNotEmpty() && fresh.isEmpty()) Said("The album already has all of these.")
+            if (found != null && shown.isNotEmpty() && fresh.isEmpty()) Said("The album already has all of these. If one was taken out of the album since, tap it to add it again.")
         }
         if (found == null) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { Progress("Looking at what was shared…") }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 92.dp),
+                columns = GridCells.Adaptive(minSize = tileSize()),
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ScreenEdge, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                items(shown, key = { it.uri.toString() }) { entry ->
-                    Box(Modifier.photoTile()) {
-                        val sent = entry.key in queue.sent
-                        Thumbnail(entry.uri, Modifier.fillMaxSize(), description = (if (entry.video) "Video" else "Photo") + if (sent) ", already in the album" else "")
+                itemsIndexed(shown, key = { _, e -> e.uri.toString() }) { index, entry ->
+                    val sent = entry.key in queue.sent
+                    // Only one the album has is tapped for anything: to ask whether to add it again.
+                    val tap = if (sent) Modifier.clickable(onClickLabel = "add it again", role = Role.Button) { again = entry } else Modifier
+                    Box(Modifier.photoTile().then(tap)) {
+                        val says = "${if (entry.video) "Video" else "Photo"} ${index + 1} of ${shown.size}, ${dayText(dayOf(entry.takenMs))}, ${timeOf(entry.takenMs)}" + if (sent) ", already in the album" else ""
+                        Thumbnail(entry.uri, Modifier.fillMaxSize(), description = says)
                         if (sent) DimOverlay()
                         val mark = if (sent) "✓ In the album" else if (entry.video) "Video" else null
                         if (mark != null) TileMark(mark, Modifier.align(Alignment.BottomStart), good = sent)
@@ -1158,29 +1274,94 @@ private fun IncomingScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit, o
         }
         BottomPanel {
             WhereRow(Helpers.filingLine(filing, byDate = true)) { choosingWhere = true }
+            notice?.let { Problem(it) }
             Button(
                 modifier = Modifier.fillMaxWidth(),
-                enabled = fresh.isNotEmpty() && location,
                 onClick = {
-                    UploadQueue.get(context).add(fresh.map { queueItem(it, filing) })
-                    UploadWorker.kick(context)
-                    onQueued(filing)
+                    when {
+                        !location -> notice = "Allow location in photos first, with the button at the top."
+                        fresh.isEmpty() -> notice = "There is nothing new to add: the album already has these."
+                        else -> {
+                            UploadQueue.get(context).add(fresh.map { queueItem(it, filing) })
+                            UploadWorker.kick(context)
+                            onQueued(filing)
+                        }
+                    }
                 },
-            ) { Text(if (fresh.isEmpty()) "Nothing to add" else if (fresh.size == 1) "Add it to the album" else "Add ${fresh.size} to the album") }
+            ) { Text(if (fresh.size == 1) "Add it to the album" else if (fresh.size > 1) "Add ${fresh.size} to the album" else "Add to the album") }
         }
     }
 }
 
-/** Everything chosen, and how far each has got. Adding carries on with the app closed. */
+/**
+ * Everything chosen, and how far each has got: why what waits is waiting, and where what was added went. Adding
+ * carries on with the app closed. Anything not yet sent can be taken off the list, and so can what was not added.
+ */
 @Composable
-private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> Unit, onYouTube: (String) -> Unit) {
+private fun QueueScreen(
+    api: AlbumApi,
+    baseUrl: String,
+    onBack: () -> Unit,
+    onPickMore: () -> Unit,
+    onYouTube: (String) -> Unit,
+    onOpenTrip: (Show) -> Unit = {},
+    onUnassigned: () -> Unit = {},
+) {
     val context = LocalContext.current
     val queue by UploadQueue.get(context).state.collectAsState()
     val lines = queue.items
     val failed = lines.count { it.state == ItemState.FAILED }
+    val waiting = lines.count { it.state == ItemState.WAITING }
     val finished = lines.count { it.state == ItemState.SENT || it.state == ItemState.ALREADY || it.state == ItemState.LINKED }
     // The one whose "Open on the website" found no browser on this phone, to say so beside it.
     var notOpened by remember { mutableStateOf<String?>(null) }
+    // Asked before anything is taken off the list.
+    var stopping by remember { mutableStateOf(false) }
+    var clearingFailed by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<QueueItem?>(null) }
+
+    // The album is asked how each file it took has turned out: often while some are still being read, then now and then.
+    LaunchedEffect(api) {
+        while (true) {
+            try {
+                withContext(Dispatchers.IO) { UploadCheck.check(context, api) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // No answer just now: the lines stay as they are, and the next look may have one.
+            }
+            delay(if (UploadCheck.unsettled(UploadQueue.get(context).state.value)) 5_000L else 60_000L)
+        }
+    }
+    if (stopping) {
+        ConfirmDrop(
+            "Stop adding these?",
+            if (waiting == 1) "The one waiting will not be added to the album. It stays on this phone, and you can choose it again later."
+            else "The $waiting waiting will not be added to the album. They stay on this phone, and you can choose them again later.",
+            "Stop adding them",
+            onConfirm = { UploadQueue.get(context).dropWaiting() },
+            onDismiss = { stopping = false },
+        )
+    }
+    if (clearingFailed) {
+        ConfirmDrop(
+            "Clear the ones not added?",
+            "They are taken off this list. Nothing is deleted from this phone, and you can choose them again later.",
+            "Clear them",
+            onConfirm = { UploadQueue.get(context).dropFailed() },
+            onDismiss = { clearingFailed = false },
+        )
+    }
+    removing?.let { item ->
+        ConfirmDrop(
+            "Take this one off the list?",
+            if (item.state == ItemState.WAITING) "It will not be added to the album. It stays on this phone." else "Nothing is deleted from this phone.",
+            "Take it off",
+            onConfirm = { UploadQueue.get(context).drop(setOf(item.id)) },
+            onDismiss = { removing = null },
+            keep = "Keep it",
+        )
+    }
 
     Page("Waiting to be added", onBack) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1190,10 +1371,16 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
                 if (lines.any { it.state == ItemState.WAITING || it.state == ItemState.SENDING }) {
                     Hint("These keep going with the app closed, whenever the phone has a connection. The album then takes a moment to read each one.")
                 }
+                WaitingNote(queue) { UploadWorker.kick(context) }
+                WhereTheyWent(queue, onOpenTrip, onUnassigned)
                 WifiOnlySwitch()
                 Button(modifier = Modifier.fillMaxWidth(), onClick = onPickMore) { ButtonIcon(AlbumIcons.Add); Text("Choose more") }
                 if (failed > 0) {
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { UploadQueue.get(context).retryFailed(); UploadWorker.kick(context) }) { Text("Try the $failed again") }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { clearingFailed = true }) { Text("Clear the $failed not added") }
+                }
+                if (waiting > 0) {
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { stopping = true }) { Text(if (waiting == 1) "Stop adding the one waiting" else "Stop adding the $waiting waiting") }
                 }
                 if (finished > 0) {
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { UploadQueue.get(context).clearFinished() }) { Text("Clear the $finished that are done") }
@@ -1209,10 +1396,11 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.small).background(Pale)) { Thumbnail(Uri.parse(item.uri), Modifier.fillMaxSize()) }
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        val inAlbum = item.state == ItemState.SENT || item.state == ItemState.ALREADY
                         val (label, color) = when (item.state) {
                             ItemState.WAITING -> "Waiting" to MaterialTheme.colorScheme.onSurface
                             ItemState.SENDING -> "Adding…" to Navy
-                            ItemState.SENT -> "✓ In the album" to Good
+                            ItemState.SENT -> (if (item.settled) "✓ In the album" else "Sent: the album is reading it") to Good
                             ItemState.ALREADY -> "✓ Already in the album" to Good
                             ItemState.FAILED -> "Not added" to Rust
                             ItemState.TOO_BIG -> "Too big for the album" to Rust
@@ -1220,15 +1408,29 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
                         }
                         Text(label, color = color, style = MaterialTheme.typography.titleSmall)
                         Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Helpers.filingLine(Filing(item.tripTitle?.let { t -> Trip("", t, "", "") }, item.outingTitle?.let { t -> Outing("", t, "", "", "") }, item.collectionTitle?.let { t -> CollectionName("", t) }), byDate = false).takeIf { item.tripTitle != null || item.outingTitle != null || item.collectionTitle != null }?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        if (inAlbum && item.settled) {
+                            // Where the album put it, now that it has read it.
+                            Text(item.placedIn?.let { "On the trip $it" } ?: "Not on a trip yet", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            Helpers.filingLine(Filing(item.tripTitle?.let { t -> Trip("", t, "", "") }, item.outingTitle?.let { t -> Outing("", t, "", "", "") }, item.collectionTitle?.let { t -> CollectionName("", t) }), byDate = false).takeIf { item.tripTitle != null || item.outingTitle != null || item.collectionTitle != null }?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        }
                         item.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (notOpened == item.id) Text("This phone has no browser to open the album's website.", color = Rust, style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
                     }
                 }
                     val photoId = item.photoId
+                    val slug = item.placedSlug
                     if (item.state == ItemState.TOO_BIG) {
                         OutlinedButton(onClick = { onYouTube(item.id) }) { Text("Use YouTube") }
-                    } else if (photoId != null) {
+                    } else if ((item.state == ItemState.SENT || item.state == ItemState.ALREADY) && item.settled) {
+                        // Seen in the app itself, where it now is.
+                        if (slug != null) {
+                            OutlinedButton(onClick = { onOpenTrip(Show("trip", slug, item.placedIn ?: "Trip", "", 0, id = item.placedTripId ?: "")) }) { Text("See it on the trip") }
+                        } else {
+                            OutlinedButton(onClick = onUnassigned) { Text("See it, and put it on a trip") }
+                        }
+                    } else if (photoId != null && item.state != ItemState.FAILED) {
                         OutlinedButton(
                             onClick = {
                                 notOpened = try {
@@ -1239,6 +1441,9 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
                                 }
                             },
                         ) { Text("Open on the website") }
+                    }
+                    if (item.state == ItemState.WAITING || item.state == ItemState.FAILED || item.state == ItemState.TOO_BIG) {
+                        OutlinedButton(onClick = { removing = item }) { Text("Take it off the list") }
                     }
               }
             }
@@ -1638,7 +1843,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                 modifier = Modifier.weight(1f),
             )
             else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 92.dp),
+                columns = GridCells.Adaptive(minSize = tileSize()),
                 state = grid,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -1854,8 +2059,16 @@ internal fun AlbumPicture(api: AlbumApi, path: String, modifier: Modifier = Modi
     bitmap?.let { Image(it.asImageBitmap(), contentDescription = description, contentScale = scale, modifier = modifier) }
 }
 
+/**
+ * This phone's own pictures, small, as they were last drawn: scrolling back up a long camera roll draws them at once
+ * rather than grey while Android reads each one again.
+ */
+private val phoneThumbs = object : android.util.LruCache<String, Bitmap>(16 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+}
+
 private fun loadThumbnail(context: Context, uri: Uri): Bitmap? = try {
-    context.contentResolver.loadThumbnail(uri, Size(320, 320), null)
+    phoneThumbs.get(uri.toString()) ?: context.contentResolver.loadThumbnail(uri, Size(320, 320), null)?.also { phoneThumbs.put(uri.toString(), it) }
 } catch (e: Exception) {
     null
 }
@@ -1867,8 +2080,8 @@ private fun loadThumbnail(context: Context, uri: Uri): Bitmap? = try {
 @Composable
 private fun Thumbnail(uri: Uri, modifier: Modifier = Modifier, description: String? = null) {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(initialValue = null, uri) {
-        value = withContext(Dispatchers.IO) { loadThumbnail(context, uri) }
+    val bitmap by produceState<Bitmap?>(initialValue = phoneThumbs.get(uri.toString()), uri) {
+        value = phoneThumbs.get(uri.toString()) ?: withContext(Dispatchers.IO) { loadThumbnail(context, uri) }
     }
     val drawn = bitmap
     if (drawn != null) Image(drawn.asImageBitmap(), contentDescription = description, contentScale = ContentScale.Crop, modifier = modifier)
