@@ -76,8 +76,8 @@ import androidx.compose.foundation.layout.size
 
 /** Which of the album-wide pages is open. */
 enum class ExploreKind(val title: String) {
-    TIMELINE("Timeline"),
-    SEARCH("Find photos"),
+    TIMELINE("Photos"),
+    SEARCH("Find a photo"),
     FAVOURITES("Favorites"),
     UNASSIGNED("Photos without a trip"),
     ON_THIS_DAY("On this day"),
@@ -191,7 +191,7 @@ private fun <T> reading(what: String, ask: () -> T): T = try {
 }
 
 /** One page of an album-wide list. `from` is the `next` the page before gave; null for the first. */
-fun AlbumApi.explorePage(kind: ExploreKind, filter: BrowseFilter, newestFirst: Boolean, family: Boolean, from: String?): ItemPage = reading(kind.title.lowercase(Locale.US)) {
+fun AlbumApi.explorePage(kind: ExploreKind, filter: BrowseFilter, newestFirst: Boolean, family: Boolean, from: String?): ItemPage = reading("photos") {
     when (kind) {
         ExploreKind.TIMELINE -> AlbumJson.items(getJson("/api/v1/album/timeline?" + Exploring.query(filter, "order" to (if (newestFirst) "newest" else "oldest"), "from" to from)))
         ExploreKind.UNASSIGNED -> AlbumJson.items(getJson("/api/v1/album/unassigned?" + Exploring.query(filter, "cursor" to from)))

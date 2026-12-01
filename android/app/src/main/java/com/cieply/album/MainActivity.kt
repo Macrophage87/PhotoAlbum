@@ -137,6 +137,9 @@ private sealed interface Screen {
     /** The phones signed in to the app as this member, to sign one out. */
     data object Phones : Screen
 
+    /** Plain answers, who looks after the album, and the album's guide (Help.kt). */
+    data object Help : Screen
+
     /** Trying one file, for whoever is checking the app (Testing.kt): one step back from Settings. */
     data object Testing : Screen
 
@@ -388,6 +391,8 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         return
     }
     val api = remember(current) { AlbumApi(current.baseUrl, current.token) }
+    // Who looks after the album, for any screen to name (Help.kt).
+    LaunchedEffect(member) { member?.admin?.let { AlbumAdmin.who.value = it } }
     // Something shared from another app opens straight onto adding it, once signed in.
     LaunchedEffect(shared) {
         if (shared.isNotEmpty()) {
@@ -423,6 +428,10 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         is Screen.Item -> {
             BackHandler { screen = Screen.Testing }
             ItemScreen(api, current.baseUrl, member, at, onBack = { screen = Screen.Testing })
+        }
+        Screen.Help -> {
+            BackHandler { screen = hub }
+            HelpScreen(api, current.baseUrl, onBack = { screen = hub })
         }
         Screen.Testing -> {
             BackHandler { screen = Screen.More }
@@ -513,6 +522,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
                 onOutings = { screen = Screen.Outings },
                 onSlideshow = { screen = Screen.Shows },
                 onSettings = { screen = Screen.More },
+                onHelp = { screen = Screen.Help },
                 frame = { TabFrame(Tab.MORE, go, it) },
             )
         }
@@ -851,13 +861,16 @@ internal fun MenuScreen(
     onOutings: () -> Unit,
     onSlideshow: () -> Unit,
     onSettings: () -> Unit,
+    onHelp: () -> Unit = {},
     frame: @Composable (@Composable () -> Unit) -> Unit,
 ) {
     frame {
       Page("More", onBack = null) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = ScreenEdge, end = ScreenEdge, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // First, for whoever is stuck: plain answers, and who to ask.
+            Line("Help", "How to find, add and show photos, and who to ask.", icon = AlbumIcons.Info, onClick = onHelp)
             SectionTitle("Look through the album", Modifier.padding(bottom = 4.dp))
-            Line("Find photos", "Look for a place, a food, a year or somebody's name.", icon = AlbumIcons.Search) { onExplore(ExploreKind.SEARCH) }
+            Line("Find a photo", "Look for a place, a food, a year or somebody's name.", icon = AlbumIcons.Search) { onExplore(ExploreKind.SEARCH) }
             Line("Favorites", "Photos you or the family marked with a heart.", icon = AlbumIcons.Heart) { onExplore(ExploreKind.FAVOURITES) }
             Line("On this day", "Photos taken on this day in earlier years.", icon = AlbumIcons.Today) { onExplore(ExploreKind.ON_THIS_DAY) }
             Line("People and pets", "Everybody named on the album's photos.", icon = AlbumIcons.People, onClick = onPeople)
@@ -869,7 +882,7 @@ internal fun MenuScreen(
             if (waiting != null) Line("Waiting to be added", waiting, icon = AlbumIcons.Upload, onClick = onQueue)
 
             SectionTitle("More to do", Modifier.padding(top = 10.dp, bottom = 4.dp))
-            Line("Show a slideshow on a TV", "Pictures on the television, with this phone as the remote control.", icon = AlbumIcons.Tv, onClick = onSlideshow)
+            Line("Show on TV", "A trip's photos on the television, with this phone as the remote control.", icon = AlbumIcons.Tv, onClick = onSlideshow)
             Line("Record a route", "A walk, a ride or a drive, then add it to a trip.", icon = AlbumIcons.Walk, onClick = onRecord)
             OutingsButton(onOutings)
 
@@ -1394,7 +1407,7 @@ internal fun ShowsScreen(api: AlbumApi, onBack: () -> Unit, onChoose: (Show) -> 
         }
     }
     val list = shows
-    Page("Slideshow on a TV", onBack) {
+    Page("Show on TV", onBack) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
