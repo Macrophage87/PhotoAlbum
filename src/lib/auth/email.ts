@@ -1,5 +1,6 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { env } from "@/lib/env";
+import { formatSignInCode } from "./sign-in-code";
 
 /**
  * `html` may be left out for a plain-text message; `replyTo` is where a reply goes instead of SMTP_FROM; `headers`
@@ -35,12 +36,23 @@ export async function sendMail(mail: Mail): Promise<void> {
   await t.sendMail({ from: env().SMTP_FROM, ...mail });
 }
 
-export function magicLinkEmail(to: string, link: string): Mail {
+/**
+ * The sign-in email: the link, and (when the request came from a browser) the short code for typing on the screen
+ * that asked. The code is for the case where the email is read on a different device from the one being signed in.
+ */
+export function magicLinkEmail(to: string, link: string, code?: string): Mail {
+  const shown = code ? formatSignInCode(code) : "";
+  const codeText = code
+    ? `\n\nOr type this code on the screen where you asked for this email:\n\n${shown}\n\nUse the code if you are reading this on a different phone or computer from the one you want to look at the album on.`
+    : `\n\nOpen it on the phone or computer you want to look at the album on.`;
+  const codeHtml = code
+    ? `<p>Or type this code on the screen where you asked for this email:</p><p style="font-size:28px;font-weight:bold;letter-spacing:4px">${shown}</p><p>Use the code if you are reading this on a different phone or computer from the one you want to look at the album on.</p>`
+    : `<p>Open it on the phone or computer you want to look at the album on.</p>`;
   return {
     to,
-    subject: "Your sign-in link",
-    text: `Sign in to the family album:\n\n${link}\n\nOpen the link and press Sign in. It works once and expires in 15 minutes.`,
-    html: `<p>Sign in to the family album:</p><p><a href="${link}">${link}</a></p><p>Open the link and press <b>Sign in</b>. It works once and expires in 15 minutes.</p>`,
+    subject: code ? `Your sign-in code is ${shown}` : "Your sign-in link",
+    text: `Sign in to the family album:\n\n${link}\n\nOpen the link and press Sign in.${codeText}\n\nThe link and the code work once and stop working after 15 minutes.\n\nIf you did not ask to sign in, you can ignore this email.`,
+    html: `<p>Sign in to the family album:</p><p><a href="${link}" style="font-size:18px">Open the album and sign in</a></p><p>Open the link and press <b>Sign in</b>.</p>${codeHtml}<p>The link and the code work once and stop working after 15 minutes.</p><p>If you did not ask to sign in, you can ignore this email.</p>`,
   };
 }
 

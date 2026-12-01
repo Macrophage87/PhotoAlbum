@@ -10,18 +10,18 @@ export default async function InvitePage({ params }: PageProps<"/invite/[token]"
   const invite = await findInviteByToken(token, { db });
 
   return (
-    <div className="flex-1 flex items-center justify-center p-6">
+    <main id="main" tabIndex={-1} className="flex-1 flex items-center justify-center p-6 focus:outline-none">
       <Card className="w-full max-w-md p-8 space-y-6">
         {invite ? (
           <>
             <div>
               <h1 className="font-display text-2xl font-semibold">You&apos;re invited</h1>
               <p className="text-muted mt-1">
-                This invitation is for <span className="font-medium text-text">{invite.email}</span>. Confirm it below and we&apos;ll email you a
-                sign-in link.
+                This invitation is for <span className="font-medium text-text">{invite.email}</span>. Press the button below and we&apos;ll email you a
+                sign-in link and a code.
               </p>
             </div>
-            <SignInForm prefillEmail={invite.email} />
+            <SignInForm prefillEmail={invite.email} lockEmail />
           </>
         ) : (
           <div>
@@ -30,6 +30,6 @@ export default async function InvitePage({ params }: PageProps<"/invite/[token]"
           </div>
         )}
       </Card>
-    </div>
+    </main>
   );
 }

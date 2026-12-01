@@ -14,14 +14,14 @@ export default async function SignInPage({ searchParams }: PageProps<"/auth/sign
   if (viewer.kind === "user") redirect(next ?? "/");
 
   return (
-    <div className="flex-1 flex items-center justify-center p-6">
+    <main id="main" tabIndex={-1} className="flex-1 flex items-center justify-center p-6 focus:outline-none">
       <Card className="w-full max-w-md p-8 space-y-6">
         <div>
           <h1 className="font-display text-2xl font-semibold">Family Album</h1>
           <p className="text-muted mt-1">Sign in with your email. No password needed.</p>
         </div>
         {error && (
-          <p className="text-sm rounded-theme bg-amber-50 text-amber-900 border border-amber-200 p-3">
+          <p role="alert" className="text-sm rounded-theme bg-amber-50 text-amber-900 border border-amber-200 p-3">
             {error === "expired" && "That link has expired. Request a new one below."}
             {error === "used" && "That link was already used. Request a new one below."}
             {error === "invalid" && "That link isn't valid. Request a new one below."}
@@ -29,6 +29,6 @@ export default async function SignInPage({ searchParams }: PageProps<"/auth/sign
         )}
         <SignInForm next={next} />
       </Card>
-    </div>
+    </main>
   );
 }

@@ -275,9 +275,15 @@ model MagicLinkToken {
   expiresAt DateTime
   usedAt    DateTime?
   createdAt DateTime  @default(now())
+  /// The short code in the same email, for typing on the device that asked (src/lib/auth/sign-in-code.ts). Only a
+  /// hash is kept, salted with the asking browser's request id, which is itself kept only as a hash.
+  requestHash  String?
+  codeHash     String?
+  codeAttempts Int      @default(0)
 
   @@index([email])
   @@index([expiresAt])
+  @@index([requestHash])
 }
 
 model Session {

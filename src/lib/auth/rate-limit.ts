@@ -86,6 +86,16 @@ export function allowSignInRequest(client: string | null, limits: SignInLimits =
   return limits.perClient.allow(client) && limits.perNetwork.allow(clientNetwork(client));
 }
 
+/**
+ * Typing the sign-in code: per client (or the shared bucket), 30 tries every 10 minutes. Each code also allows only
+ * a few wrong tries of its own (src/lib/auth/sign-in-code.ts); this stops one client cycling through many requests.
+ */
+export const signInCodePerClient = new RateLimiter(30, 10 * 60 * 1000);
+
+export function allowSignInCode(client: string | null, limiter: RateLimiter = signInCodePerClient): boolean {
+  return limiter.allow(client ? clientNetwork(client) : "unknown");
+}
+
 let mailCeiling: RateLimiter | undefined;
 /**
  * Every repeat sign-in email the album sends, together, per hour: a guard for the mail provider's quota. Charged when
