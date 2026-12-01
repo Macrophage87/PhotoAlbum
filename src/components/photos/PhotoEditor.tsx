@@ -108,12 +108,17 @@ export function PhotoEditor({ photoId, src, initial, onDone }: { photoId: string
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" onClick={() => set("rotate", (((rotate + 270) % 360) as 0 | 90 | 180 | 270))}>Turn left</Button>
         <Button size="sm" variant="secondary" onClick={() => set("rotate", (((rotate + 90) % 360) as 0 | 90 | 180 | 270))}>Turn right</Button>
-        <Button size="sm" variant={edits.flip ? "primary" : "secondary"} onClick={() => set("flip", !edits.flip)}>Mirror</Button>
+        <Button size="sm" variant={edits.flip ? "primary" : "secondary"} aria-pressed={Boolean(edits.flip)} onClick={() => set("flip", !edits.flip)}>Mirror</Button>
         <Button size="sm" variant={cropping ? "primary" : "secondary"} onClick={() => setCropping((c) => !c)}>{cropping ? "Done cropping" : "Crop"}</Button>
         {(crop.w < 1 || crop.h < 1) && <Button size="sm" variant="ghost" onClick={() => setCrop(FULL)}>Whole picture</Button>}
-        <Button size="sm" variant={edits.auto ? "primary" : "secondary"} onClick={() => set("auto", !edits.auto)}>Auto levels</Button>
-        <Button size="sm" variant={edits.sharpen ? "primary" : "secondary"} onClick={() => set("sharpen", !edits.sharpen)}>Sharpen</Button>
+        {/* Crops in one press, for anybody for whom dragging small corners is fiddly or impossible. */}
+        {cropping && CROP_PRESETS.map((p) => (
+          <Button key={p.label} size="sm" variant="secondary" onClick={() => setCrop(p.crop)}>{p.label}</Button>
+        ))}
+        <Button size="sm" variant={edits.auto ? "primary" : "secondary"} aria-pressed={Boolean(edits.auto)} onClick={() => set("auto", !edits.auto)}>Auto levels</Button>
+        <Button size="sm" variant={edits.sharpen ? "primary" : "secondary"} aria-pressed={Boolean(edits.sharpen)} onClick={() => set("sharpen", !edits.sharpen)}>Sharpen</Button>
       </div>
+      {cropping && <p className="text-sm text-muted">Drag the frame or its corners, or choose a corner or the frame with the Tab key and move it with the arrow keys (hold Shift for bigger steps).</p>}
       {(edits.auto && !levels) || edits.sharpen ? (
         <p className="text-xs text-muted">
           {edits.sharpen ? "Sharpening is applied when you save; it is too fine to show at this size. " : ""}
@@ -175,29 +180,44 @@ function Slider({ label, value, min, max, step, neutral, onChange }: { label: st
   );
 }
 
-/** Drag inside to move the frame, drag a corner to resize it. Values are fractions, so they survive any re-render. */
+type Handle = "move" | "nw" | "ne" | "sw" | "se";
+
+/** Ready-made crops: trimming the edges is most of what anybody crops a family photo for. */
+const CROP_PRESETS: { label: string; crop: Crop }[] = [
+  { label: "Trim the edges a little", crop: { x: 0.05, y: 0.05, w: 0.9, h: 0.9 } },
+  { label: "Trim the edges more", crop: { x: 0.12, y: 0.12, w: 0.76, h: 0.76 } },
+];
+
+/**
+ * The frame after moving it, or one of its corners, by a fraction of the picture: the same arithmetic for a drag and
+ * for the arrow keys. The frame never leaves the picture and never gets smaller than a twentieth of it.
+ */
+export function nudgeCrop(s: Crop, kind: Handle, dx: number, dy: number): Crop {
+  if (kind === "move") return { ...s, x: clamp01(Math.min(s.x + dx, 1 - s.w)), y: clamp01(Math.min(s.y + dy, 1 - s.h)) };
+  const left = kind === "nw" || kind === "sw";
+  const top = kind === "nw" || kind === "ne";
+  const x = left ? clamp01(Math.min(s.x + dx, s.x + s.w - 0.05)) : s.x;
+  const y = top ? clamp01(Math.min(s.y + dy, s.y + s.h - 0.05)) : s.y;
+  const w = left ? s.x + s.w - x : Math.max(0.05, Math.min(1 - s.x, s.w + dx));
+  const h = top ? s.y + s.h - y : Math.max(0.05, Math.min(1 - s.y, s.h + dy));
+  return { x, y, w, h };
+}
+
+const HANDLE_NAME: Record<Handle, string> = { move: "Crop frame", nw: "Top left corner of the crop", ne: "Top right corner of the crop", sw: "Bottom left corner of the crop", se: "Bottom right corner of the crop" };
+
+/**
+ * Drag inside to move the frame, drag a corner to resize it; or Tab to the frame or a corner and use the arrow keys.
+ * Values are fractions, so they survive any re-render. The corners are 44px on a touch screen.
+ */
 function CropOverlay({ crop, onChange }: { crop: Crop; onChange: (c: Crop) => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ kind: "move" | "nw" | "ne" | "sw" | "se"; x: number; y: number; start: Crop } | null>(null);
+  const drag = useRef<{ kind: Handle; x: number; y: number; start: Crop } | null>(null);
 
   useEffect(() => {
     const move = (e: PointerEvent) => {
       const d = drag.current, box = ref.current?.getBoundingClientRect();
       if (!d || !box) return;
-      const dx = (e.clientX - d.x) / box.width;
-      const dy = (e.clientY - d.y) / box.height;
-      const s = d.start;
-      if (d.kind === "move") {
-        onChange({ ...s, x: clamp01(Math.min(s.x + dx, 1 - s.w)), y: clamp01(Math.min(s.y + dy, 1 - s.h)) });
-        return;
-      }
-      const left = d.kind === "nw" || d.kind === "sw";
-      const top = d.kind === "nw" || d.kind === "ne";
-      const x = left ? clamp01(Math.min(s.x + dx, s.x + s.w - 0.05)) : s.x;
-      const y = top ? clamp01(Math.min(s.y + dy, s.y + s.h - 0.05)) : s.y;
-      const w = left ? s.x + s.w - x : Math.max(0.05, Math.min(1 - s.x, s.w + dx));
-      const h = top ? s.y + s.h - y : Math.max(0.05, Math.min(1 - s.y, s.h + dy));
-      onChange({ x, y, w, h });
+      onChange(nudgeCrop(d.start, d.kind, (e.clientX - d.x) / box.width, (e.clientY - d.y) / box.height));
     };
     const up = () => { drag.current = null; };
     window.addEventListener("pointermove", move);
@@ -211,12 +231,24 @@ function CropOverlay({ crop, onChange }: { crop: Crop; onChange: (c: Crop) => vo
     (e: React.PointerEvent<HTMLElement>) => {
       e.preventDefault();
       e.stopPropagation();
-      const kind = (e.currentTarget.dataset.handle ?? "move") as "move" | "nw" | "ne" | "sw" | "se";
+      const kind = (e.currentTarget.dataset.handle ?? "move") as Handle;
       drag.current = { kind, x: e.clientX, y: e.clientY, start: crop };
     },
     [crop],
   );
-  const handle = "absolute w-4 h-4 bg-white border border-black/40 rounded-sm touch-none";
+  // The arrow keys, on whichever of the frame and its corners has the keyboard.
+  const key = (e: React.KeyboardEvent<HTMLElement>) => {
+    const step = e.shiftKey ? 0.1 : 0.02;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onChange(nudgeCrop(crop, (e.currentTarget.dataset.handle ?? "move") as Handle, d[0], d[1]));
+  };
+  const handle = "absolute w-4 h-4 pointer-coarse:w-11 pointer-coarse:h-11 bg-white border border-black/40 rounded-sm touch-none focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring";
+  const corner = (h: Exclude<Handle, "move">, place: string, cursor: string) => (
+    <button type="button" aria-label={`${HANDLE_NAME[h]}: arrow keys move it`} className={`${handle} ${place} ${cursor}`} data-handle={h} onPointerDown={begin} onKeyDown={key} />
+  );
 
   return (
     <div ref={ref} className="absolute inset-0" data-testid="crop-overlay">
@@ -227,10 +259,14 @@ function CropOverlay({ crop, onChange }: { crop: Crop; onChange: (c: Crop) => vo
         data-handle="move"
         onPointerDown={begin}
       >
-        <span className={`${handle} -left-2 -top-2 cursor-nwse-resize`} data-handle="nw" onPointerDown={begin} />
-        <span className={`${handle} -right-2 -top-2 cursor-nesw-resize`} data-handle="ne" onPointerDown={begin} />
-        <span className={`${handle} -left-2 -bottom-2 cursor-nesw-resize`} data-handle="sw" onPointerDown={begin} />
-        <span className={`${handle} -right-2 -bottom-2 cursor-nwse-resize`} data-handle="se" onPointerDown={begin} />
+        {/* The frame's own handle for the keyboard (and a thumb), in its middle. */}
+        <button type="button" aria-label={`${HANDLE_NAME.move}: arrow keys move it`} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 inline-flex h-8 min-w-8 pointer-coarse:h-11 pointer-coarse:min-w-11 items-center justify-center rounded-full bg-black/60 px-2 text-sm text-white touch-none cursor-move focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring" data-handle="move" onPointerDown={begin} onKeyDown={key}>
+          Move
+        </button>
+        {corner("nw", "left-0 top-0 -translate-x-1/2 -translate-y-1/2", "cursor-nwse-resize")}
+        {corner("ne", "right-0 top-0 translate-x-1/2 -translate-y-1/2", "cursor-nesw-resize")}
+        {corner("sw", "left-0 bottom-0 -translate-x-1/2 translate-y-1/2", "cursor-nesw-resize")}
+        {corner("se", "right-0 bottom-0 translate-x-1/2 translate-y-1/2", "cursor-nwse-resize")}
       </div>
     </div>
   );

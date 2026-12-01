@@ -1955,7 +1955,7 @@ test("a panorama is recognized, kept long, and shown as a panorama rather than a
   await expect(dialog).toBeVisible();
   // The drag really did look around, rather than being swallowed.
   expect(await view.evaluate((el) => el.scrollLeft)).not.toBe(scrolledFrom);
-  const counter = dialog.getByText(/^\d+ \/ \d+$/);
+  const counter = dialog.getByTestId("lightbox-counter");
   const before = await counter.textContent();
   await view.focus();
   await page.keyboard.press("ArrowRight");
