@@ -62,7 +62,7 @@ describe("photographs on the wrong trip", () => {
 
   it("moves the day, its activity and its route in one step, and Undo puts it all back", async () => {
     const lines = await previewMismatchMove(user(), "scotland", "day:2025-08-03", italy);
-    expect(lines[0]).toBe("Move 3 photos and 1 route and 1 activity to Italy 2025?");
+    expect(lines[0]).toBe("Move 3 photos, 1 activity and 1 route to Italy 2025?");
     const r = await moveMismatch(user(), "scotland", "day:2025-08-03", italy);
     expect(r).toMatchObject({ moved: 3, activities: 1, routes: 1, notes: [], to: { slug: "italy" } });
     expect(await db.photo.count({ where: { id: { in: wrong }, tripId: italy } })).toBe(3);

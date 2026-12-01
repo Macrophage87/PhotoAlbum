@@ -92,7 +92,13 @@ export async function previewMismatchMove(user: Editor, slug: string, key: strin
   const source = await editableTrip(user, slug);
   const target = await targetOf(source, targetId);
   const p = await plan(user, source, key, target);
-  const lines = [`Move ${describeWhat({ items: p.going.length, routes: p.trackIds.length }) || "nothing"}${p.activityIds.length ? ` and ${p.activityIds.length === 1 ? "1 activity" : `${p.activityIds.length} activities`}` : ""} to ${target ? target.title : "photos without a trip"}?`];
+  const parts = [
+    ...(p.going.length ? [describeWhat({ items: p.going.length, routes: 0 })] : []),
+    ...(p.activityIds.length ? [p.activityIds.length === 1 ? "1 activity" : `${p.activityIds.length} activities`] : []),
+    ...(p.trackIds.length ? [describeWhat({ items: 0, routes: p.trackIds.length })] : []),
+  ];
+  const what = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : (parts[0] ?? "nothing");
+  const lines = [`Move ${what} to ${target ? target.title : "photos without a trip"}?`];
   lines.push(...leftBehind(p, target));
   if (target && p.going.length) lines.push(...(await wideningOntoTrip(p.going.map((g) => g.id), target.id)));
   return lines;
