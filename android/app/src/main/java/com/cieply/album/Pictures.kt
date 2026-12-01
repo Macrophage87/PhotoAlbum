@@ -68,11 +68,11 @@ object Pictures {
  * bigger copies (one photo looked at on its own) have a budget of their own, so that looking at a few photos does not
  * push a whole grid of small ones out. Between visits, what was fetched is kept by AlbumApi in the app's cache.
  */
-private val pictures = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
+internal val pictures = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
 }
 
-private val largePictures = object : android.util.LruCache<String, Bitmap>(48 * 1024 * 1024) {
+internal val largePictures = object : android.util.LruCache<String, Bitmap>(48 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
 }
 
