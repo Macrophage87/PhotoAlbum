@@ -121,7 +121,23 @@ describe("writing a visit down", () => {
   beforeEach(async () => {
     await resetTestDb();
     me = (await db.user.create({ data: { email: "me@example.com", role: "ADMIN" } })).id;
-    tripId = (await db.trip.create({ data: { slug: "acadia", title: "Acadia", startDate: new Date("2025-08-10"), endDate: new Date("2025-08-16"), createdById: me, visibility: "LINK", shareToken: "secret-trip-token" } })).id;
+    tripId = (await db.trip.create({ data: { slug: "acadia", title: "Acadia", startDate: new Date("2025-08-10"), endDate: new Date("2025-08-16"), createdById: me, visibility: "PUBLIC", shareToken: "secret-trip-token" } })).id;
+  });
+
+  it("never writes down a passer-by on a page they could not open, and does not take a new browser name for a new visitor", async () => {
+    const hidden = await db.trip.create({ data: { slug: "christmas", title: "Christmas", startDate: new Date("2025-12-24"), endDate: new Date("2025-12-26"), createdById: me } });
+    const linked = await db.trip.create({ data: { slug: "reunion", title: "Reunion", startDate: new Date("2025-07-01"), endDate: new Date("2025-07-02"), createdById: me, visibility: "LINK", shareToken: "reunion-token" } });
+    const photo = await db.photo.create({ data: { tripId, uploaderId: me, originalName: "a.jpg", mimeType: "image/jpeg", storageKey: "k", originalPath: "k/o.jpg", sizeBytes: 1, status: "READY" } });
+    expect(await recordVisit(note("/trips/christmas"))).toMatchObject({ recorded: false, why: "not theirs to open" });
+    expect(await recordVisit(note("/trips/reunion"))).toMatchObject({ recorded: false, why: "not theirs to open" });
+    expect(await recordVisit(note(`/photos/${photo.id}`))).toMatchObject({ recorded: false, why: "not theirs to open" });
+    // With the link's cookie, or signed in, it is theirs to open.
+    expect(await recordVisit(note("/trips/reunion", { shareKeys: new Set([`trip_${linked.id}`]) }))).toMatchObject({ recorded: true, kind: "SHARE" });
+    expect(await recordVisit(note("/trips/christmas", { userId: me }))).toMatchObject({ recorded: true, kind: "MEMBER" });
+    expect(await db.visit.count({ where: { tripId: hidden.id, kind: "PUBLIC" } })).toBe(0);
+    // A passer-by who changes what their browser says is still the same one visitor.
+    expect(await recordVisit(note("/trips/acadia"))).toMatchObject({ recorded: true });
+    expect(await recordVisit(note("/trips/acadia", { headers: headers({ "user-agent": "Something else/2.0" }) }))).toMatchObject({ recorded: false, why: "already counted" });
   });
 
   it("tells a member, a secret link and a passer-by apart", async () => {
@@ -205,14 +221,14 @@ describe("what the Admin page is told", () => {
   });
 
   it("leaves out what happened before the window", async () => {
-    await recordVisit(note("/trips/acadia"));
+    await recordVisit(note("/trips/acadia", { userId: me }));
     await db.visit.updateMany({ data: { at: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000) } });
     expect((await visitorStats(30)).totals.visits).toBe(0);
     expect((await visitorStats(90)).totals.visits).toBe(1);
   });
 
   it("counts the days in a server zone under any name, never failing the page (#144)", async () => {
-    await recordVisit(note("/trips/acadia"));
+    await recordVisit(note("/trips/acadia", { userId: me }));
     const was = process.env.TZ;
     try {
       // A legacy name (which a Postgres without the legacy links rejects), and one nothing knows.
