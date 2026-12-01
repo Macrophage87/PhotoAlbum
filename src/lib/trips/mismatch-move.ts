@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
-import { canEditContainer, canEditMedia, type Editor } from "@/lib/auth/ownership";
+import { canEditContainer, type Editor } from "@/lib/auth/ownership";
 import { refileByClock } from "@/lib/activities/reassign";
 import { requestGeotag } from "@/lib/photos/apply-date";
 import { rejudgeFromAction } from "@/lib/annotation/rejudge-notice";
@@ -9,7 +9,6 @@ import { wideningOntoTrip } from "@/lib/arrange/preview";
 import { ArrangeError } from "@/lib/arrange/common";
 import { editableTrip, type EditableTrip } from "@/lib/arrange/trip";
 import { localDayInZone, photoDay } from "@/lib/time/local-day";
-import { guessMayFileOn } from "@/lib/photos/assign";
 import { describeWhat, shiftDay } from "./mismatch";
 
 /**
@@ -18,10 +17,11 @@ import { describeWhat, shiftDay } from "./mismatch";
  *
  * Who may: whoever arranges the trip it is on (whoever made it, or an admin), as they may already take anything off
  * it. What moves with it:
- *  - the photographs and clips of that day (or of that activity). A member's own always go. Somebody else's go too
- *    when they are going to no trip, or to a trip only the family sees; onto a trip shown outside the family they stay
- *    where they are, since showing somebody's photographs to the world is the uploader's choice (the rule the album's
- *    own filing keeps to; see `guessMayFileOn`), and the answer says how many stayed and why;
+ *  - the photographs and clips of that day (or of that activity). A member's own always go, wherever to: the
+ *    question before the move says who will be able to see them there, and it is their choice. Somebody else's go
+ *    only where they would be seen no more widely than they are now (`othersMayGo`): the owner's rule is that a trip's
+ *    setting may get more restrictive, not less. Otherwise they stay, and the answer says how many and why. Admins
+ *    keep to the same rule for other people's photographs;
  *  - the activities that started that day, with all their photographs and their routes, and routes recorded that day,
  *    when the member may arrange the other trip as well. Otherwise they stay, the photographs leave them, and the
  *    answer says so. An activity cannot be on no trip, so moving to no trip leaves them too.
@@ -72,9 +72,9 @@ async function targetOf(source: EditableTrip, targetId: string | null): Promise<
 async function plan(user: Editor, source: EditableTrip, key: string, target: Target) {
   const c = await contents(source, key);
   const photos = await db.photo.findMany({ where: { id: { in: c.photoIds } }, select: { id: true, uploaderId: true, activityId: true, activitySetById: true } });
-  // Somebody else's photographs go only where nobody outside the family would see them because of it.
-  const othersMayGo = !target || guessMayFileOn(target);
-  const going = photos.filter((p) => canEditMedia(user, p) || othersMayGo);
+  const othersMayGo = othersMayGoTo(source, target);
+  // "Their own" means uploaded by them: an admin may change anybody's, but not choose to show it more widely.
+  const going = photos.filter((p) => p.uploaderId === user.id || othersMayGo);
   const carry = Boolean(target && canEditContainer(user, target));
   return {
     going,
@@ -104,10 +104,28 @@ export async function previewMismatchMove(user: Editor, slug: string, key: strin
   return lines;
 }
 
+const WIDTH = { PRIVATE: 0, LINK: 1, PUBLIC: 2 } as const;
+
+/**
+ * Whether somebody else's photographs may be moved from `source` to `target`: only to somewhere seen no more widely.
+ * No trip is the narrowest of all (on no trip a photograph is members-only, but for a public collection it is in,
+ * which the move does not change; see visibleMediaWhere), then a members-only trip, then a link-shared one, then a
+ * public one. A public trip's photographs may go to another public trip (the same everyone) or to a link-shared one;
+ * a link-shared trip's never to a different link-shared trip, whose link goes to different people.
+ */
+export function othersMayGoTo(source: { id: string; visibility: keyof typeof WIDTH }, target: { id: string; visibility: keyof typeof WIDTH } | null): boolean {
+  if (!target || target.visibility === "PRIVATE") return true;
+  const from = WIDTH[source.visibility], to = WIDTH[target.visibility];
+  if (to < from) return true;
+  return to === from && target.visibility === "PUBLIC";
+}
+
 function leftBehind(p: { staying: number; activitiesLeft: number; routesLeft: number }, target: Target): string[] {
   const out: string[] = [];
   const it = (n: number) => (n === 1 ? "it" : "them");
-  if (p.staying) out.push(`${p.staying === 1 ? "1 photo was" : `${p.staying} photos were`} added by somebody else, and ${target?.title ?? "that trip"} can be seen outside the family, so ${p.staying === 1 ? "it stays" : "they stay"} here. Whoever added ${it(p.staying)}, or an admin, can move ${it(p.staying)}.`);
+  // Only ever to a trip shared outside the family: anywhere narrower takes everybody's.
+  const wider = target?.visibility === "PUBLIC" ? "anyone on the internet" : `anyone holding the link to ${target?.title ?? "that trip"}`;
+  if (p.staying) out.push(`${p.staying === 1 ? "1 photo was" : `${p.staying} photos were`} added by somebody else, and on ${target?.title ?? "that trip"} ${p.staying === 1 ? "it" : "they"} could be seen by ${wider}, so ${p.staying === 1 ? "it stays" : "they stay"} here. Only whoever added ${it(p.staying)} can choose to show ${it(p.staying)} more widely.`);
   if (p.activitiesLeft || p.routesLeft) {
     const what = [...(p.activitiesLeft ? [p.activitiesLeft === 1 ? "1 activity" : `${p.activitiesLeft} activities`] : []), ...(p.routesLeft ? [p.routesLeft === 1 ? "1 route" : `${p.routesLeft} routes`] : [])].join(" and ");
     const n = p.activitiesLeft + p.routesLeft;
