@@ -26,6 +26,7 @@ import { activitiesForViewer, placesForViewer } from "@/lib/privacy/places";
 import { tripSlides } from "@/lib/photos/slideshow";
 import { addPrivatePlace } from "@/lib/privacy/manage";
 import { GET as tripDownload } from "@/app/api/trips/[slug]/download/route";
+import { generateMetadata as activityLinkPreview } from "@/app/share/a/[token]/page";
 
 const ctx = <T extends Record<string, string>>(p: T) => ({ params: Promise.resolve(p) });
 const req = (path: string) => new Request(`https://album.example${path}`);
@@ -143,6 +144,15 @@ describe("what a visitor to a public trip is sent", () => {
     expect(mine.track!.stats).toMatchObject({ avgHr: 151, calories: 666 });
     const photos = await db.photo.findMany({ where: { id: atHome } });
     expect((await placesForViewer(photos, false))[0]).toMatchObject({ lat: null, lng: null, placeName: null });
+  });
+
+  it("a link's preview card: no health figures and no coordinates", async () => {
+    const meta = await activityLinkPreview({ params: Promise.resolve({ token: "ride-token" }) } as never);
+    const text = JSON.stringify(meta);
+    expect(meta.title).toBe("Morning ride");
+    expect(text).not.toMatch(/bpm|heart|kcal|\b151\b|\b666\b/i);
+    expect(text).not.toContain("44.3");
+    expect(text).not.toContain("12 Elm Street");
   });
 
   it("downloads: a visitor is given no zip of the trip at all", async () => {
