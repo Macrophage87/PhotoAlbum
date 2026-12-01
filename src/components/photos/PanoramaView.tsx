@@ -40,12 +40,20 @@ export function PanoramaView({ src, alt, wrap = false, axis = "horizontal", clas
     if (!el || !wrap) return;
     // Two copies end to end: stepping back by one copy's length whenever the scroll passes it keeps the picture
     // where it appears to be while leaving somewhere to carry on to.
+    // The window is kept within one copy's length starting at `low`, chosen so that both ends of that range leave
+    // the whole of the window on the picture whatever the size of the box: in a tall viewer a copy is barely wider
+    // than the screen, and fixed quarter marks put the start at the far end with nowhere left to drag.
     const span = (horizontal ? el.scrollWidth : el.scrollHeight) / 2;
+    const seen = horizontal ? el.clientWidth : el.clientHeight;
+    if (seen >= span) return; // wider than one copy: there is no seam to hide, so it simply scrolls
+    const low = (span - seen) / 2;
     const at = horizontal ? el.scrollLeft : el.scrollTop;
-    const wrapped = at >= span * 1.5 ? at - span : at <= span * 0.5 ? at + span : null;
+    const wrapped = at < low ? at + span : at >= low + span ? at - span : null;
     if (wrapped === null) return;
     if (horizontal) el.scrollLeft = wrapped;
     else el.scrollTop = wrapped;
+    // A drag in progress measures from where it began; move that by the same copy so the next step carries on.
+    from.current.scroll += wrapped - at;
   };
 
   return (
