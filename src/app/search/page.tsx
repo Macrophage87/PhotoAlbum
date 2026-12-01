@@ -1,6 +1,6 @@
 import type { MediaKind } from "@/generated/prisma/enums";
 import { getViewer } from "@/lib/auth/viewer";
-import { hitWhen, normalizeQuery, searchFacets, searchMedia } from "@/lib/search/query";
+import { hitWhen, normalizeQuery, searchFacets, searchMediaWithStatus } from "@/lib/search/query";
 import { photoUrl } from "@/lib/photos/urls";
 import { outsiderAlt, uploaderLabel } from "@/components/photos/toGrid";
 import { AppShell, Container } from "@/components/layout/AppShell";
@@ -32,9 +32,9 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
   const kind: MediaKind | undefined = kindRaw === "PHOTO" || kindRaw === "VIDEO" || kindRaw === "EXTERNAL_VIDEO" ? (kindRaw as MediaKind) : undefined;
   const year = Number(str(sp.year));
   const params = { q, tripId: str(sp.trip), collectionId: str(sp.collection), uploaderId: member ? str(sp.uploader) : undefined, personIds: member ? list(sp.person) : [], year: isPhotoYear(year) ? year : undefined, kind };
-  const [facets, hits] = await Promise.all([
+  const [facets, { hits, partial }] = await Promise.all([
     searchFacets(viewer),
-    q ? searchMedia(viewer, params) : Promise.resolve([]),
+    q ? searchMediaWithStatus(viewer, params) : Promise.resolve({ hits: [], partial: false }),
   ]);
   // Only the ones the query already names: the boxes search for the rest.
   const currentTrip = facets.trips.find((t) => t.id === params.tripId) ?? null;
@@ -145,6 +145,8 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
         {q && (
           <p className="text-sm text-muted" role="status">
             {results.length === 0 ? `Nothing matches “${q}”.` : `${results.length} result${results.length === 1 ? "" : "s"} for “${q}”.`}
+            {/* The part that finds photos by what is in them did not answer in time: only the words were matched. */}
+            {partial && " Some photos may be missing because the album is busy. Try again in a minute."}
           </p>
         )}
         {results.length > 0 && (member ? (
