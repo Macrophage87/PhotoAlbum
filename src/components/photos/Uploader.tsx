@@ -7,6 +7,7 @@ import { albumTakes, isScanPick, isVideoPick, mimeAsSent, refusalFor } from "@/l
 import { EMPTY_FILE_MESSAGE, maxUploadBytes, tooBigMessage, type UploadByteLimits } from "@/lib/media/limits";
 import { MAX_BATCH, overCapMessage, progressLine } from "@/lib/media/upload-retry";
 import { destinationLine, whereTheyWent } from "@/lib/media/where-they-went";
+import { mergedLine } from "@/lib/media/merge-words";
 import { inPlay, MAX_STATUS_IDS, scopeFor, useUploadQueue, type UploadItem } from "./UploadQueue";
 
 /**
@@ -154,6 +155,9 @@ export function Uploader({ tripId, activityId, collectionId, scope, onDone, maxC
   const filedHere = duplicates.filter((i) => i.filed && (i.filed.trip || i.filed.activity || i.filed.collection));
   const notYours = duplicates.filter((i) => i.filed?.notYours);
   const alreadyHere = duplicates.filter((i) => !filedHere.includes(i) && !notYours.includes(i));
+  // The same picture as one the album had, in a different file: folded into that one, with any date or place it
+  // carried added there.
+  const merged = items.filter((i) => i.merged && i.status === "ready");
   // The line counts the batch in hand, as the pill does: what was added since the queue was last idle (or, when this
   // place added nothing since then, its own last batch).
   const from = queue.batchFrom ? queue.items.findIndex((i) => i.localId === queue.batchFrom) : -1;
@@ -325,6 +329,21 @@ export function Uploader({ tripId, activityId, collectionId, scope, onDone, maxC
         </div>
       )}
 
+      {allSettled && merged.length > 0 && (
+        <div className="rounded-theme border border-border bg-surface-alt p-3 space-y-1 text-sm" data-testid="merged-here">
+          <p className="font-medium">
+            {merged.length} {merged.length === 1 ? "was" : "were"} already in the album as the same picture, so no second copy was made.
+          </p>
+          <ul className="text-muted space-y-0.5 max-h-40 overflow-y-auto">
+            {merged.map((i) => (
+              <li key={i.localId}>
+                <b>{i.name}</b>: <Link href={`/photos/${i.photoId}`} className="text-primary underline underline-offset-2">{mergedLine(i.merged!.details)}</Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {allSettled && failed.length > 0 && (
         <div className="rounded-theme border border-red-300 bg-red-50 p-3 space-y-2 text-sm" role="alert" data-testid="upload-failures">
           <p className="font-medium text-red-800">
@@ -360,6 +379,9 @@ export function Uploader({ tripId, activityId, collectionId, scope, onDone, maxC
                   {it.status === "queued" && <span className="text-xs text-muted mt-2">{it.retrying ? "Trying again…" : "Waiting…"}</span>}
                   {it.status === "failed" && <span className="text-xs text-red-600 mt-2">{it.error}</span>}
                 </div>
+              )}
+              {it.status === "ready" && it.merged && (
+                <span className="absolute top-1 left-1 right-1 text-[10px] bg-black/60 text-white rounded px-1 truncate">Already in the album</span>
               )}
               {it.status === "ready" && it.trip && (
                 <span className="absolute bottom-1 left-1 right-1 text-[10px] bg-black/60 text-white rounded px-1 truncate">{it.trip.title}</span>
