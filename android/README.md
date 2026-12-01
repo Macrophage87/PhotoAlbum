@@ -23,20 +23,25 @@ with their location intact.
 8. "Send on Wi-Fi only" (home and queue screens) makes the job wait for an unmetered connection.
 9. **Show a slideshow on a TV** lists the album's trips and collections, finds Chromecast and Google TV screens on
    the Wi-Fi, and casts the chosen slideshow. The phone is the remote: Previous, Next, and "Play by itself". The
-   television fetches each picture itself from an address the album signs for that one picture for a few hours
-   (`GET /api/v1/album/slideshow`, `src/lib/cast/link.ts`), using the receiver every Chromecast already has, so
-   there is no receiver app to register. The list of screens is drawn by the app (`Caster`), not by Google's
-   dialog, which would need an AppCompat theme.
+   television fetches each picture itself from an address the album signs for that one picture for an hour
+   (`GET /api/v1/album/slideshow?renew=1`, `src/lib/cast/link.ts`); the app asks for fresh addresses before they
+   run out, and the television asks the app when one has. Casting uses the album's own receiver page, registered in
+   Google's Cast console (see "Casting: the Cast console" below). The list of screens is drawn by the app
+   (`Caster`), not by Google's dialog, which would need an AppCompat theme. It says when it is connecting, when no
+   TV turns up (with what to check, and when the phone is not on Wi-Fi), and why a TV did not start.
 10. The remote lays the slideshow out by day, as the album's timeline does, with the photo on the TV outlined.
     Tapping a photo puts it on the TV. Days can be picked from the row of days, and **Search and narrow** asks the
     same questions as the website (words, who is in it, part of the trip, who uploaded it, year); Next, Previous
     and "Play by itself" then stay inside what is left. **Search the whole album** makes a slideshow from every
     photo that matches, across all trips (`?all=1`, up to 2,000), and the same switch is inside any slideshow's
-    "Search and narrow". **Play** between Back and Next moves on by itself; "Change speed" picks 5, 10, 20 or 30
-    seconds. A **Shuffle** switch mixes the order.
+    "Search and narrow". **Play** between Previous and Next moves on by itself; under "Slideshow settings" a slider
+    sets 5 to 60 seconds a photo (counted from when the TV says it is up), and a **Shuffle** switch mixes the order.
+    The whole remote scrolls, with Previous, Play and Next kept at its foot and Stop in its top bar.
 11. The slideshow keeps going with the app in the background or the screen off (`ShowPlayer`, `ShowService`): a
-    notification with Back, Play or Pause, Next and Stop stays up while a TV is connected. It is a foreground
-    service of the media-playback kind and holds a wake lock only while playing by itself.
+    notification with Play or Pause, Next and Stop stays up while a TV is connected (Android shows three buttons),
+    and tapping it opens the remote. The main screens show a "Showing on <TV>" bar with the TV remote and Stop. It
+    is a foreground service of the media-playback kind and holds a wake lock only while playing by itself. A
+    slideshow left playing carries on by itself after the Wi-Fi blinks.
 12. Music under the slideshow. Google's built-in cast player shows a picture or plays a song, never both, so the
     album has a page of its own for the television (the website's `/cast/receiver`), which does both. The app
     uses it when the build names its Cast application ID (`CAST_APP_ID` in `app/build.gradle.kts`, from Google's
@@ -68,7 +73,22 @@ view, Android's photo picker, Android's file chooser), shows what Android handed
 the album placed it. Measured on a Galaxy S26 Ultra: the library view and the file chooser hand over the original
 with its location; the photo picker does not, which is why the app does not use it.
 
+## Casting: the Cast console
+
+The app casts to the album's own page (`/cast/receiver` on the website), registered in Google's Cast SDK Developer
+Console as application `49AFC5F7` (`CAST_APP_ID` in `app/build.gradle.kts`). The app only lists TVs that can run
+that application, so until it is **published**, only Chromecasts whose serial numbers are registered in the console
+as test devices will appear; every other family TV is missing from "Choose a TV". To check, once, by hand:
+
+1. Sign in to https://cast.google.com/publish with the account that registered the application.
+2. Open application `49AFC5F7`: its type is "Custom Receiver", its URL is exactly the album's address followed by
+   `/cast/receiver` (https), and its status is **Published**. Publishing can take a few hours to reach TVs.
+3. Cast from the app to a TV that is not registered as a test device. If it shows in "Choose a TV" but does not
+   start, the app now says so with Google's code (also in the phone's log under `Caster`); 2004 means the TV could
+   not find the application.
+
 ## Signing in
+
 
 The app has no sign-in of its own. Tapping Sign in opens the album's website, where the member signs in by emailed
 link as always and taps "Connect this phone"; the page then hands them back to the app. What the phone keeps

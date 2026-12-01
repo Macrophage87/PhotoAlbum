@@ -21,7 +21,9 @@
  *       again, stays as it is (no fade, no clip started over) and is answered at once.
  *   { type: "playing", on, seconds, from }      a phone says it is (or has stopped) moving the slideshow on by itself
  *   { type: "hello" }                           a phone that has just connected asks what is going on
- *   { type: "music", songs: [url], shuffle?, start? }   play these, round and round, from `start`; none stops the music
+ *   { type: "music", songs: [url], shuffle?, start?, keep? }   play these, round and round, from `start`; none stops
+ *       the music. `keep` is the same songs with fresh addresses: the one playing is not started over.
+
  *   { type: "musicPause" } / { type: "musicPlay" } / { type: "musicNext" }
  *   { type: "volume", level }                   0 to 1, for the music only
  *
@@ -314,6 +316,12 @@ const SCRIPT = String.raw`
     var list = (Array.isArray(m.songs) ? m.songs : []).filter(good).slice(0, 500);
     if (m.shuffle) {
       for (var i = list.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = list[i]; list[i] = list[j]; list[j] = t; }
+    }
+    // The same songs with fresh addresses: the one playing carries on, and the next is fetched by its new address.
+    if (m.keep && list.length && list.length === songs.length && audio.getAttribute("src")) {
+      songs = list;
+      tell();
+      return;
     }
     songs = list;
     misses = 0;

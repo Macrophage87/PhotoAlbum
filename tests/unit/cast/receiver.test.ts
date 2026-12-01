@@ -164,6 +164,20 @@ describe("the television's page", () => {
     expect(audio.attrs.src).toBe(fresh[2]);
   });
 
+  it("carries on with the song that is playing when the same songs come with fresh addresses", () => {
+    const t = tv();
+    const audio = t.els.music!;
+    const old = [song("s1", Date.now() + 600_000), song("s2", Date.now() + 600_000)];
+    t.send({ type: "music", songs: old });
+    t.send({ type: "musicNext" });
+    expect(audio.attrs.src).toBe(old[1]);
+    const fresh = [song("s1", Date.now() + 3_600_000), song("s2", Date.now() + 3_600_000)];
+    t.send({ type: "music", songs: fresh, start: 1, keep: true });
+    expect(audio.attrs.src).toBe(old[1]);
+    audio.on.ended!.forEach((f) => f());
+    expect(audio.attrs.src).toBe(fresh[0]);
+  });
+
   it("keeps the slideshow playing for a minute after the phone moving it on drops out", () => {
     const t = tv();
     t.send({ type: "playing", on: true, seconds: 10, from: "me" }, "phone-1");

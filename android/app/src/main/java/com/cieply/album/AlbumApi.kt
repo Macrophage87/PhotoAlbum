@@ -175,6 +175,8 @@ data class SlideShow(
     val choices: SlideChoices = SlideChoices(),
     /** Somebody put this collection in order, so it is shown in that order and not by day. */
     val arranged: Boolean = false,
+    /** When the television's addresses in it stop working (milliseconds), or null when the album did not say. */
+    val expiresAt: Long? = null,
 )
 
 /** The album's answers, read. Kept apart from the network so they are tested on the build machine. */
@@ -374,6 +376,7 @@ object AlbumJson {
             root.optInt("total", array.length()),
             slideChoices(root.optJSONObject("choices")),
             root.optBoolean("arranged", false),
+            root.optString("expiresAt").takeIf { it.isNotBlank() }?.let { at -> runCatching { java.time.Instant.parse(at).toEpochMilli() }.getOrNull() },
         )
     }
 
@@ -593,21 +596,23 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
 
     /** A trip's or a collection's slideshow, with the addresses a television can fetch. `clips` asks for the family's videos among the photos. */
     fun slideShow(kind: String, slug: String, filter: ShowFilter = ShowFilter(), clips: Boolean = false): SlideShow = try {
-        AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.showQuery(kind, slug, filter, clips)}").get().build()))
+        // `renew=1`: this app asks for fresh addresses before they run out, so the album gives short-lived ones.
+        AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.showQuery(kind, slug, filter, clips)}&renew=1").get().build()))
     } catch (e: org.json.JSONException) {
         throw AlbumException("The album's slideshow could not be read.")
     }
 
     /** These photos alone, in this order, with the addresses a television can fetch: a few dozen at most (see `Helpers.CAST_CHUNK`). */
     fun photoSlides(ids: List<String>, clips: Boolean = false): List<Slide> = try {
-        AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.photoQuery(ids, clips)}").get().build())).slides
+        AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.photoQuery(ids, clips)}&renew=1").get().build())).slides
     } catch (e: org.json.JSONException) {
         throw AlbumException("The album's photos could not be read.")
     }
 
     /** The album's songs, newest first. */
     fun songs(): List<Song> = try {
-        AlbumJson.songs(send(request("/api/v1/album/music").get().build()))
+        AlbumJson.songs(send(request("/api/v1/album/music?renew=1").get().build()))
+
     } catch (e: org.json.JSONException) {
         throw AlbumException("The album's music could not be read.")
     }

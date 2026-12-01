@@ -95,6 +95,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -186,6 +187,7 @@ class MainActivity : ComponentActivity() {
             handedBack.value = intent?.dataString
             shared.value = sharedIn(intent)
             RecordingService.opened(intent)
+            ShowService.opened(intent)
             // A track file is not a photo to upload, nor a sign-in link: it opens its own screen.
             if (IncomingTracks.take(intent, this)) { shared.value = emptyList(); handedBack.value = null }
         }
@@ -203,6 +205,7 @@ class MainActivity : ComponentActivity() {
         intent.dataString?.let { handedBack.value = it }
         sharedIn(intent).takeIf { it.isNotEmpty() }?.let { shared.value = it }
         RecordingService.opened(intent)
+        ShowService.opened(intent)
         if (IncomingTracks.take(intent, this)) { shared.value = emptyList(); handedBack.value = null }
     }
 }
@@ -361,7 +364,26 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             Recorder.opened.value = false
         }
     }
+    // The slideshow's notification, or the bar along the top of the main screens, opens the TV remote: the trip's or
+    // collection's when that is what is on the TV, otherwise the remote for the photos on it.
+    val remoteAsked by ShowPlayer.opened.collectAsState()
+    var photosRemote by remember { mutableStateOf(false) }
+    LaunchedEffect(remoteAsked) {
+        if (remoteAsked) {
+            ShowPlayer.opened.value = false
+            val show = ShowPlayer.from
+            val here = screen
+            if (show == null) photosRemote = true
+            else if (!(here is Screen.Remote && here.show == show)) screen = Screen.Remote(show, if (here is Screen.Remote) here.from else here)
+        }
+    }
+    if (photosRemote) {
+        val ids = remember { ShowPlayer.shown.value.map { it.id } }
+        val first = remember { ids.indexOf(ShowPlayer.current.value?.id).coerceAtLeast(0) }
+        CastPhotos(api, current.baseUrl, ShowPlayer.title, ids, first, onClose = { photosRemote = false })
+    }
     // A route file shared from another app opens onto choosing its trip, once signed in.
+
     val tracksIn = IncomingTracks.pending.value
     LaunchedEffect(tracksIn) {
         if (tracksIn.isNotEmpty()) {
@@ -1398,19 +1420,13 @@ private sealed interface GridLine {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit) {
+internal fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit) {
     val context = LocalContext.current
     val caster = remember { Casting.ready(context, baseUrl, show.title) }
-    val screens by caster.screens.collectAsState()
     val connected by caster.connected.collectAsState()
-    val castProblem by caster.problem.collectAsState()
     var problem by remember { mutableStateOf<String?>(null) }
     // The slideshow itself is `ShowPlayer`'s, so it goes on with this screen in the background.
-    val playing by ShowPlayer.playing.collectAsState()
-    val seconds by ShowPlayer.seconds.collectAsState()
     val shuffle by ShowPlayer.shuffle.collectAsState()
-    // Another phone holding the same television's remote may be the one moving the slideshow on.
-    val elsewhere by ShowPlayer.elsewhere.collectAsState()
     // The family's videos among the photos, where the television can play them (the album's own page).
     var clips by remember { mutableStateOf(Caster.OWN_PAGE) }
     // Asking every trip and collection at once, not only the one that was opened. The whole album always is.
@@ -1426,6 +1442,8 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     var choosingMusic by remember { mutableStateOf(false) }
     val songs by ShowPlayer.songs.collectAsState()
     val tvMusic by caster.music.collectAsState()
+    // Speed, shuffle, the map and videos are one step back, so the photos have room on a phone.
+    var settingsOpen by remember { mutableStateOf(false) }
 
     // Looking for televisions only while this screen is open. The show stays on the television when it is left,
     // so the member can look through the album and send up any photo they open; Stop ends it.
@@ -1452,6 +1470,12 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
         }
         loading = false
     }
+    // The television's addresses run out (`expiresAt`): a remote left open is given fresh ones a while before.
+    LaunchedEffect(loaded) {
+        val until = loaded?.expiresAt ?: return@LaunchedEffect
+        delay((until - System.currentTimeMillis() - TvWords.RENEW_MS).coerceAtLeast(60_000L))
+        asked++
+    }
 
     val all = loaded?.slides ?: emptyList()
     val arranged = loaded?.arranged == true
@@ -1470,13 +1494,19 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     val slide = ShowPlayer.current.collectAsState().value
     val place = shown.indexOfFirst { it.id == slide?.id }
     val grid = rememberLazyGridState()
+    val big = bigText()
 
-    // Next, Previous and playing by itself move through what is listed here; the player puts each photo on the television.
-    LaunchedEffect(shown) { ShowPlayer.list(shown) }
-    // The grid follows the television: when the photo on it is off the screen, the grid is brought to it.
+    // Next, Previous and playing by itself move through what is listed here; the player puts each photo on the
+    // television. Listed as opened (nothing narrowed), the notification can open this remote again on it.
+    LaunchedEffect(shown, filter, picked, everywhere) {
+        ShowPlayer.list(shown, show.takeIf { !everywhere && show.kind != Helpers.ALL && !filter.active && picked.isEmpty() })
+    }
+    // The grid follows the television: when the photo on it is off the screen, the grid is brought to it. The
+    // remote's controls are the grid's first item, so each photo is one further on; while the controls are in view
+    // they are left there.
     LaunchedEffect(slide?.id, lines) {
         val at = lines.indexOfFirst { it is GridLine.Photo && it.slide.id == slide?.id }
-        if (at >= 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == at }) grid.animateScrollToItem(maxOf(0, at - 3))
+        if (at >= 0 && grid.firstVisibleItemIndex > 0 && grid.layoutInfo.visibleItemsInfo.none { it.index == at + 1 }) grid.animateScrollToItem(maxOf(1, at + 1 - 3))
     }
 
     if (narrowing) {
@@ -1507,172 +1537,183 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
         return
     }
 
-    Page(show.title, onBack, wide = true) {
-    Column(Modifier.fillMaxSize().padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        problem?.let { TryAgain(it) { asked++ } }
-        if (!caster.available) {
-            Problem("This phone cannot cast: it needs Google Play services, which it does not have or which are out of date.")
-        } else if (connected == null) {
-            SectionTitle("Choose a TV")
-            castProblem?.let { Problem(it) }
-            if (screens.isEmpty()) {
-                Hint("Looking for TVs… The TV needs Chromecast or Google TV, to be switched on, and to be on the same Wi-Fi as this phone.")
-            }
-            for (tv in screens) {
-                Button(modifier = Modifier.fillMaxWidth(), onClick = { caster.connect(tv.id) }) { ButtonIcon(AlbumIcons.Tv); Text(tv.name) }
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvStatusLine(connected ?: "the TV", Modifier.weight(1f))
-                OutlinedButton(modifier = Modifier, onClick = { ShowPlayer.stopShow() }) { Text("Stop") }
-            }
-            if (Caster.OWN_PAGE) {
-                FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Hint(Helpers.musicLine(songs, tvMusic?.index, tvMusic?.playing), Modifier.fillMaxWidth())
-                    OutlinedButton(modifier = Modifier.weight(1f), onClick = { choosingMusic = true }) { ButtonIcon(AlbumIcons.Music); Text("Music") }
-                    if (songs.isNotEmpty()) {
-                        if (tvMusic?.playing == false) OutlinedButton(modifier = Modifier.weight(1f), onClick = { ShowPlayer.resumeMusic() }) { Text("Play music") } else OutlinedButton(modifier = Modifier.weight(1f), onClick = { ShowPlayer.pauseMusic() }) { Text("Pause music") }
-                        if (songs.size > 1) OutlinedButton(modifier = Modifier.weight(1f), onClick = { ShowPlayer.nextSong() }) { Text("Next song") }
+    // Stop sits in the top bar, so it is one tap away however far down the photos the member has gone.
+    Page(show.title, onBack, wide = true, actions = { if (connected != null) TvStopButton(Modifier, "Stop") }) {
+      // The whole remote scrolls as one, its controls first and the photos under them, so nothing is ever squeezed
+      // off a phone's screen; Previous, Play and Next stay at the foot of it.
+      LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 92.dp),
+        state = grid,
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        contentPadding = PaddingValues(start = ScreenEdge, end = ScreenEdge, top = 4.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        item(key = "controls", span = { GridItemSpan(maxLineSpan) }) {
+          Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            problem?.let { TryAgain(it) { asked++ } }
+            val tv = connected
+            if (!caster.available) {
+                Problem("This phone cannot cast: it needs Google Play services, which it does not have or which are out of date.")
+            } else if (tv == null) {
+                TvChooser(caster)
+            } else {
+                TvStatusLine(tv)
+                if (Caster.OWN_PAGE) {
+                    Hint(Helpers.musicLine(songs, tvMusic?.index, tvMusic?.playing))
+                    val music = buildList<Pair<Float, @Composable (Modifier) -> Unit>> {
+                        add(share(1f) { m -> OutlinedButton(modifier = m, onClick = { choosingMusic = true }) { ButtonIcon(AlbumIcons.Music); Text("Music") } })
+                        if (songs.isNotEmpty()) {
+                            add(share(1f) { m ->
+                                if (tvMusic?.playing == false) OutlinedButton(modifier = m, onClick = { ShowPlayer.resumeMusic() }) { Text("Play music") }
+                                else OutlinedButton(modifier = m, onClick = { ShowPlayer.pauseMusic() }) { Text("Pause music") }
+                            })
+                            if (songs.size > 1) add(share(1f) { m -> OutlinedButton(modifier = m, onClick = { ShowPlayer.nextSong() }) { Text("Next song") } })
+                        }
                     }
+                    ButtonRow(Modifier, *music.toTypedArray())
                 }
             }
-        }
 
-        if (slide != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(96.dp).clip(MaterialTheme.shapes.small).background(Pale)) {
-                    // A photo another phone put up, from a slideshow this one has not opened, may come without its small picture.
-                    if (slide.thumb.isNotEmpty()) AlbumPicture(api, slide.thumb, Modifier.fillMaxSize(), description = "The photo on the TV")
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        when {
-                            place >= 0 -> "${place + 1} of ${shown.size}"
-                            connected != null -> "On the TV, but not in the list below"
-                            else -> "First up, but not in the list below"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    (slide.title ?: slide.caption)?.let { Text((if (slide.video != null) "Video: " else "") + it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    listOfNotNull(slide.day, slide.place).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
-                        Hint(it)
+            if (slide != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(96.dp).clip(MaterialTheme.shapes.small).background(Pale)) {
+                        // A photo another phone put up, from a slideshow this one has not opened, may come without its small picture.
+                        if (slide.thumb.isNotEmpty()) AlbumPicture(api, slide.thumb, Modifier.fillMaxSize(), description = "The photo on the TV")
                     }
-                }
-            }
-        }
-        // Always there once there is something to show, so the remote never loses its buttons; with no television
-        // chosen yet they move the outline, and the television picks up from there.
-        if (shown.isNotEmpty()) {
-            val tight = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-            ButtonRow(
-                Modifier,
-                share(1f) { m -> OutlinedButton(modifier = m.heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(-1) }) { Icon(AlbumIcons.Previous, contentDescription = null); Text("Previous") } },
-                share(1f) { m ->
-                    Button(modifier = m.heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.setPlaying(!(playing || elsewhere)) }) {
-                        Icon(if (playing || elsewhere) AlbumIcons.Pause else AlbumIcons.Play, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (playing || elsewhere) "Pause" else "Play")
-                    }
-                },
-                share(1f) { m -> OutlinedButton(modifier = m.heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(1) }) { Text("Next"); Icon(AlbumIcons.Next, contentDescription = null) } },
-            )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (elsewhere && !playing) "Another phone is playing this slideshow. Pause stops it; Previous and Next still work."
-                    else if (playing && connected == null) "Will play once a TV is chosen: a new photo every $seconds seconds."
-                    else if (playing) "Playing by itself: a new photo every $seconds seconds. It keeps going with the app closed." else "Play moves on by itself every $seconds seconds.",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            TvPaceSlider()
-            SwitchRow("Shuffle", if (shuffle) "On: Next and Play pick photos in a mixed-up order." else "Mix up the order.", shuffle) { ShowPlayer.setShuffle(it) }
-            if (Caster.OWN_PAGE) TvMapSwitch()
-            if (Caster.OWN_PAGE) {
-                SwitchRow("Videos", if (clips) "Included: each plays through, then the slideshow moves on." else "Play the family's videos among the photos.", clips) { clips = it }
-            }
-        }
-
-        if (loaded != null) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(modifier = Modifier, onClick = { narrowing = true }) { ButtonIcon(AlbumIcons.Tune); Text(if (filter.active) "Search and narrow ✓" else "Search and narrow") }
-                Text(
-                    when {
-                        loading -> "Fetching…"
-                        everywhere -> Helpers.shownLine(shown.size, shown.size) + if (all.size >= 2000) ", the first 2,000 that match" else ""
-                        else -> Helpers.shownLine(shown.size, loaded?.total ?: shown.size)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                )
-                if (filter.active || picked.isNotEmpty()) {
-                    OutlinedButton(modifier = Modifier, onClick = { filter = ShowFilter(); picked = emptySet() }) { Text("Clear") }
-                }
-            }
-            if (days.size > 1) {
-                // Tap a day to see only that day; tap more to add them. Next and Previous then stay inside them.
-                // They wrap onto more lines, so that no day is hidden off the side; a long trip's days scroll up and
-                // down within a few lines, leaving room for the photos below.
-                FlowRow(
-                    Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ChoiceChip("All days", picked.isEmpty()) { picked = emptySet() }
-                    for (day in days) {
-                        ChoiceChip("${day.label} (${day.slides.size})", day.key in picked, multi = true) {
-                            picked = if (day.key in picked) picked - day.key else picked + day.key
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            when {
+                                place >= 0 -> "${place + 1} of ${shown.size}"
+                                tv != null -> "On the TV, but not in the list below"
+                                else -> "First up, but not in the list below"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        (slide.title ?: slide.caption)?.let { Text((if (slide.video != null) "Video: " else "") + it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        listOfNotNull(slide.day, slide.place).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
+                            Hint(it)
                         }
                     }
                 }
             }
-        }
+            // With the letters turned up large the three buttons stack, too tall to keep at the foot: they come here.
+            if (shown.isNotEmpty() && big) {
+                TvTransport()
+                TvPlayNote(tv != null)
+            }
 
-        when {
-            loaded == null && problem == null -> Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { Progress("Fetching the slideshow…") }
-            loaded == null -> Spacer(Modifier.weight(1f))
-            all.isEmpty() -> Text(
-                if (everywhere && !filter.active) "Tap Search and narrow to choose words, a person or a year, and the photos that match become the slideshow."
-                else if (filter.active) "No photos here match that. Try fewer words, or tap Clear."
-                else "There are no photos here to show yet. A slideshow shows photos only, not videos.",
-                modifier = Modifier.weight(1f),
-            )
-            else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 92.dp),
-                state = grid,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                items(
-                    lines,
-                    key = { if (it is GridLine.Photo) it.slide.id else "day:" + (it as GridLine.Day).day.key },
-                    span = { if (it is GridLine.Day) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
-                ) { line ->
-                    when (line) {
-                        is GridLine.Day -> DayRow("${line.day.label} · ${Helpers.shownLine(line.day.slides.size, line.day.slides.size)}")
-                        is GridLine.Photo -> {
-                            val onTv = line.slide.id == slide?.id
-                            Box(
-                                Modifier
-                                    .photoTile()
-                                    .then(if (onTv) Modifier.border(4.dp, MaterialTheme.colorScheme.tertiary, RoundedCornerShape(6.dp)) else Modifier)
-                                    .clickable(onClickLabel = "Show it on the TV", role = Role.Button) { ShowPlayer.show(line.slide) },
-                            ) {
-                                AlbumPicture(
-                                    api, line.slide.thumb, Modifier.fillMaxSize(), ContentScale.Crop,
-                                    description = listOfNotNull(if (line.slide.video != null) "Video" else "Photo", line.slide.title ?: line.slide.caption, line.slide.day).joinToString(", "),
-                                )
-                                if (onTv) {
-                                    TileMark(if (connected != null) "On TV" else "First", Modifier.align(Alignment.BottomStart))
-                                }
+            if (shown.isNotEmpty()) {
+                OutlinedButton(onClick = { settingsOpen = !settingsOpen }) {
+                    ButtonIcon(AlbumIcons.Settings)
+                    Text(if (settingsOpen) "Hide slideshow settings" else "Slideshow settings: speed, shuffle, map", modifier = Modifier.weight(1f))
+                    Icon(AlbumIcons.ExpandMore, contentDescription = null, modifier = Modifier.size(24.dp).then(if (settingsOpen) Modifier.graphicsLayer { rotationZ = 180f } else Modifier))
+                }
+                if (settingsOpen) {
+                    TvPaceSlider()
+                    SwitchRow("Shuffle", if (shuffle) "On: Next and Play pick photos in a mixed-up order." else "Mix up the order.", shuffle) { ShowPlayer.setShuffle(it) }
+                    if (Caster.OWN_PAGE) TvMapSwitch()
+                    if (Caster.OWN_PAGE) {
+                        SwitchRow("Videos", if (clips) "Included: each plays through, then the slideshow moves on." else "Play the family's videos among the photos.", clips) { clips = it }
+                    }
+                }
+            }
+
+            if (loaded != null) {
+                val count = when {
+                    loading -> "Fetching…"
+                    everywhere -> Helpers.shownLine(shown.size, shown.size) + if (all.size >= 2000) ", the first 2,000 that match" else ""
+                    else -> Helpers.shownLine(shown.size, loaded?.total ?: shown.size)
+                }
+                val clear = filter.active || picked.isNotEmpty()
+                // Whether something is asked is said in words, not by a mark alone.
+                val narrow: @Composable (Modifier) -> Unit = { m ->
+                    OutlinedButton(modifier = m, onClick = { narrowing = true }) {
+                        ButtonIcon(if (filter.active) AlbumIcons.Check else AlbumIcons.Tune)
+                        Text(if (filter.active) "Search and narrow (on)" else "Search and narrow")
+                    }
+                }
+                val clearButton: @Composable (Modifier) -> Unit = { m -> OutlinedButton(modifier = m, onClick = { filter = ShowFilter(); picked = emptySet() }) { Text("Clear") } }
+                if (big) {
+                    Hint(count)
+                    if (clear) ButtonRow(Modifier, share(2f, narrow), share(1f, clearButton)) else narrow(Modifier.fillMaxWidth())
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        narrow(Modifier)
+                        Text(count, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        if (clear) clearButton(Modifier)
+                    }
+                }
+                if (days.size > 1) {
+                    // Tap a day to see only that day; tap more to add them. Next and Previous then stay inside them.
+                    // They wrap onto more lines, so that no day is hidden off the side; a long trip's days scroll up and
+                    // down within a few lines, leaving room for the photos below.
+                    FlowRow(
+                        Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ChoiceChip("All days", picked.isEmpty()) { picked = emptySet() }
+                        for (day in days) {
+                            ChoiceChip("${day.label} (${day.slides.size})", day.key in picked, multi = true) {
+                                picked = if (day.key in picked) picked - day.key else picked + day.key
                             }
                         }
                     }
                 }
             }
+
+            when {
+                loaded == null && problem == null -> Progress("Fetching the slideshow…")
+                loaded == null -> {}
+                all.isEmpty() -> Text(
+                    if (everywhere && !filter.active) "Tap Search and narrow to choose words, a person or a year, and the photos that match become the slideshow."
+                    else if (filter.active) "No photos here match that. Try fewer words, or tap Clear."
+                    else "There are no photos here to show yet. A slideshow shows photos only, not videos.",
+                )
+                else -> Hint(if (tv != null) "Tap any photo to put it on the TV." else "Tap any photo to start from it.")
+            }
+          }
         }
-    }
+        items(
+            lines,
+            key = { if (it is GridLine.Photo) it.slide.id else "day:" + (it as GridLine.Day).day.key },
+            span = { if (it is GridLine.Day) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
+        ) { line ->
+            when (line) {
+                is GridLine.Day -> DayRow("${line.day.label} · ${Helpers.shownLine(line.day.slides.size, line.day.slides.size)}")
+                is GridLine.Photo -> {
+                    val onTv = line.slide.id == slide?.id
+                    Box(
+                        Modifier
+                            .photoTile()
+                            .then(if (onTv) Modifier.border(4.dp, MaterialTheme.colorScheme.tertiary, RoundedCornerShape(6.dp)) else Modifier)
+                            .clickable(onClickLabel = "Show it on the TV", role = Role.Button) { ShowPlayer.show(line.slide) },
+                    ) {
+                        AlbumPicture(
+                            api, line.slide.thumb, Modifier.fillMaxSize(), ContentScale.Crop,
+                            // The outline and the corner mark are not seen by a screen reader, so the words say it.
+                            description = listOfNotNull(
+                                if (line.slide.video != null) "Video" else "Photo",
+                                line.slide.title ?: line.slide.caption,
+                                line.slide.day,
+                                if (onTv) (if (connected != null) "on the TV now" else "first up") else null,
+                            ).joinToString(", "),
+                        )
+                        if (onTv) {
+                            TileMark(if (connected != null) "On TV" else "First", Modifier.align(Alignment.BottomStart))
+                        }
+                    }
+                }
+            }
+        }
+      }
+      if (shown.isNotEmpty() && !big) {
+          BottomPanel {
+              TvTransport()
+              TvPlayNote(connected != null)
+          }
+      }
     }
 }
 

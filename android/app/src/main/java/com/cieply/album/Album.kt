@@ -560,6 +560,7 @@ internal fun Viewer(
     val tv by caster.connected.collectAsState()
     val tvPlaying by ShowPlayer.playing.collectAsState()
     val tvSlide by ShowPlayer.current.collectAsState()
+    val tvReached by ShowPlayer.onTv.collectAsState()
     val ids = remember(items) { items.map { it.id } }
     var heartBusy by remember { mutableStateOf(false) }
     var heartProblem by remember { mutableStateOf<String?>(null) }
@@ -621,7 +622,16 @@ internal fun Viewer(
     Column(Modifier.fillMaxSize().background(Color.Black).semantics { paneTitle = "Photo" }) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = close, modifier = Modifier.padding(start = 4.dp).size(56.dp)) { Icon(AlbumIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(28.dp)) }
-            Text("${pager.currentPage + 1} of ${items.size}" + (tv?.let { " · on $it" } ?: ""), color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp).announced())
+            // Whether this photo is really the one on the TV, as the TV says (see `ShowPlayer.onTv`), not merely that one is connected.
+            val onThis = tv != null && tvSlide?.id == items.getOrNull(pager.currentPage)?.id
+            val tvWords = when {
+                tv == null -> ""
+                !onThis || tvReached == ShowPlayer.OnTv.FAILED -> " · not on the TV"
+                tvReached == ShowPlayer.OnTv.SHOWING -> " · on $tv"
+                else -> " · sending to the TV…"
+            }
+            // Read out when it changes, except while the TV is playing by itself: then it would talk over everything.
+            Text("${pager.currentPage + 1} of ${items.size}$tvWords", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp).then(if (tv != null && tvPlaying) Modifier else Modifier.announced()))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
@@ -682,7 +692,9 @@ internal fun Viewer(
                     add { cell -> WhoIsInItButton(api, item, cell) }
                     add { cell -> CommentsButton(api, item, cell) }
                     // Its page on the website is in Details, for the few who want it.
-                    add { cell -> ViewerAction(AlbumIcons.Tv, if (tv != null) "On TV" else "Cast", says = if (tv != null) "Showing on $tv. Open the TV remote." else "Show on a TV", tint = if (tv != null) Color(0xFF8FD6A3) else Color.White, modifier = cell) { casting = pager.currentPage } }
+                    val showingHere = tv != null && tvSlide?.id == item.id && tvReached == ShowPlayer.OnTv.SHOWING
+                    add { cell -> ViewerAction(AlbumIcons.Tv, if (showingHere) "On TV" else if (tv != null) "TV remote" else "Cast", says = if (showingHere) "Showing on $tv. Open the TV remote." else if (tv != null) "Not on the TV yet. Open the TV remote." else "Show on a TV", tint = if (showingHere) Color(0xFF8FD6A3) else Color.White, modifier = cell) { casting = pager.currentPage } }
+
                 }
                 // Equal places to tap, three to a row on a phone and all in one row where there is the width.
                 val perRow = if (LocalConfiguration.current.screenWidthDp >= 600) actions.size else 3

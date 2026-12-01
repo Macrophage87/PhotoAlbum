@@ -4,14 +4,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -19,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -42,12 +45,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
  * The one cast the app has. It goes on while the member looks through the album, so that any photo they open can
- * go up on the television: no screen owns it, and leaving a screen does not end it. Stop ends it, from the remote
- * or from the notification.
+ * go up on the television: no screen owns it, and leaving a screen does not end it. Stop ends it, from the remote,
+ * from the bar along the top of the main screens, or from the notification.
  */
 object Casting {
     private var one: Caster? = null
@@ -61,10 +65,13 @@ object Casting {
         return caster
     }
 
-    /** A television's addresses last a few hours (the album's `CAST_LINK_MS`), so what was fetched is let go well before. */
+    /**
+     * A television's addresses last an hour (the album's `CAST_LINK_MS`), so what was fetched is let go well before;
+     * the slideshow renews the ones it is about to send by itself (see `ShowPlayer`).
+     */
     private fun fresh() {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - fetchedAt > 3 * 60 * 60 * 1000L) slides.clear()
+        if (now - fetchedAt > 30 * 60 * 1000L) slides.clear()
         if (slides.isEmpty()) fetchedAt = now
     }
 
@@ -75,6 +82,11 @@ object Casting {
         if (wanted.isEmpty()) return
         val got = withContext(Dispatchers.IO) { api.photoSlides(wanted, Caster.OWN_PAGE) }
         for (s in got) slides[s.id] = s
+    }
+
+    /** Fresh addresses fetched by the slideshow itself, kept for the next time these photos are asked for. */
+    fun remember(fresh: Collection<Slide>) {
+        for (s in fresh) if (s.id in slides) slides[s.id] = s
     }
 
     /** The photo at `at` of these, ready for a television, with its neighbours fetched too so Next is quick. */
@@ -90,31 +102,86 @@ object Casting {
 }
 
 /**
- * What is really happening on the television, in words: connected and showing the photo, still sending it, or not
- * getting through, with a way to try again. It never says a photo is showing before the television has said so.
+ * What is really happening on the television, in words: connected and showing the photo, still sending it, not
+ * getting through (with a way to try again), out of touch for a moment, or switched off. It never says a photo is
+ * showing before the television has said so, and a screen reader hears each change.
  */
 @Composable
 internal fun TvStatusLine(tv: String, modifier: Modifier = Modifier) {
     val reached by ShowPlayer.onTv.collectAsState()
     val slide by ShowPlayer.current.collectAsState()
+    val link by ShowPlayer.link.collectAsState()
+    val away by ShowPlayer.away.collectAsState()
+    val lost = link is TvLink.Lost
+    val bad = lost || away || slide != null && reached == ShowPlayer.OnTv.FAILED
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(AlbumIcons.Tv, contentDescription = null, tint = if (reached == ShowPlayer.OnTv.FAILED) MaterialTheme.colorScheme.error else Good, modifier = Modifier.size(26.dp))
+            Icon(if (bad) AlbumIcons.Warning else AlbumIcons.Tv, contentDescription = null, tint = if (bad) MaterialTheme.colorScheme.error else Good, modifier = Modifier.size(26.dp))
             Text(
                 when {
+                    lost -> "Lost touch with $tv. Trying again…"
+                    away -> "$tv is switched off or showing something else. Turn it on, or choose the TV's own input for the Chromecast."
                     slide == null -> "Connected to $tv"
                     reached == ShowPlayer.OnTv.SHOWING -> "Showing on $tv"
                     reached == ShowPlayer.OnTv.FAILED -> "Connected to $tv, but the photo is not showing"
                     else -> "Sending to $tv…"
                 },
-                color = if (reached == ShowPlayer.OnTv.FAILED) MaterialTheme.colorScheme.error else Good,
+                color = if (bad) MaterialTheme.colorScheme.error else Good,
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.weight(1f).announced(),
             )
         }
-        if (slide != null && reached == ShowPlayer.OnTv.FAILED) {
+        if (!lost && slide != null && reached == ShowPlayer.OnTv.FAILED) {
             Hint("Casting sometimes drops a photo. Try again; if it still does not come, stop and choose the TV again.")
             Button(onClick = { ShowPlayer.again() }) { Text("Try again") }
+        }
+    }
+}
+
+/**
+ * Choosing a television: the ones found, what is happening while one starts the album, and what to do when none
+ * turns up or the phone is not on Wi-Fi. A screen reader is told as televisions are found.
+ */
+@Composable
+internal fun TvChooser(caster: Caster) {
+    val screens by caster.screens.collectAsState()
+    val castProblem by caster.problem.collectAsState()
+    val link by caster.link.collectAsState()
+    var looked by remember { mutableIntStateOf(0) }
+    var waited by remember { mutableStateOf(false) }
+    var wifi by remember { mutableStateOf(true) }
+    // Nothing after a quarter of a minute is worth a word on what to check; the phone's network is looked at again then.
+    LaunchedEffect(looked) {
+        waited = false
+        wifi = caster.onWifi()
+        delay(15_000)
+        wifi = caster.onWifi()
+        waited = true
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionTitle("Choose a TV")
+        castProblem?.let { Problem(it) }
+        val connecting = link as? TvLink.Connecting
+        if (connecting != null) Progress("Connecting to ${connecting.name}… This takes a few seconds.")
+        if (!wifi) Problem("This phone is not on Wi-Fi. TVs are found only on Wi-Fi: connect this phone to the same Wi-Fi as the TV, then tap Look again.")
+        if (screens.isEmpty()) {
+            if (!waited) {
+                Progress(TvWords.found(0))
+                Hint("The TV needs Chromecast or Google TV, to be switched on, and to be on the same Wi-Fi as this phone.")
+            } else {
+                Column(Modifier.announced(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("No TV found yet. Check that:", style = MaterialTheme.typography.titleSmall)
+                    TvWords.NONE_FOUND.forEachIndexed { i, step -> Text("${i + 1}. $step") }
+                }
+            }
+        } else if (connecting == null) {
+            Text(TvWords.found(screens.size), modifier = Modifier.announced())
+        }
+        for (screen in screens) {
+            Button(modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), onClick = { caster.connect(screen.id) }) { ButtonIcon(AlbumIcons.Tv); Text(screen.name) }
+        }
+        if (waited && screens.isEmpty() || !wifi) {
+            OutlinedButton(onClick = { caster.lookAgain(); looked++ }) { ButtonIcon(AlbumIcons.Search); Text("Look again") }
         }
     }
 }
@@ -126,23 +193,118 @@ internal fun TvMapSwitch() {
     SwitchRow("Map on the TV", if (map) "On: a small map shows where each photo was taken." else "Off. Turn on to show where each photo was taken.", map) { ShowPlayer.setMap(it) }
 }
 
-/** How long each photo stays up when they play by themselves, as a slider. */
+/** How long each photo stays up when they play by themselves, as a slider. Never quicker than a TV can keep up with. */
 @Composable
 internal fun TvPaceSlider() {
     val seconds by ShowPlayer.seconds.collectAsState()
     var sliding by remember { mutableStateOf<Float?>(null) }
     val value = sliding ?: seconds.toFloat()
     val words = "${value.roundToInt()} seconds"
+    val quickest = TvWords.QUICKEST.toFloat()
+    val slowest = TvWords.SLOWEST.toFloat()
     Column {
         Text("Each photo stays for $words", style = MaterialTheme.typography.titleSmall)
         Slider(
-            value = value.coerceIn(3f, 60f),
+            value = value.coerceIn(quickest, slowest),
             onValueChange = { sliding = it },
             onValueChangeFinished = { sliding?.let { ShowPlayer.setSeconds(it.roundToInt()) }; sliding = null },
-            valueRange = 3f..60f,
-            steps = 56,
+            valueRange = quickest..slowest,
+            steps = TvWords.SLOWEST - TvWords.QUICKEST - 1,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "How long each photo stays"; stateDescription = words },
         )
+    }
+}
+
+/** Previous, Play or Pause, and Next: the same three buttons, with the same words, on every remote. */
+@Composable
+internal fun TvTransport(modifier: Modifier = Modifier) {
+    val playing by ShowPlayer.playing.collectAsState()
+    val elsewhere by ShowPlayer.elsewhere.collectAsState()
+    val on = playing || elsewhere
+    val tight = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+    ButtonRow(
+        modifier,
+        share(1f) { m -> OutlinedButton(modifier = m.heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(-1) }) { Icon(AlbumIcons.Previous, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Previous") } },
+        share(1f) { m ->
+            Button(modifier = m.heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.setPlaying(!on) }) {
+                Icon(if (on) AlbumIcons.Pause else AlbumIcons.Play, contentDescription = null)
+                Spacer(Modifier.width(4.dp))
+                Text(if (on) "Pause" else "Play")
+            }
+        },
+        share(1f) { m -> OutlinedButton(modifier = m.heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(1) }) { Text("Next"); Spacer(Modifier.width(4.dp)); Icon(AlbumIcons.Next, contentDescription = null) } },
+    )
+}
+
+/** One line under the remote's buttons on what Play does or is doing. */
+@Composable
+internal fun TvPlayNote(connected: Boolean) {
+    val playing by ShowPlayer.playing.collectAsState()
+    val elsewhere by ShowPlayer.elsewhere.collectAsState()
+    val seconds by ShowPlayer.seconds.collectAsState()
+    Hint(
+        when {
+            elsewhere && !playing -> "Another phone is playing this slideshow. Pause stops it; Previous and Next still work."
+            playing && !connected -> "Will play once a TV is chosen: a new photo every $seconds seconds."
+            playing -> "Playing by itself: a new photo every $seconds seconds. It keeps going with the app closed."
+            else -> "Play moves on by itself every $seconds seconds."
+        },
+    )
+}
+
+/**
+ * Stop: the television goes back to what it shows when idle. With another phone connected to the same television,
+ * the member is asked whether to stop it for everyone or only put this phone's remote down.
+ */
+@Composable
+internal fun TvStopButton(modifier: Modifier = Modifier.fillMaxWidth(), words: String = "Stop showing on the TV") {
+    var asking by remember { mutableStateOf(false) }
+    OutlinedButton(modifier = modifier.semantics { contentDescription = "Stop showing on the TV" }, onClick = { if (ShowPlayer.phones > 1) asking = true else ShowPlayer.stopShow() }) {
+        ButtonIcon(AlbumIcons.Close)
+        Text(words)
+    }
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text("Stop the TV for everyone?") },
+            text = { Text("Another phone is connected to this TV too. You can stop the slideshow for everyone, or just put this phone's remote down and leave the TV to them.") },
+            confirmButton = { Button(onClick = { asking = false; ShowPlayer.stopShow() }) { Text("Stop for everyone") } },
+            dismissButton = { OutlinedButton(onClick = { asking = false; ShowPlayer.leaveShow() }) { Text("Just this phone") } },
+        )
+    }
+}
+
+/**
+ * Along the top of the main screens while the album is on a television: which one, the way back to its remote, and
+ * Stop, so turning it off is always one tap away. Nothing at all when no television is connected.
+ */
+@Composable
+internal fun TvBar() {
+    val tv by ShowPlayer.tv.collectAsState()
+    val name = tv ?: return
+    val remote: @Composable (Modifier) -> Unit = { m -> OutlinedButton(modifier = m, onClick = { ShowPlayer.openRemote() }) { Text("TV remote") } }
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
+        val words: @Composable (Modifier) -> Unit = { m ->
+            Row(m, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(AlbumIcons.Tv, contentDescription = null, modifier = Modifier.size(24.dp))
+                Text("Showing on $name", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+        }
+        if (bigText()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = ScreenEdge, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                words(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    remote(Modifier.weight(1f))
+                    TvStopButton(Modifier.weight(1f), "Stop")
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(horizontal = ScreenEdge, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                words(Modifier.weight(1f))
+                remote(Modifier)
+                TvStopButton(Modifier, "Stop")
+            }
+        }
     }
 }
 
@@ -161,7 +323,7 @@ internal fun CastButton(api: AlbumApi, baseUrl: String, title: String, modifier:
 }
 
 /**
- * These photos on a television: choose the TV, and the photo at `first` goes up. Next and Back move through the
+ * These photos on a television: choose the TV, and the photo at `first` goes up. Next and Previous move through the
  * rest, or they play by themselves. Closing this leaves the television on: the member can go on looking through
  * the album, and any photo they open goes up. Stop ends it.
  */
@@ -169,10 +331,7 @@ internal fun CastButton(api: AlbumApi, baseUrl: String, title: String, modifier:
 internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List<String>, first: Int = 0, onClose: () -> Unit) {
     val context = LocalContext.current
     val caster = remember { Casting.ready(context, baseUrl, title) }
-    val screens by caster.screens.collectAsState()
     val connected by caster.connected.collectAsState()
-    val castProblem by caster.problem.collectAsState()
-    val playing by ShowPlayer.playing.collectAsState()
     val slide by ShowPlayer.current.collectAsState()
     val listed by ShowPlayer.shown.collectAsState()
     var problem by remember { mutableStateOf<String?>(null) }
@@ -198,7 +357,7 @@ internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List
                 Casting.fetch(api, chunk)
                 val inOrder = Casting.known(window)
                 ShowPlayer.list(inOrder)
-                // The photo Cast was tapped on goes up, whatever was on the television before.
+                // The photo Cast was tapped on goes up, whatever was on the television before (see `ShowPlayer.heard`).
                 if (!put) (inOrder.firstOrNull { it.id == ids.getOrNull(start) } ?: inOrder.firstOrNull())?.let { ShowPlayer.show(it); put = true }
             }
         } catch (e: CancellationException) {
@@ -221,17 +380,10 @@ internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List
                     if (!caster.available) {
                         Problem("This phone cannot cast: it needs Google Play services, which it does not have or which are out of date.")
                     } else if (tv == null) {
-                        SectionTitle("Choose a TV")
-                        castProblem?.let { Problem(it) }
-                        if (screens.isEmpty()) {
-                            Progress("Looking for TVs…")
-                            Hint("The TV needs Chromecast or Google TV, to be switched on, and to be on the same Wi-Fi as this phone.")
-                        }
-                        for (screen in screens) {
-                            Button(modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), onClick = { caster.connect(screen.id) }) { ButtonIcon(AlbumIcons.Tv); Text(screen.name) }
-                        }
+                        TvChooser(caster)
                     } else {
                         TvStatusLine(tv)
+                        TvStopButton()
                     }
 
                     val up = slide
@@ -249,24 +401,14 @@ internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List
                                         else -> "First up"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.announced(),
                                 )
                                 (up.title ?: up.caption)?.let { Text((if (up.video != null) "Video: " else "") + it, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                                 listOfNotNull(up.day, up.place).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { Hint(it) }
                             }
                         }
                         if (listed.size > 1) {
-                            ButtonRow(
-                                Modifier,
-                                share(1f) { m -> OutlinedButton(modifier = m.heightIn(min = 56.dp), onClick = { ShowPlayer.step(-1) }) { ButtonIcon(AlbumIcons.ChevronLeft); Text("Back") } },
-                                share(1f) { m -> Button(modifier = m.heightIn(min = 56.dp), onClick = { ShowPlayer.step(1) }) { Text("Next"); ButtonIcon(AlbumIcons.ChevronRight) } },
-                            )
-                            if (tv != null) {
-                                OutlinedButton(onClick = { ShowPlayer.setPlaying(!playing) }) {
-                                    ButtonIcon(if (playing) AlbumIcons.Pause else AlbumIcons.Play)
-                                    Text(if (playing) "Pause" else "Play them one after another")
-                                }
-                            }
+                            TvTransport()
+                            TvPlayNote(tv != null)
                             TvPaceSlider()
                         }
                     } else if (loading) {
@@ -276,8 +418,7 @@ internal fun CastPhotos(api: AlbumApi, baseUrl: String, title: String, ids: List
                     }
                     if (Caster.OWN_PAGE) TvMapSwitch()
                     if (tv != null) {
-                        Hint("The TV stays on when you go back. Open any photo in the album, from the timeline, a search or the map, and it goes up on the TV.")
-                        OutlinedButton(onClick = { ShowPlayer.stopShow() }) { Text("Stop showing on the TV") }
+                        Hint("The TV stays on when you go back. Open any photo in the album, from the timeline, a search or the map, and it goes up on the TV. To stop it later, tap Stop in the bar along the top of the app, or in the notification.")
                     }
                 }
             }

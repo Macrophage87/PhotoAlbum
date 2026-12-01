@@ -31,6 +31,7 @@ import com.cieply.album.TabFrame
 import com.cieply.album.MoreScreen
 import com.cieply.album.PeopleScreen
 import com.cieply.album.PlaceScreen
+import com.cieply.album.RemoteScreen
 import com.cieply.album.SetupScreen
 import com.cieply.album.Show
 import com.cieply.album.ShowsScreen
@@ -309,8 +310,43 @@ class ScreenshotsTest {
         capture("tv-shows")
     }
 
+    // The TV remote for a trip. With no Google Play services here it says this phone cannot cast; the rest of it
+    // (the photo up next, the three buttons, the settings, the days and the photos) is what a phone with them shows.
+    @Test
+    fun remote() {
+        show { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote")
+    }
+
+    @Test
+    fun remoteLargeText() {
+        show(fontScale = 1.5f) { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote-large-text")
+    }
+
+    @Test
+    fun remoteHugeText() {
+        show(fontScale = 2f) { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote-huge-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun remoteSmallPhone() {
+        show { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote-small-phone")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun remoteLandscape() {
+        show { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("landscape-tv-remote")
+    }
+
     @Test
     fun signIn() {
+
         show { SetupScreen(TokenStore(rule.activity), handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
         capture("sign-in")
     }
