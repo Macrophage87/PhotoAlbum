@@ -658,7 +658,7 @@ model Photo {
 /// removed and any details it carried that the album's copy lacked were added to that copy. Kept so a phone or
 /// browser asking after the upload's id hears where it went (src/lib/media/same-photo.ts).
 model PhotoMerge {
-  /// The id the upload was given, which no longer exists.
+  /// The id the upload was given, which no longer exists (or "fill-in:<id>" for a file sent only to fill in details).
   fromId    String   @id
   intoId    String
   into      Photo    @relation(fields: [intoId], references: [id], onDelete: Cascade)
@@ -666,6 +666,9 @@ model PhotoMerge {
   details   String[] @default([])
   byId      String?
   createdAt DateTime @default(now())
+  /// The photograph's earlier original when this file took its place ("original"): kept in the photograph's folder,
+  /// not deleted. A file sent only to fill in details has `fromId` "fill-in:<id>".
+  replacedOriginal String?
 
   @@index([intoId])
 }

@@ -7,7 +7,8 @@
  * is added. So a phone that guessed wrong — or anybody sending the album a pile of files this way — cannot add a
  * single photograph to it. When it is the same picture, the album's copy takes only what it lacks
  * (src/lib/media/same-photo.ts): never a date or a place somebody set, never another trip, and the photograph stays
- * whoever's it was. If the phone's file is the richer original it is kept in place of the stripped one.
+ * whoever's it was. If the phone's file is the richer original it is kept in place of the stripped one, which stays
+ * beside it; a PhotoMerge row records who added what, and when.
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
