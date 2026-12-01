@@ -566,6 +566,8 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
             filed += r.filed
             notYours += r.notYours
         }
+        // Moved: the album-wide pages' kept lists no longer stand (Kept.forgetPhotos).
+        Kept.forgetPhotos()
         Filed(filed, notYours)
     }
 

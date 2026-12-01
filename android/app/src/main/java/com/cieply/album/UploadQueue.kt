@@ -232,8 +232,13 @@ class UploadQueue private constructor(private val file: File) {
     /** Records how one file ended. A file the album has is remembered, so the library can tick it. */
     fun finish(id: String, state: ItemState, message: String? = null, photoId: String? = null, albumStatus: String? = null) = synchronized(lock) {
         val item = current.items.firstOrNull { it.id == id } ?: return@synchronized
-        // Sent again, it is read again: what the album said about it before no longer stands.
-        val done = item.copy(state = state, message = message, photoId = photoId ?: item.photoId, albumStatus = albumStatus, placedIn = null, placedSlug = null, placedTripId = null)
+        // Sent again, it is read again: what the album said about it before no longer stands. Once the album has it,
+        // the note that Android kept stopping it is over with too.
+        val inAlbumNow = state == ItemState.SENT || state == ItemState.ALREADY
+        // (Also its earlier wording, which a queue saved by an older version of the app may still hold.)
+        val cutOffNote = item.note == UploadRules.CUT_OFF_NOTE || item.note?.startsWith("This is a big file, and Android keeps stopping it") == true
+        val note = if (inAlbumNow && cutOffNote) null else item.note
+        val done = item.copy(state = state, message = message, photoId = photoId ?: item.photoId, albumStatus = albumStatus, placedIn = null, placedSlug = null, placedTripId = null, note = note)
         val inAlbum = state == ItemState.SENT || state == ItemState.ALREADY || state == ItemState.LINKED
         save(QueueFile(current.items.map { if (it.id == id) done else it }, if (inAlbum) current.sent + item.key else current.sent))
     }

@@ -13,12 +13,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,13 +54,28 @@ object WrongTripJson {
         return (0 until a.length()).map { a.getString(it) }
     }
 
-    /** "Moved 3 photos to Italy 2025." with whatever stayed behind and why. */
+    /**
+     * "Moved 3 photos to Italy 2025." with whatever stayed behind and why. Activities and routes that went are named
+     * too ("Moved 3 photos and 1 activity to …"), so a move of only those does not read as "Moved 0 photos".
+     */
     fun moved(body: String): WrongTripMoved {
         val o = JSONObject(body)
         val n = o.optInt("moved", 0)
+        val activities = o.optInt("activities", 0)
+        val routes = o.optInt("routes", 0)
         val to = o.optJSONObject("to")?.let { str(it, "title") } ?: "photos without a trip"
         val notes = o.optJSONArray("notes")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
-        return WrongTripMoved((listOf("Moved ${if (n == 1) "1 photo" else "$n photos"} to $to.") + notes).joinToString(" "), str(o, "undo"))
+        val what = listOfNotNull(
+            if (n > 0) (if (n == 1) "1 photo" else "$n photos") else null,
+            if (activities > 0) (if (activities == 1) "1 activity" else "$activities activities") else null,
+            if (routes > 0) (if (routes == 1) "1 route" else "$routes routes") else null,
+        )
+        val head = when (what.size) {
+            0 -> "Nothing was moved."
+            1 -> "Moved ${what[0]} to $to."
+            else -> "Moved ${what.dropLast(1).joinToString(", ")} and ${what.last()} to $to."
+        }
+        return WrongTripMoved((listOf(head) + notes).joinToString(" "), str(o, "undo"))
     }
 
     fun back(body: String): Int = JSONObject(body).optInt("back", 0)
@@ -96,92 +110,108 @@ internal fun AlbumApi.wrongTripKeep(slug: String, key: String) {
 internal fun AlbumApi.wrongTripUndo(token: String): Int = wrongRead { WrongTripJson.back(postJson("/api/v1/album/arrange/mismatch", WrongTripJson.undoRequest(token))) }
 
 /** Where a move is going: a trip, or no trip (`id` null). */
-private data class WrongTripTarget(val key: String, val id: String?, val title: String)
+internal data class WrongTripTarget(val key: String, val id: String?, val title: String)
+
+/**
+ * What the questions have said, and what can be taken back, kept by the trip page above its grid: the card is drawn
+ * inside the grid, which forgets what it draws once that scrolls away or a photo is opened, and "Undo" must not go
+ * with it.
+ */
+internal class WrongTripState {
+    var notes by mutableStateOf<List<WrongTripNote>>(emptyList())
+
+    /** The trip and round of fetching the notes were last asked for, so scrolling back does not ask again. */
+    var askedFor by mutableStateOf<Pair<String, Int>?>(null)
+    var busy by mutableStateOf(false)
+    var said by mutableStateOf<String?>(null)
+    var undo by mutableStateOf<String?>(null)
+    var problem by mutableStateOf<String?>(null)
+    var asking by mutableStateOf<Pair<WrongTripTarget, List<String>>?>(null)
+    var choosingFor by mutableStateOf<String?>(null)
+    var trips by mutableStateOf<List<Trip>?>(null)
+}
 
 /**
  * The questions on a trip's page, each with "Move them to …" and "They belong here", and "Choose another trip" for
  * when no trip fits or the member knows better. Moving asks first, with the album's own words for what goes, what
  * stays and who will see them. `again` changes whenever the trip's photos are fetched again; `onChanged` asks for that.
+ * `state` and `scope` are the trip page's (see [WrongTripState]), so a move under way, its words and its Undo outlast
+ * the card scrolling out of view.
  */
 @Composable
-internal fun WrongTripNotes(api: AlbumApi, tripId: String, slug: String, again: Int, onChanged: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var notes by remember { mutableStateOf<List<WrongTripNote>>(emptyList()) }
-    var busy by remember { mutableStateOf(false) }
-    var said by remember { mutableStateOf<String?>(null) }
-    var undo by remember { mutableStateOf<String?>(null) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var asking by remember { mutableStateOf<Pair<WrongTripTarget, List<String>>?>(null) }
-    var choosingFor by remember { mutableStateOf<String?>(null) }
-    var trips by remember { mutableStateOf<List<Trip>?>(null) }
+internal fun WrongTripNotes(api: AlbumApi, tripId: String, slug: String, again: Int, state: WrongTripState, scope: CoroutineScope, onChanged: () -> Unit) {
     // Asked quietly: a trip whose questions cannot be fetched just shows none.
     LaunchedEffect(slug, again) {
-        notes = try {
+        if (state.askedFor == (slug to again)) return@LaunchedEffect
+        state.notes = try {
             withContext(Dispatchers.IO) { api.wrongTripNotes(slug) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             emptyList()
         }
+        state.askedFor = slug to again
     }
     fun work(what: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        problem = null
+        if (state.busy) return
+        state.busy = true
+        state.problem = null
         scope.launch {
             try {
                 what()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                problem = reachProblem(e)
+                state.problem = reachProblem(e)
+                // Too late to take back (the hour is up, or it was taken back already): the button goes.
+                if (e is AlbumException && e.status == 410) state.undo = null
             } finally {
-                busy = false
+                state.busy = false
             }
         }
     }
     fun ask(target: WrongTripTarget) = work {
-        asking = target to withContext(Dispatchers.IO) { api.wrongTripPreview(slug, target.key, target.id) }
+        state.asking = target to withContext(Dispatchers.IO) { api.wrongTripPreview(slug, target.key, target.id) }
     }
 
-    if (notes.isEmpty() && said == null && problem == null) return
+    if (state.notes.isEmpty() && state.said == null && state.problem == null) return
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (notes.isNotEmpty()) SectionTitle("Are these on the right trip?")
-            said?.let { Said(it) }
-            undo?.let { token ->
-                OutlinedButton(enabled = !busy, onClick = {
+            if (state.notes.isNotEmpty()) SectionTitle("Are these on the right trip?")
+            state.said?.let { Said(it) }
+            state.undo?.let { token ->
+                OutlinedButton(enabled = !state.busy, onClick = {
                     work {
                         val n = withContext(Dispatchers.IO) { api.wrongTripUndo(token) }
-                        undo = null
-                        said = if (n == 1) "Moved 1 photo back to this trip." else "Moved $n photos back to this trip."
+                        state.undo = null
+                        state.said = if (n == 1) "Moved 1 photo back to this trip." else "Moved $n photos back to this trip."
                         onChanged()
                     }
                 }) { Text("Undo") }
             }
-            problem?.let { Problem(it) }
-            for (n in notes) {
+            state.problem?.let { Problem(it) }
+            for (n in state.notes) {
                 Text(n.text)
                 val likelyId = n.likelyId
                 if (likelyId != null) {
-                    Button(enabled = !busy, onClick = { ask(WrongTripTarget(n.key, likelyId, n.likelyTitle ?: "that trip")) }) { Text("Move them to ${n.likelyTitle ?: "that trip"}") }
+                    Button(enabled = !state.busy, onClick = { ask(WrongTripTarget(n.key, likelyId, n.likelyTitle ?: "that trip")) }) { Text("Move them to ${n.likelyTitle ?: "that trip"}") }
                 }
                 ButtonRow(
                     Modifier,
                     share(1f) { m ->
-                        OutlinedButton(modifier = m, enabled = !busy, onClick = {
+                        OutlinedButton(modifier = m, enabled = !state.busy, onClick = {
                             work {
                                 withContext(Dispatchers.IO) { api.wrongTripKeep(slug, n.key) }
-                                said = "Kept on this trip. You will not be asked about them again."
-                                undo = null
+                                state.said = "Kept on this trip. You will not be asked about them again."
+                                state.undo = null
                                 onChanged()
                             }
                         }) { Text("They belong here") }
                     },
                     share(1f) { m ->
-                        OutlinedButton(modifier = m, enabled = !busy, onClick = {
-                            choosingFor = n.key
-                            if (trips == null) work { trips = withContext(Dispatchers.IO) { api.trips() } }
+                        OutlinedButton(modifier = m, enabled = !state.busy, onClick = {
+                            state.choosingFor = n.key
+                            if (state.trips == null) work { state.trips = withContext(Dispatchers.IO) { api.trips() } }
                         }) { Text(if (likelyId != null) "Choose another trip" else "Choose where they go") }
                     },
                 )
@@ -189,31 +219,31 @@ internal fun WrongTripNotes(api: AlbumApi, tripId: String, slug: String, again: 
         }
     }
 
-    choosingFor?.let { key ->
+    state.choosingFor?.let { key ->
         AlertDialog(
-            onDismissRequest = { choosingFor = null },
+            onDismissRequest = { state.choosingFor = null },
             title = { Text("Where do they go?") },
             text = {
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val list = trips
-                    val wrong = problem
+                    val list = state.trips
+                    val wrong = state.problem
                     if (list == null && wrong != null) {
                         Problem(wrong)
                     } else if (list == null) {
                         Progress("Asking the album…")
                     } else {
-                        Line("No trip", "They stay in the album, with photos without a trip.") { choosingFor = null; ask(WrongTripTarget(key, null, "no trip")) }
-                        for (t in list.filter { it.id != tripId && it.title.isNotBlank() }) Line(t.title, listOf(t.startDate, t.endDate).filter { it.isNotBlank() }.joinToString(" to ")) { choosingFor = null; ask(WrongTripTarget(key, t.id, t.title)) }
+                        Line("No trip", "They stay in the album, with photos without a trip.") { state.choosingFor = null; ask(WrongTripTarget(key, null, "no trip")) }
+                        for (t in list.filter { it.id != tripId && it.title.isNotBlank() }) Line(t.title, Helpers.tripDays(t.startDate, t.endDate)) { state.choosingFor = null; ask(WrongTripTarget(key, t.id, t.title)) }
                     }
                 }
             },
-            confirmButton = { OutlinedButton(onClick = { choosingFor = null }) { Text("Cancel") } },
+            confirmButton = { OutlinedButton(onClick = { state.choosingFor = null }) { Text("Cancel") } },
         )
     }
 
-    asking?.let { (target, lines) ->
+    state.asking?.let { (target, lines) ->
         AlertDialog(
-            onDismissRequest = { asking = null },
+            onDismissRequest = { state.asking = null },
             title = { Text("Move them?") },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -222,16 +252,16 @@ internal fun WrongTripNotes(api: AlbumApi, tripId: String, slug: String, again: 
             },
             confirmButton = {
                 Button(onClick = {
-                    asking = null
+                    state.asking = null
                     work {
                         val r = withContext(Dispatchers.IO) { api.wrongTripMove(slug, target.key, target.id) }
-                        said = r.text
-                        undo = r.undo
+                        state.said = r.text
+                        state.undo = r.undo
                         onChanged()
                     }
                 }) { Text("Move them") }
             },
-            dismissButton = { OutlinedButton(onClick = { asking = null }) { Text("Cancel") } },
+            dismissButton = { OutlinedButton(onClick = { state.asking = null }) { Text("Cancel") } },
         )
     }
 }

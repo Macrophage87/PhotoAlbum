@@ -327,6 +327,22 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
     LaunchedEffect(api, kind, filter, newest, family, again) {
         if (reusing) {
             reusing = false
+            // Drawn from memory at once, where it was left. The first page is still asked for behind it, quietly, and
+            // when the album's has changed since (a photo added, a heart, the trash) the list starts again from it.
+            val asked = filter
+            val order = newest
+            val whose = family
+            val gen = generation
+            val page = fetched({ }) { api.explorePage(kind, asked, order, whose, null) } ?: return@LaunchedEffect
+            val first = page.items.distinctBy { it.id }
+            if (gen == generation && ExploreKept.changed(items ?: emptyList(), first)) {
+                generation++
+                loadingMore = false
+                moreProblem = null
+                fetchedAt = System.currentTimeMillis()
+                items = first
+                next = if (page.items.isEmpty()) null else page.next
+            }
             return@LaunchedEffect
         }
         generation++

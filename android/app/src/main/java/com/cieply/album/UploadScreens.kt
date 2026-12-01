@@ -36,12 +36,11 @@ object UploadCheck {
      */
     fun check(context: Context, api: AlbumApi) {
         val queue = UploadQueue.get(context)
-        val ids = queue.state.value.items
-            .filter { (it.state == ItemState.SENT || it.state == ItemState.ALREADY) && it.photoId != null }
-            .mapNotNull { it.photoId }.distinct().takeLast(200)
-        if (ids.isEmpty()) return
-        val answers = UploadRules.statuses(api.getJson("/api/photos/status?ids=" + ids.joinToString(",")))
-        queue.noteAlbum(answers, ids.toSet())
+        // Every line is asked about, as many at a time as the album answers: one never asked would wait for ever.
+        for (ids in UploadRules.statusBatches(queue.state.value.items)) {
+            val answers = UploadRules.statuses(api.getJson("/api/photos/status?ids=" + ids.joinToString(",")))
+            queue.noteAlbum(answers, ids.toSet())
+        }
     }
 
     /** Whether any line is still waiting for the album to finish reading it, so a screen keeps asking. */
@@ -83,10 +82,12 @@ internal fun WaitingNote(queue: QueueFile, onTryNow: () -> Unit) {
     val context = LocalContext.current
     var connection by remember { mutableStateOf(UploadWorker.connection(context)) }
     var trouble by remember { mutableStateOf(UploadWorker.trouble(context)) }
+    var full by remember { mutableStateOf(UploadWorker.full(context)) }
     LaunchedEffect(Unit) {
         while (true) {
             connection = withContext(Dispatchers.IO) { UploadWorker.connection(context) }
             trouble = UploadWorker.trouble(context)
+            full = UploadWorker.full(context)
             delay(2000)
         }
     }
@@ -101,8 +102,9 @@ internal fun WaitingNote(queue: QueueFile, onTryNow: () -> Unit) {
         autoMobileData = AutoUpload.mobileData(context),
         trouble = trouble,
         updateNeeded = update,
+        full = full,
     )
-    val words = UploadRules.waitWords(reason) ?: return
+    val words = UploadRules.waitWords(reason, AlbumAdmin.called()) ?: return
     when (reason) {
         WaitReason.IN_TURN, WaitReason.STARTING -> Hint(words)
         else -> Problem(words)

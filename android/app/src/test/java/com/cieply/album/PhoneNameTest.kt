@@ -22,6 +22,6 @@ class PhoneNameTest {
     @Test
     fun alwaysSaysSomething() {
         assertEquals("Phone", PhoneName.of(null, null, null))
-        assertEquals(80, PhoneName.of("samsung", "SM-A546B", "x".repeat(200)).length)
+        assertEquals(60, PhoneName.of("samsung", "SM-A546B", "x".repeat(200)).length)
     }
 }

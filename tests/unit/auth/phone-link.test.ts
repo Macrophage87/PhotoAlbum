@@ -3,6 +3,9 @@ import { db } from "@/lib/db";
 import { resetTestDb } from "../helpers/reset";
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, getAll: () => [] }) }));
+// A mail server that never answers: the phone must get its token all the same.
+const sendMail = vi.hoisted(() => vi.fn(() => new Promise<void>(() => {})));
+vi.mock("@/lib/auth/email", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/auth/email")>()), sendMail }));
 
 import { appScheme, challengeOf, createPhoneLink, isChallenge, PHONE_LINK_TTL_MS, redeemPhoneLink } from "@/lib/auth/phone-link";
 import { readDeviceUser } from "@/lib/auth/device-token";
@@ -103,5 +106,7 @@ describe("connecting a phone through the album's own sign-in", () => {
     const body = (await ok.json()) as { token: string; name: string };
     expect(body.name).toBe("Pixel 9");
     expect((await readDeviceUser(db, body.token))?.id).toBe(userId);
+    // The member is emailed, and the answer did not wait for that mail (which never finishes here).
+    expect(sendMail).toHaveBeenCalled();
   });
 });

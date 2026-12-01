@@ -112,6 +112,16 @@ object Notifier {
         show(context, builder)
     }
 
+    /**
+     * The album's storage is full: nothing more can be added until `admin` makes room. What is waiting stays on the
+     * phone, and goes when the app is next opened once there is room.
+     */
+    fun albumFull(context: Context, left: Int, admin: String) {
+        val text = "${Helpers.progressLine(left)}. Nothing more can be added until $admin makes room. Nothing is lost: once there is room, open the app and they will be added."
+        stopSending(context)
+        show(context, builder(context, "The album is full", text, needsYou = true).setStyle(NotificationCompat.BigTextStyle().bigText(text)))
+    }
+
     /** Nothing left to send. */
     fun finished(context: Context, inAlbum: Int, failed: Int, tooBig: Int) {
         stopSending(context)

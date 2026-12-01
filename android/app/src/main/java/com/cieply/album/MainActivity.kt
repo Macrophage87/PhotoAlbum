@@ -367,7 +367,8 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             val kept = withContext(Dispatchers.IO) { store.read() }
             if (kept != null) {
                 signIn = kept
-                if (!finishing) screen = Screen.Home
+                // Only from the sign-in screen it stood on: a screen brought back after Android ended the app stays.
+                if (!finishing && screen == Screen.Setup) screen = Screen.Home
                 unlocking = false
                 return@LaunchedEffect
             }
@@ -457,7 +458,8 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
     if (photosRemote) {
         val ids = remember { ShowPlayer.shown.value.map { it.id } }
         val first = remember { ids.indexOf(ShowPlayer.current.value?.id).coerceAtLeast(0) }
-        CastPhotos(api, current.baseUrl, ShowPlayer.title, ids, first, onClose = { photosRemote = false })
+        // Only the remote: opening it changes nothing on the TV (the photo on it, or the map).
+        CastPhotos(api, current.baseUrl, ShowPlayer.title, ids, first, putUp = false, onClose = { photosRemote = false })
     }
     // A route file shared from another app opens onto choosing its trip, once signed in.
 
@@ -483,7 +485,8 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
     val here = keyOf(screen)
     val before = remember { arrayOf(here) }
     if (before[0] != here) {
-        if (before[0].substringBefore(':') in OneTask) kept.removeState(before[0])
+        // A search, too: the words typed on the front page are what the next search opens on, not the last one's.
+        if (before[0].substringBefore(':') in OneTask || before[0].startsWith("explore:${ExploreKind.SEARCH.name}:")) kept.removeState(before[0])
         before[0] = here
     }
     kept.SaveableStateProvider(here) {
@@ -494,7 +497,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
         }
         Screen.Help -> {
             BackHandler { screen = hub }
-            HelpScreen(api, current.baseUrl, onBack = { screen = hub })
+            HelpScreen(api, current.baseUrl, onBack = { screen = hub }, me = member?.email)
         }
         Screen.FillIn -> {
             BackHandler { screen = hub }
@@ -707,8 +710,12 @@ internal fun SetupScreen(
         } catch (e: Exception) {
             problem = reachProblem(e)
             busy = false
-            waiting = false
-            store.clearPending()
+            // Only an album that said no ends this round. A dropped connection keeps its secret, so tapping the link
+            // in the email again (or any other email from this round) can still finish it.
+            if (e is AlbumException && e.status in 400..499) {
+                waiting = false
+                store.clearPending()
+            }
             onHandled()
         }
     }
@@ -761,8 +768,9 @@ internal fun SetupScreen(
         } else if (waiting) {
             // Waiting for the email. Asking again is a step back, not the one big button: the member is told what to
             // do next, and the email already on its way still works if they do open the page again.
-            SectionTitle("Check your email on this phone")
-            Text("We sent you an email. Open it on this phone and tap the link in it. The page that opens will bring you back here.")
+            SectionTitle("Finish signing in")
+            // Said as what happens if the browser asks for an email: one already signed in there sends none.
+            Text("Finish on the sign-in page in the browser. If it asks for your email, the album sends you one: open it on this phone and tap the link in it. The page that opens will bring you back here.")
             Text("Reading your email on a computer or tablet instead? The email also has a short code. Type that code into the sign-in page in this phone's browser.")
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = openSignIn) { Text("Open the sign-in page again") }
             Hint("No email after a few minutes? Look in your spam folder, then open the sign-in page again.")
@@ -994,6 +1002,8 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onSignOut: () -> Unit
     var asked by remember { mutableIntStateOf(0) }
     // Android said no, or stopped asking: the steps to allow it in the phone's settings are shown.
     var refused by remember { mutableStateOf(false) }
+    // The privacy page found no browser on this phone, to say so under its line.
+    var noBrowser by remember { mutableStateOf(false) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         asked++
         refused = Media.libraryAccess(context) != LibraryAccess.ALL || !Media.mediaLocationGranted(context)
@@ -1022,7 +1032,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onSignOut: () -> Unit
                                 LibraryAccess.NONE -> "Photos and videos: none yet."
                             },
                         )
-                        if (location) Said("Where each photo was taken: allowed.") else Problem("Where each photo was taken: not allowed. Photos are added without their place.")
+                        if (location) Said("Where each photo was taken: allowed.") else Problem("Where each photo was taken: not allowed. Photos cannot be added until this is allowed.")
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) {
                             Text(if (access == LibraryAccess.NONE) "Allow access" else "Change what is allowed")
                         }
@@ -1036,7 +1046,15 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onSignOut: () -> Unit
                 SectionTitle("Account")
                 Line("Phones signed in", "See them, and sign one out.", icon = AlbumIcons.Person, onClick = onPhones)
                 // The album's privacy page, which opens without signing in: who can see what, and what leaves the album.
-                Line("Privacy", "Who can see your photos, and what leaves the album.", onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(api.address("/privacy")))) })
+                Line("Privacy", "Who can see your photos, and what leaves the album.", onClick = {
+                    noBrowser = try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(api.address("/privacy"))))
+                        false
+                    } catch (e: Exception) {
+                        true
+                    }
+                })
+                if (noBrowser) Problem("This phone has no browser to open the album's website.", Modifier.announced())
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onSignOut) { Text("Sign out of this phone") }
 
                 SectionTitle("Advanced")
@@ -1440,7 +1458,9 @@ private fun QueueScreen(
     var removing by remember { mutableStateOf<QueueItem?>(null) }
 
     // The album is asked how each file it took has turned out: often while some are still being read, then now and then.
-    LaunchedEffect(api) {
+    // Started again (so asked at once) when a line newly waits for its answer, rather than after the long wait.
+    val unsettled = UploadCheck.unsettled(queue)
+    LaunchedEffect(api, unsettled) {
         while (true) {
             try {
                 withContext(Dispatchers.IO) { UploadCheck.check(context, api) }

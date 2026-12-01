@@ -693,8 +693,10 @@ internal fun Viewer(
     }
 
     // Full screen: the bars step aside and the photo has the whole screen. A tap on the photo, the button in its
-    // corner, or Back brings them again.
-    var bars by rememberSaveable { mutableStateOf(true) }
+    // corner, or Back brings them again. Not saved with the screen: which photo is open is not either, so a saved
+    // "hidden" would be handed to the next photo opened, which would then open with no buttons. (Turning the phone
+    // does not start the screen again, so nothing is lost by that.)
+    var bars by remember { mutableStateOf(true) }
     val zoom = remember { Zoom() }
     LaunchedEffect(pager.currentPage) { zoom.reset() }
     FullScreenWindow(!bars)
@@ -930,6 +932,8 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     var loadProblem by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     var again by remember { mutableIntStateOf(0) }
+    // The "Are these on the right trip?" card's words and Undo, kept here rather than in the grid that draws it.
+    val wrongTrip = remember(show.slug) { WrongTripState() }
     // What was fetched last time this trip was open is drawn at once, so going back to it finds it where it was left;
     // it is asked for again meanwhile (Navigation.kt).
     val keptKey = "place:${show.kind}:${show.slug}"
@@ -1127,7 +1131,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                         if (cut || whole) TextButton(onClick = { whole = !whole }) { Text(if (whole) "Show less of this" else "Read all of this") }
                     }
                     // A day that looks like another trip's, asked only of whoever arranges this one (see WrongTrip.kt).
-                    if (isTrip && !selecting) WrongTripNotes(api, show.id, show.slug, again, onChanged = { again++ })
+                    if (isTrip && !selecting) WrongTripNotes(api, show.id, show.slug, again, wrongTrip, scope, onChanged = { again++ })
                     if (selecting) {
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { stopChoosing(); said = null }) { Text("Stop choosing photos") }
                     } else {

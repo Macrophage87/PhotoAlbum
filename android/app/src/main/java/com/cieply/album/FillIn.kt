@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -124,11 +125,16 @@ internal object FillInPhone {
         return try {
             FillInRules.answer(api.postBody("/api/v1/album/photos/${Uri.encode(candidate.missing.id)}/fill-in", body, mapOf("x-file-name" to Helpers.encodeFileName(name))))
         } catch (e: AlbumException) {
-            // Taken out of the album meanwhile: nothing to fill in.
-            if (e.status == 404) FillInAnswer(FillInResult.GONE, emptyList()) else null
+            FillInRules.refused(e.status)
         } catch (e: IOException) {
             null
         } catch (e: SecurityException) {
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Anything else the phone throws while reading the file (Android refusing the original, say): counted as
+            // not sent, rather than closing the app.
             null
         }
     }
@@ -166,6 +172,11 @@ internal fun FillInScreen(api: AlbumApi, onBack: () -> Unit) {
                     FillStage.Failed(e.message ?: "The album could not be reached. Try again later.")
                 } catch (e: org.json.JSONException) {
                     FillStage.Failed("The album's list could not be read. The album may need updating.")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Anything else the phone throws while reading its own library: said, rather than closing the app.
+                    FillStage.Failed("Something went wrong on this phone while looking. Try again.")
                 }
             }
         }
@@ -186,7 +197,8 @@ internal fun FillInScreen(api: AlbumApi, onBack: () -> Unit) {
                 val settled = HashSet<String>()
                 for ((i, c) in candidates.withIndex()) {
                     if (stop.get()) { stopped = true; break }
-                    if (blocked() != null) { stopped = true; notice = "Stopped: this phone left Wi-Fi."; break }
+                    val left = blocked()
+                    if (left != null) { stopped = true; notice = left; break }
                     if (c.missing.id !in settled) {
                         val answer = withContext(Dispatchers.IO) { FillInPhone.send(context, api, c) }
                         tally = FillInRules.count(tally, answer)

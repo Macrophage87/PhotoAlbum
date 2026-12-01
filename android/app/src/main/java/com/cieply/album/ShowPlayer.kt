@@ -177,7 +177,10 @@ object ShowPlayer {
     /** What the television says of its map, for the question this phone last asked of it (or a newer one). */
     private fun heardMap(said: TvState) {
         mapsToo.value = said.canMap
-        val mine = said.seq < 0 || said.seq >= mapSeq
+        // The map's own number where the page says it (another phone's message in between would otherwise carry that
+        // phone's smaller number, and this phone would wait for an answer it already has); an older page's last number.
+        val answering = if (said.mapSeq >= 0) said.mapSeq else said.seq
+        val mine = answering < 0 || answering >= mapSeq
         when (atlas.value) {
             TvMap.SENDING -> when {
                 said.map == "on" && mine -> { mapping?.cancel(); atlas.value = TvMap.SHOWING }
@@ -186,7 +189,7 @@ object ShowPlayer {
             // A photo was put up (a pin tapped, here or on another phone), or another phone went back to the photos.
             TvMap.SHOWING -> if (said.map == "off" || said.map == "failed") atlas.value = if (said.map == "off") TvMap.OFF else TvMap.FAILED
             // It came after all, later than the phone waited.
-            TvMap.FAILED -> if (said.map == "on" && mine && said.seq >= 0) atlas.value = TvMap.SHOWING
+            TvMap.FAILED -> if (said.map == "on" && mine && answering >= 0) atlas.value = TvMap.SHOWING
             TvMap.OFF -> {}
         }
     }
@@ -565,7 +568,7 @@ object ShowPlayer {
     }
 
     /**
-     * Fetches fresh addresses for this slide and the ones after it, then sends it again if it is still the one up.
+     * Fetches fresh addresses for this slide and the ones after it, then sends whichever slide is up by then.
      * At most once a minute, so a phone whose clock is wrong does not ask the album over and over.
      */
     private fun renewThen(slide: Slide): Boolean {
@@ -588,7 +591,9 @@ object ShowPlayer {
             } catch (e: Exception) {
                 // The album could not be asked: the old address is tried, and the television says if it has run out.
             }
-            if (now.value?.id == slide.id) cast(renewed = true)
+            // Whatever is up now is sent: a photo chosen while the addresses were being fetched (Next tapped twice)
+            // was held back by this renewal, and would otherwise never be sent.
+            if (now.value != null) cast(renewed = true)
         }
         return true
     }

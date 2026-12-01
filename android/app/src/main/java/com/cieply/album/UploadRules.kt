@@ -49,13 +49,27 @@ enum class WaitReason {
 
     /** The album says this app is too old. */
     UPDATE_NEEDED,
+
+    /** The album said at the last try that its storage is full: nothing goes until somebody makes room. */
+    ALBUM_FULL,
 }
 
 object UploadRules {
     /** How many times Android may stop the sender part way through one file before its line says what helps. */
     const val CUTOFFS_BEFORE_NOTE = 3
 
-    const val CUT_OFF_NOTE = "This is a big file, and Android keeps stopping it part way. It will carry on by itself. To help it, connect to Wi-Fi and keep the app open until it is added."
+    const val CUT_OFF_NOTE = "Android keeps stopping this one part way. It will carry on by itself. To help it, connect to Wi-Fi and keep the app open until it is added."
+
+    /** The most photos the album answers about in one `/api/photos/status` question. */
+    const val STATUS_BATCH = 200
+
+    /**
+     * The album's ids for every line it has taken (sent, or found it already had), in groups it answers about at once,
+     * newest group last: none is left out, so none waits for ever for its answer.
+     */
+    fun statusBatches(items: List<QueueItem>): List<List<String>> =
+        items.filter { it.state == ItemState.SENT || it.state == ItemState.ALREADY }
+            .mapNotNull { it.photoId }.distinct().chunked(STATUS_BATCH)
 
     /** The first wait after the album could not be reached, and the longest: never hours, whatever has happened. */
     const val FIRST_RETRY_SECONDS = 30L
@@ -145,7 +159,7 @@ object UploadRules {
     /**
      * Why what is waiting is waiting. `waitingAuto` and `waitingChosen` count the lines found by themselves and chosen
      * by the member; `online` is whether the phone has a working connection, `metered` whether it costs by the amount
-     * (mobile data); `trouble` whether the last try could not reach the album.
+     * (mobile data); `trouble` whether the last try could not reach the album; `full` whether it said it is full.
      */
     fun waitReason(
         waitingChosen: Int,
@@ -157,10 +171,12 @@ object UploadRules {
         autoMobileData: Boolean,
         trouble: Boolean,
         updateNeeded: Boolean,
+        full: Boolean = false,
     ): WaitReason = when {
         waitingChosen + waitingAuto == 0 && !sending -> WaitReason.NONE
         updateNeeded -> WaitReason.UPDATE_NEEDED
         sending -> WaitReason.IN_TURN
+        full -> WaitReason.ALBUM_FULL
         !online -> WaitReason.NO_INTERNET
         metered && wifiOnly -> WaitReason.WIFI_ONLY
         metered && waitingChosen == 0 && !autoMobileData -> WaitReason.AUTO_WIFI
@@ -168,8 +184,11 @@ object UploadRules {
         else -> WaitReason.STARTING
     }
 
-    /** The reason in words, with what to do about it; null when there is nothing to say. */
-    fun waitWords(reason: WaitReason): String? = when (reason) {
+    /**
+     * The reason in words, with what to do about it; null when there is nothing to say. `admin` is who looks after
+     * the album, as the screen calls them.
+     */
+    fun waitWords(reason: WaitReason, admin: String = "the person who looks after the album"): String? = when (reason) {
         WaitReason.NONE -> null
         WaitReason.IN_TURN -> "They are added one at a time. The rest wait their turn."
         WaitReason.STARTING -> "Starting to add them. If nothing changes in a minute, tap \"Try now\"."
@@ -178,5 +197,6 @@ object UploadRules {
         WaitReason.AUTO_WIFI -> "The photos added by themselves wait for Wi-Fi. They go once this phone is on Wi-Fi, or allow mobile data for them in Settings."
         WaitReason.ALBUM_TROUBLE -> "The album could not be reached at the last try. The app tries again by itself every few minutes. Tap \"Try now\" to try straight away."
         WaitReason.UPDATE_NEEDED -> "The app needs updating before anything more can be added. Nothing waiting is lost."
+        WaitReason.ALBUM_FULL -> "The album is full. Nothing more can be added until $admin makes room. Nothing waiting is lost: once there is room, open the app and they will be added."
     }
 }

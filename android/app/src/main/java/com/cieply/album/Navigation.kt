@@ -37,7 +37,7 @@ internal fun keyOf(screen: Screen): String = when (screen) {
 internal object ScreenWords {
     private val simple: List<Screen> = listOf(
         Screen.Home, Screen.Menu, Screen.Browse, Screen.People, Screen.More, Screen.Phones, Screen.Shows,
-        Screen.Record, Screen.Outings, Screen.Help, Screen.Testing,
+        Screen.Record, Screen.Outings, Screen.Help, Screen.Testing, Screen.FillIn,
     )
 
     fun write(screen: Screen): List<String>? = when (screen) {
@@ -97,8 +97,8 @@ internal val ScreenSaver: Saver<Screen, Any> = Saver(
 
 /**
  * The lists last fetched, kept in memory while the app runs so a screen gone back to draws at once where it was. Each
- * screen still asks the album again in the background, so nothing kept is out of date for long. Only the last few
- * are kept.
+ * screen still asks the album again in the background (the album-wide pages ask for their first page, and start
+ * again from it if it has changed), so nothing kept is out of date for long. Only the last few are kept.
  */
 internal object Kept {
     private const val MOST = 6
@@ -117,6 +117,14 @@ internal object Kept {
         synchronized(lists) { lists[key] = value }
     }
 
+    /**
+     * Something changed what the album-wide pages show (a heart, a move, the trash, a photo added): their kept lists
+     * are dropped, so they are fetched afresh next time rather than drawn as they were.
+     */
+    fun forgetPhotos() {
+        synchronized(lists) { lists.keys.removeAll { it.startsWith(ExploreKept.PREFIX) } }
+    }
+
     /** Signing out, or another member signing in: nothing of the last member's is kept. */
     fun clear() {
         shows = null
@@ -126,13 +134,24 @@ internal object Kept {
 
 /** A page of the album-wide photos as it was left (ExploreScreen): what was fetched, where the next page starts, and when. */
 internal data class ExploreKept(val items: List<AlbumItem>, val next: String?, val at: Long = System.currentTimeMillis()) {
-    /** Kept long enough to go back to; after that the list is fetched afresh, with whatever was added since. */
-    fun fresh(now: Long = System.currentTimeMillis()): Boolean = now - at in 0 until KEPT_FOR_MS
+    /**
+     * Kept long enough to go back to; after that the list is fetched afresh, with whatever was added since. An empty
+     * list is never reused: "No favorites yet" is just what is most likely to have changed.
+     */
+    fun fresh(now: Long = System.currentTimeMillis()): Boolean = items.isNotEmpty() && now - at in 0 until KEPT_FOR_MS
 
     companion object {
         const val KEPT_FOR_MS = 10 * 60 * 1000L
+        const val PREFIX = "explore:"
 
-        fun key(kind: ExploreKind, filter: BrowseFilter, newest: Boolean, family: Boolean): String = "explore:${kind.name}:$filter:$newest:$family"
+        fun key(kind: ExploreKind, filter: BrowseFilter, newest: Boolean, family: Boolean): String = "$PREFIX${kind.name}:$filter:$newest:$family"
+
+        /**
+         * Whether the album's first page, asked for again behind a kept list, differs from the start of that list: if
+         * so the list is replaced by it.
+         */
+        fun changed(have: List<AlbumItem>, first: List<AlbumItem>): Boolean =
+            first.map { it.id } != have.take(first.size).map { it.id } || (first.isEmpty() && have.isNotEmpty())
     }
 }
 

@@ -37,9 +37,10 @@ export async function POST(request: Request) {
     return Response.json({ error: "That sign-in has expired or was already used. Start again from the app." }, { status: 400 });
   }
   const member = await db.user.findUnique({ where: { id: linked.userId }, select: { email: true } });
-  // Never in the phone's way: a mail that fails is logged, and the phone is connected all the same.
+  // Never in the phone's way: the answer does not wait for the mail (a mail server that hangs would outlast the app's
+  // wait, and the code is already used up), and a mail that fails is logged; the phone is connected all the same.
   if (member) {
-    await sendMail(phoneConnectedEmail(member.email, linked.name, new URL("/account", env().APP_URL).toString())).catch((err) =>
+    void sendMail(phoneConnectedEmail(member.email, linked.name, new URL("/account", env().APP_URL).toString())).catch((err) =>
       console.warn("[phone-link] could not send the phone-connected email:", err instanceof Error ? err.message : err),
     );
   }

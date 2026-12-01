@@ -28,20 +28,22 @@
  *   { type: "map", data, title, lat, lng, zoom, box }   fill the screen with a map: `data` is its signed address (see
  *       `lib/cast/map`), drawn on the same tiles as the small map; `box` [west, south, east, north] is what the phone
  *       shows, `lat`/`lng`/`zoom` its centre and zoom (256-pixel tiles). Answered with a state. A photo asked for puts
- *       the map away.
+ *       the map away. A slideshow some phone was moving on stops (its phone is told `playing: false`), so its next
+ *       photo does not take the map straight off again.
  *   { type: "mapView", lat, lng, zoom, box }    the phone's map moved: follow it. Sent a few times a second, unanswered.
  *   { type: "mapOff" }                          back to the photos
  *
  * To every phone connected (each carries `n`, a number that goes up with every message, so no two answers are ever
  * alike, and `seq`, the last number a phone put on what it asked, or null):
- *   { type: "state", id, title, day, place, thumb, url, show, playing, driver, seconds, phones, shown, failed, away, can, map }
+ *   { type: "state", id, title, day, place, thumb, url, show, playing, driver, seconds, phones, shown, failed, away, can, map, mapSeq }
  *       whenever any of it changes, and in answer to every photo, playing and hello, so several phones can hold the
  *       remote at once and each shows what is really on the screen; `phones` is how many are connected, so one that
  *       leaves knows whether to end the show or leave it to the others. `id` is the slide asked for; `shown` is the
  *       one whose picture is actually on the screen, and `failed` the one whose picture would not come, so a phone
  *       never says a photo is showing when it is not. `away` is true while the television is in standby or showing
  *       another input. `can` lists what this page does that the first app did not know of ("map"); `map` is "off",
- *       "loading", "on" or "failed" for the full-screen map. The phone moving the slideshow on (`driver`) keeps it for a minute after its connection drops,
+ *       "loading", "on" or "failed" for the full-screen map, and `mapSeq` the `seq` the phone that asked for that map
+ *       put on its question (each phone counts its own, so `seq` alone may be another phone's). The phone moving the slideshow on (`driver`) keeps it for a minute after its connection drops,
  *       so a Wi-Fi blink does not stop the show.
  *   { type: "music", index, playing, count }    whenever the music changes, and in answer to every music message
  *   { type: "clipEnded", id }                   a clip has played to its end, or would not play
@@ -129,7 +131,7 @@ const SCRIPT = String.raw`
     say({ type: "music", index: songs.length ? at : -1, playing: songs.length > 0 && !audio.paused, count: songs.length, n: ++told, seq: asked });
   }
   function tellState() {
-    say({ type: "state", id: state.id, title: state.title, day: state.day, place: state.place, thumb: state.thumb, url: state.url, show: state.show, playing: state.playing, driver: state.driver, seconds: state.seconds, phones: context.getSenders().length, shown: state.shown, failed: state.failed, away: away, can: ["map"], map: atlas.failed ? "failed" : !atlas.on ? "off" : atlas.data ? "on" : "loading", n: ++told, seq: asked });
+    say({ type: "state", id: state.id, title: state.title, day: state.day, place: state.place, thumb: state.thumb, url: state.url, show: state.show, playing: state.playing, driver: state.driver, seconds: state.seconds, phones: context.getSenders().length, shown: state.shown, failed: state.failed, away: away, can: ["map"], map: atlas.failed ? "failed" : !atlas.on ? "off" : atlas.data ? "on" : "loading", mapSeq: atlas.seq, n: ++told, seq: asked });
   }
 
   // A few words over the picture when something goes wrong after the first photo, when the waiting screen is gone.
@@ -180,7 +182,8 @@ const SCRIPT = String.raw`
   // from an address the album signed (see lib/cast/map), drawn on the same tiles as the small map in the corner.
   var MAPDATA = __MAPDATA__;
   var bigmap = $("bigmap"), bigTiles = $("bigmap-tiles"), bigLines = $("bigmap-lines"), bigTitle = $("bigmap-title");
-  var atlas = { on: false, address: "", data: null, failed: false, lat: 20, lng: 0, zoom: 2, box: null };
+  // seq: the number the phone that asked for this map put on its question, said back as mapSeq.
+  var atlas = { on: false, address: "", data: null, failed: false, lat: 20, lng: 0, zoom: 2, box: null, seq: null };
   var tiles = {};
   var drawing = false;
 
@@ -297,6 +300,10 @@ const SCRIPT = String.raw`
   function showAtlas(m) {
     if (typeof m.data !== "string" || !MAPDATA.test(m.data)) { atlas.failed = true; tellState(); return; }
     stopClip();
+    // A photo still on its way (held behind a day card, say) may still land under the map, but its clip and the one
+    // fetched ahead do not start: no sound from a video nobody can see.
+    turn++;
+    card.style.opacity = 0;
     atlas.on = true;
     bigTitle.textContent = text(m.title, 120);
     bigmap.style.display = "block";
@@ -557,7 +564,12 @@ const SCRIPT = String.raw`
     else if (m.type === "musicPause") { musicHeld = false; audio.pause(); tell(); }
     else if (m.type === "musicPlay") { if (songs.length) { if (!audio.getAttribute("src")) play(at); else { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } } tell(); }
     else if (m.type === "musicNext") play(at + 1);
-    else if (m.type === "map") showAtlas(m);
+    else if (m.type === "map") {
+      atlas.seq = typeof m.seq === "number" && isFinite(m.seq) ? m.seq : null;
+      // A slideshow playing from any phone stops for the map; told so in the state below, that phone stops sending photos.
+      if (state.playing) dropDriver();
+      showAtlas(m);
+    }
     else if (m.type === "mapView") { if (atlas.on) { setView(m); redraw(); } }
     else if (m.type === "mapOff") { hideAtlas(); tellState(); }
     else if (m.type === "volume") { var v = Number(m.level); if (v >= 0 && v <= 1) audio.volume = v; tell(); }
