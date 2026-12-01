@@ -10,6 +10,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -815,11 +820,17 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
                             Box(Modifier.size(64.dp).background(Pale)) { AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = "Photo ${i + 1} of ${list.size}") }
                             Text(day, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            MoveButton("Top", "Move photo ${i + 1} to the top", Modifier.weight(1f), enabled = !busy && i > 0) { order = Arranging.moved(list, i, 0) }
-                            MoveButton("Up", "Move photo ${i + 1} up", Modifier.weight(1f), enabled = !busy && i > 0) { order = Arranging.moved(list, i, i - 1) }
-                            MoveButton("Down", "Move photo ${i + 1} down", Modifier.weight(1f), enabled = !busy && i < last) { order = Arranging.moved(list, i, i + 1) }
-                            MoveButton("Bottom", "Move photo ${i + 1} to the bottom", Modifier.weight(1f), enabled = !busy && i < last) { order = Arranging.moved(list, i, last) }
+                        // Four in a row, or two rows of two with the letters made large, so no word is cut short.
+                        val moves = listOf<@Composable (Modifier) -> Unit>(
+                            { m -> MoveButton("Top", "Move photo ${i + 1} to the top", m, enabled = !busy && i > 0) { order = Arranging.moved(list, i, 0) } },
+                            { m -> MoveButton("Up", "Move photo ${i + 1} up", m, enabled = !busy && i > 0) { order = Arranging.moved(list, i, i - 1) } },
+                            { m -> MoveButton("Down", "Move photo ${i + 1} down", m, enabled = !busy && i < last) { order = Arranging.moved(list, i, i + 1) } },
+                            { m -> MoveButton("Bottom", "Move photo ${i + 1} to the bottom", m, enabled = !busy && i < last) { order = Arranging.moved(list, i, last) } },
+                        )
+                        for (row in moves.chunked(if (bigText()) 2 else 4)) {
+                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (move in row) move(Modifier.weight(1f).fillMaxHeight())
+                            }
                         }
                     }
                 }
@@ -837,7 +848,7 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
 @Composable
 private fun MoveButton(label: String, says: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
     OutlinedButton(enabled = enabled, onClick = onClick, contentPadding = PaddingValues(horizontal = 4.dp), modifier = modifier.semantics { contentDescription = says }) {
-        Text(label, maxLines = 1, softWrap = false)
+        Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
@@ -922,7 +933,9 @@ private fun TakeOutScreen(api: AlbumApi, a: PlaceSettings, onDone: (String) -> U
                         Modifier.photoTile()
                             .selectable(selected = picked, enabled = !busy, role = Role.Checkbox) { chosen = if (picked) chosen - item.id else chosen + item.id },
                     ) {
-                        AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(item))
+                        val all = items ?: emptyList()
+                        val at = remember(all, item.id) { all.indexOfFirst { it.id == item.id } }
+                        AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(item, at, all.size))
                         if (picked) PickedOverlay()
                     }
                 }
@@ -1040,7 +1053,8 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
                         Modifier.photoTile()
                             .selectable(selected = picked, enabled = item.mine && !busy, role = Role.Checkbox) { chosen = if (picked) chosen - item.id else chosen + item.id },
                     ) {
-                        AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(item))
+                        val at = remember(list, item.id) { list.indexOfFirst { it.id == item.id } }
+                        AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(item, at, list.size))
                         if (picked) PickedOverlay()
                         if (!item.mine) DimOverlay()
                         val mark = when {

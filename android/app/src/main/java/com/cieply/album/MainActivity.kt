@@ -716,11 +716,9 @@ internal fun HomeScreen(
             problem?.let { Column(Modifier.padding(horizontal = ScreenEdge)) { TryAgain(it) { asked++ } } }
 
             // Finding a photo comes first: it is what most of the family open the app for.
-            Row(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SearchField(words, { words = it }, "Find a photo", Modifier.weight(1f)) { if (words.isNotBlank()) onSearch(words.trim()) }
-                // With nothing typed it opens the search page, where the words can be typed: never a button that does nothing.
-                Button(modifier = Modifier.heightIn(min = 56.dp), onClick = { onSearch(words.trim()) }) { Text("Find") }
-            }
+            // With nothing typed it opens the search page, where the words can be typed: never a button that does nothing.
+            // At a large font "Find" goes under the box, so the box keeps the width for the words.
+            SearchRow(words, { words = it }, "Find a photo", onSearch = { onSearch(words.trim()) }, modifier = Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth))
 
             // Adding comes straight after: one big button, and what is still on its way to the album under it.
             Column(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth), verticalArrangement = Arrangement.spacedBy(6.dp)) {

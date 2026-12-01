@@ -21,6 +21,11 @@ import com.cieply.album.AlbumApi
 import com.cieply.album.AlbumItem
 import com.cieply.album.AlbumTheme
 import com.cieply.album.BrowseScreen
+import com.cieply.album.CommentsDialog
+import com.cieply.album.NewOutingDialog
+import com.cieply.album.NewTripDialog
+import com.cieply.album.OutingKind
+import com.cieply.album.Trip
 import com.cieply.album.ExploreKind
 import com.cieply.album.ExploreScreen
 import com.cieply.album.HomeScreen
@@ -353,5 +358,94 @@ class ScreenshotsTest {
     fun signIn() {
         show { SetupScreen(TokenStore(rule.activity), handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
         capture("sign-in")
+    }
+
+    // Large font and tablet cases for the screens the large-text and tablet fixes touched.
+
+    private val capeCodTrip = Trip("t0", "Cape Cod, summer 2026", "2026-08-08", "2026-08-21", "America/New_York")
+    private val nineKinds = listOf("WALK" to "Walk", "HIKE" to "Hike", "RIDE" to "Ride", "RUN" to "Run", "SWIM" to "Swim", "BOAT" to "Boat", "MEAL" to "Meal", "VISIT" to "Visit", "OTHER" to "Other").map { OutingKind(it.first, it.second) }
+
+    @Test
+    fun tripLargeText() {
+        show(fontScale = 1.5f) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("trip-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun tripWideTablet() {
+        show { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("tablet-wide-trip")
+    }
+
+    @Test
+    fun tripShare() {
+        show { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        tap("Share")
+        capture("trip-share")
+    }
+
+    @Test
+    fun tripShareHugeText() {
+        show(fontScale = 2f) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        tap("Share")
+        capture("trip-share-huge-text")
+    }
+
+    @Test
+    fun newActivityHugeText() {
+        show(fontScale = 2f) { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
+        capture("new-activity-huge-text")
+    }
+
+    @Test
+    fun newActivity() {
+        show { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
+        capture("new-activity")
+    }
+
+    @Test
+    fun newTripHugeText() {
+        show(fontScale = 2f) { NewTripDialog(api, null, onMade = {}, onClose = {}) }
+        capture("new-trip-huge-text")
+    }
+
+    @Test
+    fun timelineLookingHugeText() {
+        show(fontScale = 2f) { ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}, words = "beach") }
+        capture("timeline-looking-huge-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun timelineWideTablet() {
+        show { Photos() }
+        capture("tablet-wide-timeline")
+    }
+
+    @Test
+    fun commentsLargeText() {
+        show(fontScale = 1.5f) { CommentsDialog(api, photos[0], onClose = {}) }
+        capture("comments-large-text")
+    }
+
+    @Test
+    fun peopleLargeText() {
+        show(fontScale = 1.5f) { PeopleScreen(api, album.url, onBack = {}) }
+        capture("people-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun peopleTablet() {
+        show { PeopleScreen(api, album.url, onBack = {}) }
+        capture("tablet-people")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun browseWideTablet() {
+        show { Trips() }
+        capture("tablet-wide-browse")
     }
 }

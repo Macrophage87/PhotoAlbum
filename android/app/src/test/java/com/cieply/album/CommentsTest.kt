@@ -65,4 +65,16 @@ class CommentsTest {
         assertTrue(CommentJson.landed(before, tidied, "One\r\n\r\n\r\n\nTwo\u0007 "))
         assertEquals("a\n\nb\tc", CommentJson.cleaned(" a\r\n\n\n\nb\tc\u0000\u007f\r "))
     }
+
+    @Test
+    fun `the Comments button says how many there are, and a half-written comment is kept until it is added`() {
+        assertEquals("Comments", commentsLabel(null))
+        assertEquals("Comments", commentsLabel(0))
+        assertEquals("Comments (3)", commentsLabel(3))
+        CommentDrafts.keep("p-draft", "That's Aunt Rose at")
+        assertEquals("That's Aunt Rose at", CommentDrafts.of("p-draft"))
+        assertEquals("", CommentDrafts.of("p-other"))
+        CommentDrafts.keep("p-draft", "  ")
+        assertEquals("", CommentDrafts.of("p-draft"))
+    }
 }

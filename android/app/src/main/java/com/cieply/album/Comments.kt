@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -151,11 +153,45 @@ private suspend fun <T> talking(say: (String?) -> Unit, what: () -> T): T? = try
     null
 }
 
-/** The viewer's Comments button, for the photo on screen: opens its comments. */
+/**
+ * Comments typed on a photo but not yet added, kept for as long as the app is open: closing the comments, or a stray
+ * Back, does not throw a half-written memory away, and it is there again when the photo's comments are opened.
+ */
+internal object CommentDrafts {
+    private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun of(photoId: String): String = drafts[photoId] ?: ""
+
+    fun keep(photoId: String, text: String) {
+        if (text.isBlank()) drafts.remove(photoId) else drafts[photoId] = text
+    }
+}
+
+/** What the Comments button says: "Comments" alone, or with how many there are, so a photo with stories shows it. */
+internal fun commentsLabel(count: Int?): String = if (count == null || count == 0) "Comments" else "Comments ($count)"
+
+/**
+ * The viewer's Comments button, for the photo on screen: opens its comments. Once the photo has been stopped on, the
+ * album is asked how many it has, and the button says so; a photo with none says only "Comments".
+ */
 @Composable
 internal fun CommentsButton(api: AlbumApi, item: AlbumItem, modifier: Modifier = Modifier) {
     var open by remember(item.id) { mutableStateOf(false) }
-    ViewerAction(AlbumIcons.Comment, "Comments", modifier = modifier) { open = true }
+    var count by remember(item.id) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(item.id, open) {
+        if (open) return@LaunchedEffect
+        // A short wait, so photos swiped past are not asked about.
+        kotlinx.coroutines.delay(400)
+        count = talking({ }) { api.comments(item.id).comments.size } ?: count
+    }
+    val label = commentsLabel(count)
+    val says = when (count) {
+        null -> "Comments"
+        0 -> "Comments. None yet"
+        1 -> "Comments. 1 comment"
+        else -> "Comments. $count comments"
+    }
+    ViewerAction(AlbumIcons.Comment, label, says = says, modifier = modifier) { open = true }
     if (open) CommentsDialog(api, item, onClose = { open = false })
 }
 
@@ -168,8 +204,12 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
     var asked by remember { mutableStateOf(false) }
     var again by remember { mutableIntStateOf(0) }
     var problem by remember { mutableStateOf<String?>(null) }
-    // What is being typed is kept when the screen is made again (the phone turned, the app left for a moment).
-    var draft by rememberSaveable(item.id) { mutableStateOf("") }
+    // What is being typed is kept when the screen is made again (the phone turned, the app left for a moment), and
+    // when the comments are closed before it is added (see CommentDrafts).
+    var draft by rememberSaveable(item.id) { mutableStateOf(CommentDrafts.of(item.id)) }
+    LaunchedEffect(item.id, draft) { CommentDrafts.keep(item.id, draft) }
+    // Asked before closing with words typed but not added: add them, or keep them for later.
+    var leaving by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Comment?>(null) }
     var editText by rememberSaveable(item.id) { mutableStateOf("") }
     var deleting by remember { mutableStateOf<Comment?>(null) }
@@ -246,7 +286,8 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
             properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text(if (c.mine) "Change your comment" else "Change this comment") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    problem?.let { Problem(it) }
                     OutlinedTextField(
                         value = editText,
                         onValueChange = { editText = it.take(CommentJson.MAX) },
@@ -255,7 +296,6 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    problem?.let { Problem(it) }
                 }
             },
             confirmButton = {
@@ -265,9 +305,31 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
         )
     }
 
+    if (leaving) {
+        return AlertDialog(
+            onDismissRequest = { leaving = false },
+            title = { Text("Your comment is not added yet") },
+            text = { Text("Add it now for the family to see, or keep the words here to finish later. They are kept until you add them or rub them out.") },
+            confirmButton = {
+                Button(enabled = thread?.canAdd == true, onClick = { leaving = false; add() }) { Text("Add it now") }
+            },
+            dismissButton = { OutlinedButton(onClick = { leaving = false; onClose() }) { Text("Keep it for later") } },
+        )
+    }
+
+    // Closing with words typed and not added asks first, whether by Done, Back or a tap beside the box.
+    val close: () -> Unit = {
+        if (!busy) {
+            if (draft.isNotBlank() && thread?.canAdd == true) {
+                leaving = true
+            } else {
+                onClose()
+            }
+        }
+    }
     val now = thread
     AlertDialog(
-        onDismissRequest = { if (!busy) onClose() },
+        onDismissRequest = close,
         properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("Comments") },
         text = {
@@ -318,6 +380,6 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                 }
             }
         },
-        confirmButton = { OutlinedButton(enabled = !busy, onClick = onClose) { Text("Done") } },
+        confirmButton = { OutlinedButton(enabled = !busy, onClick = close) { Text("Done") } },
     )
 }
