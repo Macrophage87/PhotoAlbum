@@ -8,6 +8,8 @@ import { peopleInPhotos, type FilterPerson } from "@/lib/people/in-photos";
 import { inLocalYearSql, localYearSql, tripZoneFixes } from "@/lib/time/local-day-sql";
 import { photoDay } from "@/lib/time/local-day";
 import { formatDay } from "@/lib/time/format";
+import { loadPrivatePlaces } from "@/lib/privacy/places";
+import { insidePrivatePlace, type PrivatePlace } from "@/lib/privacy/visitors";
 
 export type SearchParams = { q: string; tripId?: string; collectionId?: string; uploaderId?: string; personIds?: string[]; year?: number; kind?: MediaKind };
 
@@ -79,6 +81,23 @@ export function publicMediaSql(): Prisma.Sql {
 }
 
 /**
+ * A visitor is never told the place name of a photograph taken inside a private place (see placeForVisitors), so
+ * such a photograph must not be found by it either. This says whether `p` matches `query` in the visitors' search
+ * text as it would be without its place name (photo_search_base builds "searchVector"); a caller drops a match
+ * that fails it when the photograph is inside a private place (`insidePrivatePlace`, on the same rule as the map).
+ */
+export function visitorMatchWithoutPlaceSql(query: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`(p."placeName" IS NULL OR photo_search_base(jsonb_populate_record(p, '{"placeName": null}'::jsonb)) @@ ${query})`;
+}
+
+/** Rows of a visitor's word search, less those found only by the place name of a photograph inside a private place. */
+export function dropPrivatePlaceMatches<T extends { lat: number | null; lng: number | null; matchesWithoutPlace: boolean }>(rows: T[], places: readonly PrivatePlace[]): Omit<T, "lat" | "lng" | "matchesWithoutPlace">[] {
+  return rows
+    .filter((r) => r.matchesWithoutPlace || r.lat === null || r.lng === null || !insidePrivatePlace(r.lat, r.lng, places))
+    .map(({ lat: _lat, lng: _lng, matchesWithoutPlace: _m, ...r }) => r);
+}
+
+/**
  * The words a hit is shown with, and the title it goes by, for this viewer. Members read the notes and the helper's
  * members-only title; anybody else reads the family's caption and title, and the helper's caption only where it was
  * written from nothing members-only. The same split as the two search columns, so a snippet never shows a stranger
@@ -147,14 +166,17 @@ export async function searchMediaWithStatus(viewer: Viewer, params: SearchParams
       ? Prisma.sql`(${column} @@ query OR (p."textEmbedding" IS NOT NULL AND 1 - (p."textEmbedding" <=> ${vectorLiteral(queryVec)}::vector) >= ${SEMANTIC_FLOOR}))`
       : Prisma.sql`${column} @@ query`;
   const rank = q ? Prisma.sql`ts_rank_cd(${column}, query)` : Prisma.sql`0::float4`;
+  const places = !member && q ? await loadPrivatePlaces() : [];
+  const withoutPlace = places.length ? visitorMatchWithoutPlaceSql(Prisma.sql`query`) : Prisma.sql`TRUE`;
   const snippet = q ? Prisma.sql`ts_headline('english', ${text.snippetSource}, query, 'MaxWords=18, MinWords=6, StartSel=[[, StopSel=]], MaxFragments=1')` : Prisma.sql`''::text`; // no words, nothing to quote: an empty snippet, never NULL (the type and its readers expect a string)
-  const rows = await db.$queryRaw<(SearchHit & { similarity: number | null })[]>`
+  const rows = await db.$queryRaw<(SearchHit & { similarity: number | null; lat: number | null; lng: number | null; matchesWithoutPlace: boolean })[]>`
     SELECT p.id, p.kind, p.status, p.caption, ${text.title} AS title, p."originalName", p."externalId", p."externalStatus", p."durationS", p.width, p.height,
            p."takenAt", p."tzOffsetMin", p."updatedAt", p."imageVersion", p."gpsSource",
            CASE WHEN ${tripVisible} THEN t.slug END AS "tripSlug", CASE WHEN ${tripVisible} THEN t.title END AS "tripTitle", t.timezone AS "tripTimezone", ${uploader} AS "uploaderName",
            ${rank} AS rank,
            ${similarity} AS similarity,
-           ${snippet} AS snippet
+           ${snippet} AS snippet,
+           p.lat, p.lng, ${withoutPlace} AS "matchesWithoutPlace"
     FROM "Photo" p
     LEFT JOIN "Trip" t ON t.id = p."tripId"
     LEFT JOIN "User" u ON u.id = p."uploaderId",
@@ -165,8 +187,9 @@ export async function searchMediaWithStatus(viewer: Viewer, params: SearchParams
     ORDER BY rank DESC, p."takenAt" DESC NULLS LAST
     LIMIT ${limit * 2}
   `;
-  const best = rows.reduce((m, r) => Math.max(m, Number(r.rank)), 0);
-  const hits = rows
+  const found = dropPrivatePlaceMatches(rows, places);
+  const best = found.reduce((m, r) => Math.max(m, Number(r.rank)), 0);
+  const hits = found
     .map((r) => ({ ...r, rank: blendScore(Number(r.rank), best, r.similarity === null ? null : Number(r.similarity)) }))
     .sort((a, b) => b.rank - a.rank || (b.takenAt?.getTime() ?? 0) - (a.takenAt?.getTime() ?? 0))
     .slice(0, limit);
