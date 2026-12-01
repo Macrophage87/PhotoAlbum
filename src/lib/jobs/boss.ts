@@ -50,18 +50,35 @@ export function queueOptions(name: QueueName): typeof QUEUE_OPTIONS & { heartbea
 async function create(): Promise<PgBoss> {
   const boss = new PgBoss({ connectionString: env().DATABASE_URL, schema: bossSchema() });
   boss.on("error", (err) => console.error("[pg-boss]", err));
-  await boss.start();
-  for (const name of Object.values(QUEUES)) {
-    // createQueue is a no-op for an existing queue, so apply the options explicitly as well.
-    await boss.createQueue(name, queueOptions(name));
-    await boss.updateQueue(name, queueOptions(name));
+  try {
+    await boss.start();
+    for (const name of Object.values(QUEUES)) {
+      // createQueue is a no-op for an existing queue, so apply the options explicitly as well.
+      await boss.createQueue(name, queueOptions(name));
+      await boss.updateQueue(name, queueOptions(name));
+    }
+  } catch (err) {
+    // Half started: let go of its connections, so the next try starts clean.
+    await boss.stop({ graceful: false }).catch(() => undefined);
+    throw err;
   }
   return boss;
 }
 
-/** Shared pg-boss instance (started on first use). Safe to call from web requests and the worker alike. */
+/**
+ * Shared pg-boss instance (started on first use). Safe to call from web requests and the worker alike. A start that
+ * failed (the database restarting at that moment, a lock held while another process sets the queue up) is forgotten,
+ * so the next caller tries again rather than every later upload failing until a restart.
+ */
 export function getBoss(): Promise<PgBoss> {
-  if (!globalForBoss.boss) globalForBoss.boss = create();
+  if (!globalForBoss.boss) {
+    const starting = create();
+    globalForBoss.boss = starting;
+    starting.catch((err) => {
+      console.error("[pg-boss] could not start; the next request will try again", err instanceof Error ? err.message : err);
+      if (globalForBoss.boss === starting) globalForBoss.boss = undefined;
+    });
+  }
   return globalForBoss.boss;
 }
 

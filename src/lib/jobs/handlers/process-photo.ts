@@ -7,7 +7,8 @@ import { resolveFilenameTakenAt } from "@/lib/images/filename-date";
 import { timezoneForCoords } from "@/lib/geo/tz";
 import { sha256File } from "@/lib/media/hash";
 import { heicSource, heicToJpegBuffer, isHeic } from "@/lib/images/heic";
-import { makeRenditions } from "@/lib/images/renditions";
+import { makeRenditionsSafely } from "@/lib/images/renditions";
+import { isPermanentImageError, plainImageError } from "@/lib/images/limits";
 import { applyPhotoInstant } from "@/lib/photos/apply-date";
 import { readGPano } from "@/lib/images/panorama-read";
 import { editsOf } from "@/lib/images/edits";
@@ -29,10 +30,17 @@ import { forgetFilesIfGone } from "@/lib/storage/sweep";
  * WebP renditions, then trip/activity assignment. Idempotent: re-running overwrites.
  */
 /** `signal` is pg-boss's: a run it has timed out writes nothing more, so the retry never races it. */
-export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): Promise<void> {
+export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, opts: { finalAttempt?: boolean } = {}): Promise<void> {
   const photo = await db.photo.findUnique({ where: { id: job.photoId } });
   // Deleted for good before its job ran, or while an earlier run of it was writing renditions (its retry lands here).
   if (!photo) return void (await forgetFilesIfGone(job.photoId));
+  // Still PROCESSING on the last try: both runs before this one died without a word, which is what running the server
+  // out of memory looks like. A third would most likely take the website down with it again.
+  if (opts.finalAttempt && photo.status === "PROCESSING") {
+    console.error(`[process-photo] ${photo.id} stopped the worker twice; not trying it again`);
+    await db.photo.update({ where: { id: photo.id }, data: { status: "FAILED", error: "This item stopped the server twice while it was being processed, so it was not tried again. Tell an admin." } });
+    return;
+  }
   // A clip is made by the transcoder; sharp cannot read a frame of it, so the photo path would only mark it failed.
   if (photo.kind === "VIDEO") {
     await enqueue(QUEUES.transcodeVideo, { photoId: photo.id, tripId: job.tripId ?? photo.tripId }, { singletonKey: `transcode:${photo.id}` });
@@ -85,7 +93,7 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
       // current instructions on them, which is what makes an edit undoable by simply forgetting it.
       const from = isHeic(photo.mimeType, photo.originalName) ? await heicSource(store, photo.storageKey, localPath) : localPath;
       const gpano = photo.kind === "PHOTO" ? await readGPano(localPath) : null;
-      const { width, height, renditions, panorama } = await makeRenditions(from, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano);
+      const { width, height, renditions, panorama } = await makeRenditionsSafely(from, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano);
       signal?.throwIfAborted();
       await db.photo.update({ where: { id: photo.id }, data: { status: "READY", width, height, renditions, panorama, panoProjection: gpano?.projection ?? null, imageVersion: { increment: 1 } } });
       await enqueueEmbedding(photo.id);
@@ -178,7 +186,7 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
     // 5. Renditions. Google's panorama tags are read from the original file, which is the only place a camera says
     // that what looks like a wide photo is really a sweep of the whole horizon.
     const gpano = await readGPano(localPath);
-    const { width, height, renditions, panorama } = await makeRenditions(source, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano);
+    const { width, height, renditions, panorama } = await makeRenditionsSafely(source, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano);
     signal?.throwIfAborted();
 
     const contentHash = photo.contentHash ?? (await sha256File(localPath));
@@ -286,12 +294,15 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
       await forgetFilesIfGone(photo.id);
       throw err;
     }
-    const message = err instanceof Error ? err.message : String(err);
+    const message = plainImageError(err);
     // No row to fail (it was deleted for good mid-run, which is also what failed the write): nothing is left to retry,
     // and whatever this run wrote goes.
     const failed = await db.photo.updateMany({ where: { id: photo.id }, data: { status: "FAILED", error: message.slice(0, 500) } });
     if (!failed.count && (await forgetFilesIfGone(photo.id))) return;
     console.error(`[process-photo] ${photo.id} failed:`, message);
+    // A picture too big to open, or not a picture at all, fails the same way every time: retrying it only spends the
+    // server's memory again. It stays FAILED with the reason, and Re-process is there once anything changes.
+    if (isPermanentImageError(err)) return;
     throw err;
   }
 }
