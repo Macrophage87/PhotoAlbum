@@ -604,11 +604,17 @@ fun TabFrame(at: Tab, onGo: (Tab) -> Unit, content: @Composable () -> Unit) {
                     )
                 }
             }
-            Box(Modifier.weight(1f).fillMaxSize()) { content() }
+            // While the album is on a television, a bar along the top says so, with Stop (see `TvBar`).
+            Column(Modifier.weight(1f).fillMaxSize()) {
+                TvBar()
+                Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+            }
         }
     } else {
         Column(Modifier.fillMaxSize()) {
+            TvBar()
             Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+
             TabBar(at, onGo)
         }
     }

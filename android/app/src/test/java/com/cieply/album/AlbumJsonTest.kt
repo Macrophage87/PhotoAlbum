@@ -112,6 +112,8 @@ class AlbumJsonTest {
             {"id":"p2","title":"Harbour","caption":"","day":null,"place":"Bar Harbor","thumb":"/api/photos/p2/thumb?v=1","cast":"/api/photos/p2/preview?v=1&cast=1.y"}]}"""
         val show = AlbumJson.slideShow(body)
         assertEquals("Coast", show.title)
+        // When the television's addresses run out, so the app asks for fresh ones before then.
+        assertEquals(java.time.Instant.parse("2026-11-23T22:00:00Z").toEpochMilli(), show.expiresAt)
         assertEquals(Slide("p1", null, "Low tide", "Monday, August 11, 2025", null, "/api/photos/p1/thumb?v=2", "/api/photos/p1/preview?v=2&cast=1.x"), show.slides[0])
         assertEquals(Slide("p2", "Harbour", null, null, "Bar Harbor", "/api/photos/p2/thumb?v=1", "/api/photos/p2/preview?v=1&cast=1.y"), show.slides[1])
     }
@@ -137,6 +139,8 @@ class AlbumJsonTest {
         assertEquals(1, show.total)
         assertEquals(false, show.arranged)
         assertEquals(SlideChoices(), show.choices)
+        assertEquals(null, show.expiresAt)
+
     }
 
     @Test

@@ -3,7 +3,12 @@ package com.cieply.album.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.cieply.album.AlbumApi
 import com.cieply.album.AlbumAdmin
 import com.cieply.album.Contact
@@ -41,9 +47,12 @@ import com.cieply.album.TabFrame
 import com.cieply.album.MoreScreen
 import com.cieply.album.PeopleScreen
 import com.cieply.album.PlaceScreen
+import com.cieply.album.RemoteScreen
 import com.cieply.album.SetupScreen
 import com.cieply.album.Show
+import com.cieply.album.ShowPlayer
 import com.cieply.album.ShowsScreen
+import com.cieply.album.TvMapPanel
 import com.cieply.album.TokenStore
 import com.cieply.album.UpdateScreen
 import com.cieply.album.Viewer
@@ -386,6 +395,60 @@ class ScreenshotsTest {
         capture("tv-shows")
     }
 
+    // The TV remote for a trip. With no Google Play services here it says this phone cannot cast; the rest of it
+    // (the photo up next, the three buttons, the settings, the days and the photos) is what a phone with them shows.
+    @Test
+    fun remote() {
+        show { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote")
+    }
+
+    @Test
+    fun remoteLargeText() {
+        show(fontScale = 1.5f) { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote-large-text")
+    }
+
+    @Test
+    fun remoteHugeText() {
+        show(fontScale = 2f) { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote-huge-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun remoteSmallPhone() {
+        show { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote-small-phone")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun remoteLandscape() {
+        show { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("landscape-tv-remote")
+    }
+
+    // What a map screen shows above the map while a TV is connected that can show maps, in each of its four states.
+    @Test
+    fun tvMapPanel() {
+        show { TvMapStates() }
+        capture("tv-map-panel")
+    }
+
+    @Test
+    fun tvMapPanelLargeText() {
+        show(fontScale = 2f) { TvMapStates() }
+        capture("tv-map-panel-huge-text")
+    }
+
+    @Composable
+    private fun TvMapStates() {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            for (state in ShowPlayer.TvMap.entries) TvMapPanel("Living Room TV", state, onShow = {}, onBack = {})
+        }
+    }
+
     @Test
     fun updateTheApp() {
         show { UpdateScreen() }
@@ -394,6 +457,7 @@ class ScreenshotsTest {
 
     @Test
     fun signIn() {
+
         show { SetupScreen(TokenStore(rule.activity), handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
         capture("sign-in")
     }

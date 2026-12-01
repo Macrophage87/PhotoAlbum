@@ -6,7 +6,7 @@ vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined, g
 vi.mock("@/lib/jobs/boss", () => ({ enqueue: async () => null }));
 
 import { createDeviceToken } from "@/lib/auth/device-token";
-import { CAST_LINK_MS, readCastLink, signCastLink } from "@/lib/cast/link";
+import { CAST_LINK_LONGEST_MS, CAST_LINK_MS, readCastLink, signCastLink } from "@/lib/cast/link";
 import { GET as slideshow } from "@/app/api/v1/album/slideshow/route";
 import { GET as bytes } from "@/app/api/photos/[id]/[size]/route";
 
@@ -29,7 +29,9 @@ describe("a cast link's signature", () => {
   it("is refused when it is missing, malformed, altered, or dated further ahead than the album signs", () => {
     const token = signCastLink(key, "p1", now + CAST_LINK_MS);
     for (const bad of [null, undefined, "", "nonsense", `${now + CAST_LINK_MS}.${"A".repeat(43)}`, token.replace(/^\d+/, String(now + 2 * CAST_LINK_MS))]) expect(readCastLink(key, "p1", bad, now)).toBe(false);
-    expect(readCastLink(key, "p1", signCastLink(key, "p1", now + 10 * CAST_LINK_MS), now)).toBe(false);
+    expect(readCastLink(key, "p1", signCastLink(key, "p1", now + 2 * CAST_LINK_LONGEST_MS), now)).toBe(false);
+    // An older app's six-hour address is still good.
+    expect(readCastLink(key, "p1", signCastLink(key, "p1", now + CAST_LINK_LONGEST_MS), now)).toBe(true);
   });
 });
 
@@ -65,6 +67,19 @@ describe("the slideshow for a television", () => {
     expect(body.slides[0].thumb).toMatch(new RegExp(`^/api/photos/${firstId}/thumb\\?v=\\d+$`));
     expect(body.slides[0].cast).toMatch(new RegExp(`^/api/photos/${firstId}/preview\\?v=\\d+&cast=\\d+\\.[A-Za-z0-9_-]{43}$`));
     expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("gives an app that renews its addresses an hour, and an older app the six hours it always had", async () => {
+    const until = async (query: string) => {
+      const body = await (await slideshow(req(`/api/v1/album/slideshow?trip=coast${query}`, token))).json();
+      const signedUntil = Number(new URL(body.slides[0].cast, "http://album.test").searchParams.get("cast")!.split(".")[0]);
+      expect(new Date(body.expiresAt).getTime()).toBe(signedUntil);
+      return signedUntil - Date.now();
+    };
+    const renewed = await until("&renew=1");
+    expect(renewed).toBeGreaterThan(CAST_LINK_MS - 60_000);
+    expect(renewed).toBeLessThanOrEqual(CAST_LINK_MS);
+    expect(await until("")).toBeGreaterThan(CAST_LINK_LONGEST_MS - 60_000);
   });
 
   it("gives a collection's too", async () => {

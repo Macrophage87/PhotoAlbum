@@ -214,6 +214,8 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
     var editText by rememberSaveable(item.id) { mutableStateOf("") }
     var deleting by remember { mutableStateOf<Comment?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // Said once a comment has gone in, so a screen reader hears it worked; gone again once more is typed.
+    var added by remember { mutableStateOf(false) }
 
     LaunchedEffect(item.id, again) {
         asked = false
@@ -251,6 +253,7 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                 if (answer != null) {
                     thread = answer
                     draft = ""
+                    added = true
                     list.animateScrollToItem(answer.comments.size)
                 } else {
                     // The album may have taken the comment although its answer never arrived. The comments are read
@@ -259,6 +262,7 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                     if (now != null) thread = now
                     if (now != null && CommentJson.landed(before, now, text)) {
                         draft = ""
+                        added = true
                         list.animateScrollToItem(now.comments.size)
                     } else {
                         problem = wrong
@@ -364,7 +368,7 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                             if (now.canAdd) {
                                 OutlinedTextField(
                                     value = draft,
-                                    onValueChange = { draft = it.take(CommentJson.MAX) },
+                                    onValueChange = { draft = it.take(CommentJson.MAX); added = false },
                                     label = { Text("Your comment") },
                                     enabled = !busy,
                                     minLines = 2,
@@ -375,9 +379,11 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                                 Hint("This photo is in the trash, so it cannot take new comments until it is restored.")
                             }
                             problem?.let { Problem(it) }
+                            if (added && problem == null) Said("Comment added.")
                         }
                     }
                 }
+
             }
         },
         confirmButton = { OutlinedButton(enabled = !busy, onClick = close) { Text("Done") } },
