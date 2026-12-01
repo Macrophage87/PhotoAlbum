@@ -378,7 +378,8 @@ private suspend fun <T> askAlbum(say: (String?) -> Unit, what: () -> T): T? = tr
 @Composable
 private fun TrackShape(line: List<Pair<Double, Double>>, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
-    val letter = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    // At the app's least size, and growing with the phone's "Font size" like any other words.
+    val letter = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     val startMark = remember(measurer) { measurer.measure("S", letter) }
     val endMark = remember(measurer) { measurer.measure("E", letter) }
     // Fixed colours for the dots, the same in the light and the dark: white letters are on both.
@@ -386,16 +387,19 @@ private fun TrackShape(line: List<Pair<Double, Double>>, modifier: Modifier = Mo
     val endColor = Color(0xFFA3311A)
     val startColor = Color(0xFF1E6B3A)
     Canvas(modifier.clip(MaterialTheme.shapes.medium).background(Pale)) {
-        val points = ActivityText.fit(line, size.width, size.height, 14.dp.toPx())
+        // Each dot is sized from its letter, so a letter made large never spills out of it, and the line is kept
+        // that far in from the edges so a dot at the end is never cut off.
+        val dot = maxOf(12.dp.toPx(), maxOf(startMark.size.width, startMark.size.height, endMark.size.width, endMark.size.height) / 2f + 4.dp.toPx())
+        val points = ActivityText.fit(line, size.width, size.height, maxOf(14.dp.toPx(), dot + 2.dp.toPx()))
         if (points.isEmpty()) return@Canvas
         val path = Path()
         points.forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(x, y) else path.lineTo(x, y) }
         drawPath(path, lineColor, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         val (sx, sy) = points.first()
         val (ex, ey) = points.last()
-        drawCircle(endColor, radius = 10.dp.toPx(), center = Offset(ex, ey))
+        drawCircle(endColor, radius = dot, center = Offset(ex, ey))
         drawText(endMark, topLeft = Offset(ex - endMark.size.width / 2f, ey - endMark.size.height / 2f))
-        drawCircle(startColor, radius = 10.dp.toPx(), center = Offset(sx, sy))
+        drawCircle(startColor, radius = dot, center = Offset(sx, sy))
         drawText(startMark, topLeft = Offset(sx - startMark.size.width / 2f, sy - startMark.size.height / 2f))
     }
 }

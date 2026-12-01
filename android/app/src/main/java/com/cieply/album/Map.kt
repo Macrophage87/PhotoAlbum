@@ -11,6 +11,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -390,6 +396,9 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
     // The map once it is drawn, and the photographs on it just now, for the buttons that work without touching the map.
     var drawn by remember { mutableStateOf<MapLibreMap?>(null) }
     var shown by remember { mutableStateOf(MapPhotos(emptyList(), emptyList(), true)) }
+    // How to use the map, said in full only when asked for, so that at a large font size the words leave room for the map.
+    var helpOpen by remember { mutableStateOf(false) }
+    val fontScale = LocalDensity.current.fontScale
 
     LaunchedEffect(of, again) { data = askAlbum({ problem = it }) { MapJson.focus(api.albumMap(of), of.activityId) } ?: data }
 
@@ -467,12 +476,27 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
                 else -> Style.Builder().fromJson(MapJson.DEFAULT_STYLE)
             }
             map.setStyle(style) { s ->
-                drawMap(map, s, loaded, mapView, scope, api, of, onPhotos = { ids, tapped -> open(ids, tapped) }, onNote = { note = it }, onProblem = { problem = it }, onShown = { shown = it })
+                drawMap(map, s, loaded, mapView, scope, api, of, fontScale, onPhotos = { ids, tapped -> open(ids, tapped) }, onNote = { note = it }, onProblem = { problem = it }, onShown = { shown = it })
                 drawn = map
             }
         }
     }
 
+    if (helpOpen) {
+        AlertDialog(
+            onDismissRequest = { helpOpen = false },
+            title = { Text("How to use the map") },
+            text = {
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Tap a photo's pin to see that photo.")
+                    Text("A circle with a number holds that many photos taken close together. Tap it to zoom in, or use the + and − buttons at the side.")
+                    Text("Tap a route to see what it is.")
+                    Text("\"Photos on this map\" opens every photo in the part of the map now showing, without touching the map.")
+                }
+            },
+            confirmButton = { Button(onClick = { helpOpen = false }) { Text("Done") } },
+        )
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)) {
             TopBar(mapTitle, onBack)
@@ -484,12 +508,16 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
                     loaded != null && loaded.total == 0 && loaded.trackCount == 0 ->
                         Text("Nothing to put on the map here yet. A photo gets its place from the camera, from a route covering the moment it was taken, or from one a family member sets on the website.")
                     loaded != null && loaded.total == 0 -> Hint("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a route to see what it is.")
-                    loaded != null -> Hint("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a photo's pin to see it, or tap a numbered circle to zoom in. Photos on this map opens the photos in the part of the map now showing.")
+                    loaded != null -> Hint("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a pin to see its photo.")
+                }
+                if (loaded != null && loaded.total > 0) {
+                    TextButton(onClick = { helpOpen = true }) { ButtonIcon(AlbumIcons.Info); Text("How to use the map") }
                 }
                 if (loaded != null && wrong != null) Problem(wrong)
                 if (loaded != null && loaded.total > 0) {
                     // The pins can only be tapped by sight: this opens the same photos without touching the map.
-                    OutlinedButton(enabled = drawn != null && !busy, onClick = { openInView() }) { Text("Photos on this map") }
+                    // Never greyed out: a tap before the map has drawn does nothing, and one while photos are coming is let be.
+                    OutlinedButton(onClick = { if (!busy) openInView() }) { Text("Photos on this map") }
                 }
                 if (busy) Text("Getting the photos…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
             }
@@ -507,13 +535,13 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
                         contentPadding = PaddingValues(0.dp),
                         modifier = Modifier.size(48.dp).semantics { contentDescription = "Zoom in" },
                         onClick = { drawn?.animateCamera(CameraUpdateFactory.zoomIn()) },
-                    ) { Text("+", style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics { }) }
+                    ) { Icon(AlbumIcons.Add, contentDescription = null, modifier = Modifier.size(28.dp)) }
                     Button(
                         enabled = drawn != null,
                         contentPadding = PaddingValues(0.dp),
                         modifier = Modifier.size(48.dp).semantics { contentDescription = "Zoom out" },
                         onClick = { drawn?.animateCamera(CameraUpdateFactory.zoomOut()) },
-                    ) { Text("−", style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics { }) }
+                    ) { Icon(AlbumIcons.Remove, contentDescription = null, modifier = Modifier.size(28.dp)) }
                 }
                 // OpenStreetMap asks for its credit to be seen on the map, not only behind the map's ⓘ button.
                 if (loaded != null && loaded.styleUrl == null) {
@@ -553,6 +581,7 @@ private fun drawMap(
     scope: CoroutineScope,
     api: AlbumApi,
     of: MapOf,
+    fontScale: Float,
     onPhotos: (List<String>, String?) -> Unit,
     onNote: (String?) -> Unit,
     onProblem: (String?) -> Unit,
@@ -560,6 +589,8 @@ private fun drawMap(
 ) {
     val density = view.resources.displayMetrics.density
     val px = { dp: Float -> (dp * density).toInt() }
+    // The numbers and pins grow with the phone's "Font size", as the app's words do, and are never under its least size.
+    val grow = fontScale.coerceIn(1f, 2f)
     map.uiSettings.isRotateGesturesEnabled = false
     map.uiSettings.isTiltGesturesEnabled = false
 
@@ -603,7 +634,7 @@ private fun drawMap(
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
         ),
     )
-    val circleSize = { count: String -> Expression.step(Expression.get(count), Expression.literal(16), Expression.stop(10, 20), Expression.stop(50, 26)) }
+    val circleSize = { count: String -> Expression.step(Expression.get(count), Expression.literal(18f * grow), Expression.stop(10, 22f * grow), Expression.stop(50, 28f * grow)) }
     style.addLayer(
         CircleLayer("clusters", "photos").withFilter(Expression.has("point_count")).withProperties(
             PropertyFactory.circleColor(data.colours.cluster),
@@ -616,7 +647,7 @@ private fun drawMap(
     style.addLayer(
         SymbolLayer("cluster-count", "photos").withFilter(Expression.has("point_count")).withProperties(
             PropertyFactory.textField(Expression.toString(Expression.get("point_count_abbreviated"))),
-            PropertyFactory.textSize(12f),
+            PropertyFactory.textSize(16f * grow),
             PropertyFactory.textFont(arrayOf("Open Sans Semibold")),
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),
@@ -635,7 +666,7 @@ private fun drawMap(
     style.addLayer(
         SymbolLayer("cell-count", "cells").withProperties(
             PropertyFactory.textField(Expression.toString(Expression.get("label"))),
-            PropertyFactory.textSize(12f),
+            PropertyFactory.textSize(16f * grow),
             PropertyFactory.textFont(arrayOf("Open Sans Semibold")),
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),
@@ -645,7 +676,7 @@ private fun drawMap(
     style.addLayer(
         CircleLayer("photo-points", "photos").withFilter(Expression.not(Expression.has("point_count"))).withProperties(
             PropertyFactory.circleColor(data.colours.marker),
-            PropertyFactory.circleRadius(7f),
+            PropertyFactory.circleRadius(10f * grow),
             PropertyFactory.circleStrokeWidth(2.5f),
             PropertyFactory.circleStrokeColor("#ffffff"),
         ),
