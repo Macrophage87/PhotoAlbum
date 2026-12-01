@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { getApiViewer } from "@/lib/auth/viewer";
 import { photoUrl } from "@/lib/photos/urls";
+import { failureMessage } from "@/lib/photos/failure";
 
 const SHA256 = /^[0-9a-f]{64}$/;
 
@@ -34,7 +35,8 @@ export async function GET(request: Request) {
     photos: photos.map((p) => ({
       id: p.id,
       status: p.status,
-      error: p.error,
+      // Plain words for whoever sent it; the tools' own words only for an admin (see `failureMessage`).
+      error: p.status === "FAILED" ? failureMessage(p.error, viewer.user.role === "ADMIN") : p.error,
       width: p.width,
       height: p.height,
       thumbUrl: p.status === "READY" ? photoUrl(p, "thumb") : null,

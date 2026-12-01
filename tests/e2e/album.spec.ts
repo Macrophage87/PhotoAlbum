@@ -1532,7 +1532,8 @@ test("a favorite leads the list, and a tile says what it is on hover", async ({ 
   // Read which card it is before marking it: the mark re-orders the grid, so asking afterwards asks about a
   // different card.
   const lastHeart = page.getByTestId("favorite-trip").last();
-  const favourited = await lastHeart.locator("xpath=ancestor::a").getAttribute("href");
+  // The heart sits beside the card's link, not inside it: the card's link is its title's.
+  const favourited = await lastHeart.locator("xpath=ancestor::div[.//h3/a][1]//h3/a").getAttribute("href");
   await lastHeart.click();
   await expect
     .poll(async () => {

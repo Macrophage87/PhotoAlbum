@@ -76,6 +76,8 @@ export function toGridPhoto(p: PhotoCard, badge?: string | null, viewer: Pick<Vi
     uploadedBy: member ? uploaderLabel(p.uploader?.name, p.uploader?.email) : null,
     // Tagging (and a scan's first still) changes the item, so it is its uploader's and an admin's, as on its page.
     canTag: member && p.status === "READY" && canEditMedia(viewer, p),
+    // A tile that could not be processed is opened, retried or removed by the same people; nobody else is shown it.
+    canManage: member && canEditMedia(viewer, p),
     collections: member ? p.collections.map((c) => c.collection) : [],
     youtubeId: p.kind === "EXTERNAL_VIDEO" ? p.externalId : null,
     videoUrl: p.kind === "VIDEO" && p.status === "READY" ? photoUrl(p, "video") : null,

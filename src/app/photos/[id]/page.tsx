@@ -38,6 +38,7 @@ import { linkedPhotos } from "@/lib/photos/links";
 import { linkPhotos, unlinkPhotos } from "@/app/photos/link-actions";
 import { collectionsForPhoto } from "@/lib/collections/queries";
 import { altFor, uploaderLabel } from "@/components/photos/toGrid";
+import { failureMessage } from "@/lib/photos/failure";
 import { YouTubeEmbed } from "@/components/videos/YouTubeEmbed";
 import { updateExternalVideo } from "@/app/videos/actions";
 import { Input } from "@/components/ui";
@@ -103,6 +104,8 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
   // The standing rule: an item is changed by whoever uploaded it, and by admins. Everyone else in the family reads
   // the same page without the controls — the details are shared, the account of them belongs to the person who gave it.
   const mine = canEditMedia(me, photo);
+  // What went wrong, in plain words, and what can be done from here: the buttons below for whoever sent it.
+  const failed = `${failureMessage(photo.error, me.role === "ADMIN")}${mine ? " Press \u201cTry again\u201d below, or move it to the trash." : ""}`;
   // A cover is the trip's decision, not the photograph's: it shows for whoever made the trip, however it got here.
   const ownsTrip = Boolean(photo.trip) && canEditContainer(me, photo.trip!);
   // What the rest of the trip says about an item whose own date was lost; null when its date is trustworthy.
@@ -142,7 +145,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
                 <video src={photoUrl(photo, "video")} poster={photoUrl(photo, "medium")} controls playsInline className="w-full rounded-theme bg-black" />
               ) : (
                 <div className="aspect-video rounded-theme bg-surface-alt flex items-center justify-center text-muted p-4 text-center">
-                  {photo.status === "FAILED" ? `Processing failed: ${photo.error}` : "Transcoding… a 90-second clip takes a few minutes on a small server."}
+                  {photo.status === "FAILED" ? failed : "Transcoding… a 90-second clip takes a few minutes on a small server."}
                 </div>
               )
             ) : isVideo && photo.externalId ? (
@@ -206,8 +209,8 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
                   .map((f) => ({ id: f.id, personId: f.person!.id, name: f.person!.name, box: f.box, hand: f.hand }))}
               />
             ) : (
-              <div className="aspect-[4/3] rounded-theme bg-surface-alt flex items-center justify-center text-muted">
-                {photo.status === "FAILED" ? `Processing failed: ${photo.error}` : "Processing…"}
+              <div className="aspect-[4/3] rounded-theme bg-surface-alt flex items-center justify-center text-muted p-4 text-center" data-testid="photo-failed">
+                {photo.status === "FAILED" ? failed : "Processing…"}
               </div>
             )}
             {photo.edits ? (
@@ -375,7 +378,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
               )}
               {mine && (
                 <form action={reprocess}>
-                  <Button type="submit" variant="secondary" size="sm">Re-process</Button>
+                  <Button type="submit" variant="secondary" size="sm">{photo.status === "FAILED" ? "Try again" : "Re-process"}</Button>
                 </form>
               )}
               <TrashButton action={remove} />
