@@ -53,7 +53,7 @@ export default async function ConnectPhonePage({ searchParams }: PageProps<"/acc
           </Card>
         ) : (
           <Card className="p-5">
-            <p>This page is opened by the Family Album app. Open the app on your phone and choose Sign in.</p>
+            <p>This page is opened by the Family Album app. Open the app on your phone and choose Sign in. Not got the app yet? See <a href="/account" className="text-primary underline underline-offset-2">Your account</a> for how to get it.</p>
           </Card>
         )}
       </Container>

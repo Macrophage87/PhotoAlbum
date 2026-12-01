@@ -1,3 +1,4 @@
+import { GetTheApp } from "@/components/pwa/GetTheApp";
 import { getViewer, requireUser } from "@/lib/auth/viewer";
 import { AppShell, Container } from "@/components/layout/AppShell";
 import { Button, Card, ConfirmSubmitButton, Input, Label } from "@/components/ui";
@@ -51,13 +52,14 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
             <Button type="submit" size="sm" variant={digest ? "secondary" : undefined}>{digest ? "Stop the weekly email" : "Send me the weekly email"}</Button>
           </form>
         </Card>
+        <GetTheApp member />
         <Card className="p-5 space-y-3">
           <div>
             <h2 className="font-display text-xl font-semibold">Phones with the album&rsquo;s app</h2>
             <p className="text-sm text-muted mt-1">Each phone you sign in on the app is listed here. Sign one out if it is lost or no longer yours; the others carry on.</p>
           </div>
           {phones.length === 0 ? (
-            <p className="text-sm text-muted">None yet. Open the Family Album app on your phone and choose Sign in.</p>
+            <p className="text-sm text-muted">None yet. To get the app, see Get the album on your phone above.</p>
           ) : (
             <ul className="divide-y divide-border">
               {phones.map((phone) => (
