@@ -18,8 +18,10 @@ with their location intact.
 6. A video too big or too long for the album is not a dead end: its line offers "Use YouTube", which walks through
    putting it on YouTube as Unlisted and takes the link back (`POST /api/v1/videos`), on the video's own day and
    the trip that was chosen.
-7. A quiet notification shows how many are left and how it ended. It is posted by the ordinary background job, not
-   a foreground service, so sending is the same with notifications refused.
+7. A quiet notification shows how many are left and how it ended. While files go, the sender asks to run as a
+   "data sync" foreground service (its ongoing "Adding to the album" notice), so Android does not stop a long video
+   after ten minutes; started in the background it may be refused, and then runs as ordinary background work.
+   Sending is the same with notifications refused.
 8. "Send on Wi-Fi only" (home and queue screens) makes the job wait for an unmetered connection.
 9. **Show a slideshow on a TV** lists the album's trips and collections, finds Chromecast and Google TV screens on
    the Wi-Fi, and casts the chosen slideshow. The phone is the remote: Previous, Next, and "Play by itself". The

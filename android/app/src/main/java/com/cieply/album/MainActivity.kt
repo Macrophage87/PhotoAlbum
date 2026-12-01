@@ -994,6 +994,8 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onSignOut: () -> Unit
     var asked by remember { mutableIntStateOf(0) }
     // Android said no, or stopped asking: the steps to allow it in the phone's settings are shown.
     var refused by remember { mutableStateOf(false) }
+    // The privacy page found no browser on this phone, to say so under its line.
+    var noBrowser by remember { mutableStateOf(false) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         asked++
         refused = Media.libraryAccess(context) != LibraryAccess.ALL || !Media.mediaLocationGranted(context)
@@ -1022,7 +1024,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onSignOut: () -> Unit
                                 LibraryAccess.NONE -> "Photos and videos: none yet."
                             },
                         )
-                        if (location) Said("Where each photo was taken: allowed.") else Problem("Where each photo was taken: not allowed. Photos are added without their place.")
+                        if (location) Said("Where each photo was taken: allowed.") else Problem("Where each photo was taken: not allowed. Photos cannot be added until this is allowed.")
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) {
                             Text(if (access == LibraryAccess.NONE) "Allow access" else "Change what is allowed")
                         }
@@ -1036,7 +1038,15 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onSignOut: () -> Unit
                 SectionTitle("Account")
                 Line("Phones signed in", "See them, and sign one out.", icon = AlbumIcons.Person, onClick = onPhones)
                 // The album's privacy page, which opens without signing in: who can see what, and what leaves the album.
-                Line("Privacy", "Who can see your photos, and what leaves the album.", onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(api.address("/privacy")))) })
+                Line("Privacy", "Who can see your photos, and what leaves the album.", onClick = {
+                    noBrowser = try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(api.address("/privacy"))))
+                        false
+                    } catch (e: Exception) {
+                        true
+                    }
+                })
+                if (noBrowser) Problem("This phone has no browser to open the album's website.", Modifier.announced())
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onSignOut) { Text("Sign out of this phone") }
 
                 SectionTitle("Advanced")
@@ -1440,7 +1450,9 @@ private fun QueueScreen(
     var removing by remember { mutableStateOf<QueueItem?>(null) }
 
     // The album is asked how each file it took has turned out: often while some are still being read, then now and then.
-    LaunchedEffect(api) {
+    // Started again (so asked at once) when a line newly waits for its answer, rather than after the long wait.
+    val unsettled = UploadCheck.unsettled(queue)
+    LaunchedEffect(api, unsettled) {
         while (true) {
             try {
                 withContext(Dispatchers.IO) { UploadCheck.check(context, api) }

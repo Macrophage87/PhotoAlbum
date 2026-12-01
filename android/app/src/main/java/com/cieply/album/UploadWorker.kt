@@ -136,13 +136,14 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                         Notifier.updateApp(applicationContext, count(queue, ItemState.WAITING))
                         return@withContext Result.failure()
                     }
-                    // The album's storage is full: nothing more can go in until somebody makes room, so this file is
-                    // not tried again and again. It says the album's own words; the rest wait, and go when the member
-                    // next adds or opens the app, or with the next new photo.
+                    // The album's storage is full: nothing more can go in until somebody makes room, so nothing is
+                    // tried again and again. This file waits with the rest (it is not the file's fault), the queue
+                    // screen and the notice say the album is full, and they go when the member next opens the app or
+                    // adds, or with the next new photo, once there is room.
                     e.status == 507 -> {
-                        queue.finish(item.id, ItemState.FAILED, e.message)
                         queue.releaseSending()
-                        Notifier.waiting(applicationContext, count(queue, ItemState.WAITING), Settings.wifiOnly(applicationContext), count(queue, ItemState.FAILED))
+                        setFull(applicationContext, true)
+                        Notifier.albumFull(applicationContext, count(queue, ItemState.WAITING), AlbumAdmin.called())
                         return@withContext Result.success()
                     }
                     // The trip, activity or collection chosen for it has gone from the album since: it is sent again
@@ -178,11 +179,15 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             } catch (e: Exception) {
                 queue.finish(item.id, ItemState.FAILED, "Something went wrong on the phone while adding this file. Please try it again.")
             }
-            // The album took one: whatever trouble there was has passed.
-            if (sentOne) setTrouble(applicationContext, false)
+            // The album took one: whatever trouble there was has passed, and it had room.
+            if (sentOne) {
+                setTrouble(applicationContext, false)
+                setFull(applicationContext, false)
+            }
         }
-        // Stopped by Android (time is up, or the connection went). What is left waits for the next run.
-        later()
+        // Stopped by Android between two files (time is up, the connection went, or the work was replaced). What is
+        // left waits for the next run. The album was not found wanting, so the queue screen does not say it was.
+        later(trouble = false)
     }
 
     private fun count(queue: UploadQueue, state: ItemState): Int = queue.state.value.items.count { it.state == state }
@@ -297,7 +302,9 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 if (have.mine) null else "Added by someone else in the family.",
                 if (wanted && !put) "It was left where it already is in the album." else null,
             ).joinToString(" ").ifEmpty { null }
-            return Outcome(ItemState.ALREADY, note, have.photoId, have.status)
+            // Not marked as read yet, whatever the album said: the queue screen asks it next, and that answer also
+            // says which trip it is on. Marked as read now, its line would say "Not on a trip yet" until then.
+            return Outcome(ItemState.ALREADY, note, have.photoId, "PENDING")
         }
 
         val result = api.upload(
@@ -311,7 +318,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             outingId = item.outingId,
             collectionId = item.collectionId,
         )
-        // Not "ready" yet: the album reads it next, and the queue screen asks how that went (UploadCheck.kt).
+        // Not "ready" yet: the album reads it next, and the queue screen asks how that went (UploadCheck, in UploadScreens.kt).
         return Outcome(if (result.duplicate) ItemState.ALREADY else ItemState.SENT, null, result.photoId, "PENDING")
     }
 
@@ -388,6 +395,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         private const val ROUND = "round"
         private const val PREFS = "upload-worker"
         private const val TROUBLE = "trouble"
+        private const val FULL = "full"
 
         /** Whether the last try could not reach the album (or the album was unwell): for the queue screen to say. */
         fun trouble(context: Context): Boolean =
@@ -396,6 +404,15 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         private fun setTrouble(context: Context, on: Boolean) {
             val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (prefs.getBoolean(TROUBLE, false) != on) prefs.edit().putBoolean(TROUBLE, on).apply()
+        }
+
+        /** Whether the album said at the last try that it is full: for the queue screen to say. */
+        fun full(context: Context): Boolean =
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(FULL, false)
+
+        private fun setFull(context: Context, on: Boolean) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(FULL, false) != on) prefs.edit().putBoolean(FULL, on).apply()
         }
 
         /** Whether the phone has a working connection now, and whether it costs by the amount (mobile data, mostly). */
@@ -414,6 +431,9 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             WorkManager.getInstance(context).cancelUniqueWork(NAME)
             WorkManager.getInstance(context).cancelUniqueWork(WIFI)
             Notifier.clear(context)
+            // Signed out, or adding stopped: what the last try found no longer stands.
+            setTrouble(context, false)
+            setFull(context, false)
         }
     }
 }

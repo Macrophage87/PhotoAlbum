@@ -27,6 +27,10 @@ class UploadRulesTest {
         assertEquals(WaitReason.ALBUM_TROUBLE, reason(trouble = true))
         assertEquals(WaitReason.IN_TURN, reason(sending = true, trouble = true))
         assertEquals(WaitReason.UPDATE_NEEDED, reason(update = true, online = false))
+        // A full album is said before anything else that is not the member's to fix, and names who can make room.
+        assertEquals(WaitReason.ALBUM_FULL, UploadRules.waitReason(1, 0, false, true, false, false, false, true, false, full = true))
+        assertEquals(WaitReason.IN_TURN, UploadRules.waitReason(1, 0, true, true, false, false, false, false, false, full = true))
+        assertTrue(UploadRules.waitWords(WaitReason.ALBUM_FULL, "Stephen")!!.contains("until Stephen makes room"))
         for (r in WaitReason.values()) if (r != WaitReason.NONE) assertTrue(UploadRules.waitWords(r)!!.isNotBlank())
         assertNull(UploadRules.waitWords(WaitReason.NONE))
     }
@@ -69,5 +73,15 @@ class UploadRulesTest {
         assertTrue(after.note!!.contains("Best"))
         assertNull(UploadRules.withoutMissing(after, "collection-missing"))
         assertTrue(UploadRules.unreadable("Not an image.").contains("(Not an image)"))
+    }
+
+    @Test
+    fun `every line the album took is asked about, in groups it answers at once`() {
+        fun line(n: Int, state: ItemState) = QueueItem(id = "i$n", uri = "u$n", video = false, name = "n$n", key = "k$n", bytes = null, lastModifiedMs = null, state = state, photoId = "p$n")
+        val items = (1..450).map { line(it, ItemState.SENT) } + line(451, ItemState.ALREADY) + line(452, ItemState.FAILED) + line(453, ItemState.WAITING).copy(photoId = null)
+        val batches = UploadRules.statusBatches(items)
+        assertEquals(listOf(200, 200, 51), batches.map { it.size })
+        assertEquals((1..451).map { "p$it" }, batches.flatten())
+        assertTrue(UploadRules.statusBatches(emptyList()).isEmpty())
     }
 }

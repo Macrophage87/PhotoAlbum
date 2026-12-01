@@ -26,6 +26,10 @@ class WrongTripTest {
         assertEquals("Moved 2 photos to Italy 2025. 1 photo was added by somebody else.", r.text)
         assertEquals("tok", r.undo)
         assertEquals(WrongTripMoved("Moved 1 photo to photos without a trip.", null), WrongTripJson.moved("""{"moved":1,"notes":[],"undo":null,"to":null}"""))
+        // Activities and routes that went are named, so a move of only those is not "Moved 0 photos".
+        assertEquals("Moved 1 activity and 2 routes to Italy 2025.", WrongTripJson.moved("""{"moved":0,"activities":1,"routes":2,"notes":[],"undo":"t","to":{"slug":"italy","title":"Italy 2025"}}""").text)
+        assertEquals("Moved 4 photos, 2 activities and 1 route to Italy 2025.", WrongTripJson.moved("""{"moved":4,"activities":2,"routes":1,"notes":[],"undo":"t","to":{"slug":"italy","title":"Italy 2025"}}""").text)
+        assertEquals("Nothing was moved.", WrongTripJson.moved("""{"moved":0,"notes":[],"undo":null,"to":null}""").text)
         assertEquals(3, WrongTripJson.back("""{"back":3}"""))
         assertEquals(listOf("Move 3 photos to Italy 2025?"), WrongTripJson.lines("""{"lines":["Move 3 photos to Italy 2025?"]}"""))
     }

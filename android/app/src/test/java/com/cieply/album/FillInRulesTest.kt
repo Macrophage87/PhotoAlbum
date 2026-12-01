@@ -71,4 +71,13 @@ class FillInRulesTest {
         assertTrue(FillInRules.generic("IMAGE (2).JPG"))
         assertFalse(FillInRules.generic("IMG_1234.jpg"))
     }
+
+    @Test
+    fun `a file the album will not take is not the same picture, and only a passing failure is worth trying later`() {
+        assertEquals(FillInResult.GONE, FillInRules.refused(404)?.result)
+        assertEquals(FillInResult.NOT_SAME, FillInRules.refused(415)?.result)
+        assertEquals(FillInResult.NOT_SAME, FillInRules.refused(413)?.result)
+        assertNull(FillInRules.refused(500))
+        assertNull(FillInRules.refused(0))
+    }
 }

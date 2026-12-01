@@ -100,6 +100,17 @@ object FillInRules {
         return FillInAnswer(result, details)
     }
 
+    /**
+     * The album said no to a file (`status`): taken out of the album meanwhile (404) is nothing to fill in; a kind of
+     * file or a size it does not take (415, 413) is not the same picture as far as it can tell, and trying again would
+     * not change that. Anything else is null: could not be sent, worth trying later.
+     */
+    fun refused(status: Int): FillInAnswer? = when (status) {
+        404 -> FillInAnswer(FillInResult.GONE, emptyList())
+        413, 415 -> FillInAnswer(FillInResult.NOT_SAME, emptyList())
+        else -> null
+    }
+
     /** A name with its type taken off, in one case: "IMG_1234.HEIC" and "img_1234.jpg" are the same name. */
     fun baseName(name: String): String = name.trim().substringBeforeLast('.').lowercase()
 

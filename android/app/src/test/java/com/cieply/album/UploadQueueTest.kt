@@ -239,6 +239,20 @@ class UploadQueueTest {
         assertEquals(ItemState.WAITING, after.state)
         assertEquals(0, after.stumbles)
         assertEquals(UploadRules.CUT_OFF_NOTE, after.note)
+        // Once the album has it, the note that Android kept stopping it is over with; any other note stays.
+        queue.finish(queue.claimNext()!!.id, ItemState.SENT, photoId = "p3")
+        queue.finish(queue.claimNext()!!.id, ItemState.SENT, photoId = "p1")
+        assertNull(queue.state.value.items.first { it.id == "id1" }.note)
+    }
+
+    @Test
+    fun `a note other than being stopped part way stays once the file is in the album`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1).copy(tripId = "t1", tripTitle = "Italy")))
+        val first = queue.claimNext()!!
+        assertTrue(queue.refile(first.id, "trip-missing"))
+        queue.finish(queue.claimNext()!!.id, ItemState.SENT, photoId = "p1")
+        assertTrue(queue.state.value.items.single().note!!.contains("Italy"))
     }
 
     @Test

@@ -198,7 +198,7 @@ internal fun PhonesScreen(api: AlbumApi, onBack: () -> Unit, onSignedOut: () -> 
  */
 object PhoneName {
     /** Long names are cut where the album would cut them. */
-    private const val MOST = 80
+    private const val MOST = 60
 
     /** Makers whose phones' own names start with the line they are sold under, not with the maker's name. */
     private val LINES = mapOf("samsung" to listOf("galaxy"), "google" to listOf("pixel"), "motorola" to listOf("moto"), "xiaomi" to listOf("redmi", "poco", "mi "))
