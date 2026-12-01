@@ -103,7 +103,7 @@ run_case() { # $1: name; the rest: env for the deploy. Sets OUT and RC.
   git clone -q "$WORK/origin.git" "$WORK/sites/PhotoAlbum-live"
   git -C "$WORK/sites/PhotoAlbum-live" reset -q --hard "$OLD"
   printf 'APP_URL=http://localhost:3004\nFORGET_KEY=abc\n' > "$WORK/sites/PhotoAlbum-live/.env"
-  printf 'photoalbum-live-app:current=sha256:old\n' > "$FAKE/tags"
+  printf 'photoalbum-live-app:current=sha256:old\nphotoalbum:local=sha256:old\n' > "$FAKE/tags"
   echo sha256:old > "$FAKE/running"
   CASE=$name
   set +e
@@ -129,6 +129,7 @@ check "one dump, in the instance's own folder" [ "$(dumps)" = 1 ]
 check "migrated with the new image before the swap" grep -q 'migrated with sha256:new' "$FAKE/migrations"
 check "old version not stopped for a compatible migration" [ ! -f "$FAKE/stops" ]
 check "keeps the old image as previous" grep -q '^photoalbum-live-app:previous=sha256:old$' "$FAKE/tags"
+check "removes the old shared image name once unused" bash -c "! grep -q '^photoalbum:local=' '$FAKE/tags'"
 check "the dump comes after the build" awk '/compose build/ {b = NR} /pg_dump/ {d = NR} END {exit !(b && d && b < d)}' "$FAKE/calls"
 check "the database image is fetched before the dump" awk '/compose pull/ {p = NR} /pg_dump/ {d = NR} END {exit !(p && d && p < d)}' "$FAKE/calls"
 

@@ -464,12 +464,12 @@ The app's port is now published on `127.0.0.1` only (`APP_BIND`). If other devic
 1. picks the commit (never an older one than is deployed) and hands over to that commit's own copy of the script;
 2. stops, changing nothing, if the disk holding Docker's data or the dumps has less than `MIN_FREE_GB` (6) free;
 3. moves the checkout to the commit (`.env` and `docker-compose.override.yml` are untracked and stay);
-4. builds the new images as `<project>-app:next` (and `-ml:next`) **while the album keeps serving**; a failed build puts the checkout back and changes nothing else;
+4. builds the new images as `<project>-app:next` (and `-ml:next`) **while the album keeps serving**, and fetches the database image the compose file names; a failed build or fetch puts the checkout back and changes nothing else;
 5. dumps the database to `backups/<instance>/db-pre-deploy-<instance>-<time>.sql.gz` beside the checkout, now rather than before the build, so the restore point holds every upload made until this moment; keeps the newest `KEEP_DUMPS` (5);
 6. applies the new migrations in a one-off container of the new image, **with the old version still serving**. A migration the old code cannot run against (see below) stops the old version first. If a migration fails, the old version keeps running (or is started again), and the script says so;
-7. keeps what ran as `<project>-app:previous`, makes the new build `:current`, and recreates the containers (photo processing in progress gets 45 seconds to finish);
+7. keeps what ran as `<project>-app:previous`, makes the new build `:current`, and recreates the containers (photo processing in progress gets 45 seconds to finish). If that fails part-way, the script says so and carries on to step 8, which puts the version before back;
 8. waits up to `HEALTH_TIMEOUT` (180 s) for `/api/health`. If it never answers, puts `:previous` back as `:current`, the checkout back at the commit before, starts that, and fails the deploy;
-9. prunes old images and day-old build cache, and fetches the public address; the GitHub workflow fetches it again from outside.
+9. prunes old images (including the old shared names `photoalbum:local` and `photoalbum-ml:local`, once no container of either instance uses them) and day-old build cache, and fetches the public address; the GitHub workflow fetches it again from outside.
 
 The family sees the album pause for the length of the container restart, normally under half a minute.
 

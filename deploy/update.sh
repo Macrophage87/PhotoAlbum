@@ -35,7 +35,8 @@
 #      (in-flight photo processing gets 45 s to finish). If that fails, step 8 still runs,
 #   8. wait for /api/health where the port is published. If it never answers, put :previous back as :current and
 #      the checkout back at the commit before, start that, and fail the deploy,
-#   9. prune dangling images and day-old build cache, and ask the public address for /api/health, from the outside.
+#   9. prune dangling images, the old shared image names once nothing uses them, and day-old build cache, and ask the
+#      public address for /api/health, from the outside.
 #
 # Runs as a user with sudo (the deploy login), as root, or through deploy/ssh-deploy-gate.sh.
 # shellcheck disable=SC2016 # the single-quoted sh -c scripts expand in the container or root's shell, on purpose
@@ -362,6 +363,12 @@ fi
 
 # 9. tidy up and look from outside
 for svc in "${BUILT[@]}"; do as_root docker image rm "$(image_of "$svc" next)" >/dev/null 2>&1 || true; done
+# The names every instance's images had before they were named per instance. `image prune` never removes a named
+# image, so they would hold several GB for ever. Without -f Docker refuses while any container, running or stopped,
+# of any instance still uses one, so the instance that has not deployed this version yet keeps its own.
+for old in photoalbum:local photoalbum-ml:local; do
+  if have_image "$old" && as_root docker image rm "$old" >/dev/null 2>&1; then echo "== removed the old image name $old =="; fi
+done
 as_root docker image prune -f >/dev/null
 # Build cache is never reclaimed by `image prune`; every deploy adds a few GB, and on 2026-09-19 forty GB of
 # it filled the data disk and took Postgres down. Keep only what the last day of builds can reuse.
