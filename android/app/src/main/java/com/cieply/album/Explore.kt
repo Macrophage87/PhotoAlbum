@@ -394,11 +394,26 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
         FilterPage(choices, choicesProblem, filter, withSender = true, onRetry = { choicesAgain++ }, onApply = { filter = it; narrowing = false }, onClose = { narrowing = false })
         return
     }
-    BackHandler {
-        if (selecting) {
+    // Back while choosing asks before letting go of photos chosen one by one; with none chosen it just stops.
+    var askStop by remember { mutableStateOf(false) }
+    val goBack: () -> Unit = {
+        if (selecting && chosen.isNotEmpty()) {
+            askStop = true
+        } else if (selecting) {
             selecting = false
-            chosen = emptySet()
-        } else onBack()
+        } else {
+            onBack()
+        }
+    }
+    BackHandler(onBack = goBack)
+    if (askStop) {
+        AlertDialog(
+            onDismissRequest = { askStop = false },
+            title = { Text("Stop choosing photos?") },
+            text = { Text(if (chosen.size == 1) "The photo you chose is let go." else "The ${chosen.size} photos you chose are let go.") },
+            confirmButton = { Button(onClick = { askStop = false }) { Text("Keep choosing") } },
+            dismissButton = { OutlinedButton(onClick = { askStop = false; selecting = false; chosen = emptySet() }) { Text("Stop choosing") } },
+        )
     }
     if (choosingWhere) FilingDialog(api, filing, byDate = false, span = null, onChange = { filing = it }, onClose = { choosingWhere = false })
     val search = { filter = filter.copy(words = typed.trim()) }
@@ -432,12 +447,13 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
 
     val page: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize().semantics { paneTitle = if (frame != null) "Photos" else kind.title }) {
-            TopBar(if (frame != null) "Photos" else kind.title, if (frame != null) null else onBack)
+            TopBar(if (frame != null) "Photos" else kind.title, if (frame != null) null else goBack)
             if (canNarrow && !selecting) {
                 // Stays put above the photos, so looking for something is always one tap away.
-                Row(Modifier.padding(start = ScreenEdge, end = ScreenEdge, bottom = 8.dp).widthIn(max = ReadingWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SearchField(typed, { typed = it }, if (kind == ExploreKind.SEARCH) "What to look for" else "Find a photo", Modifier.weight(1f), onSearch = search)
-                    Button(modifier = Modifier.heightIn(min = 56.dp), onClick = search) { Text("Find") }
+                // At a large font "Find" goes under the box, so the box keeps the width for the words. Kept to a
+                // comfortable width in the middle of a tablet, as the page's other words are.
+                Box(Modifier.fillMaxWidth().padding(start = ScreenEdge, end = ScreenEdge, bottom = 8.dp), contentAlignment = Alignment.TopCenter) {
+                    SearchRow(typed, { typed = it }, if (kind == ExploreKind.SEARCH) "What to look for" else "Find a photo", onSearch = search, modifier = Modifier.widthIn(max = ReadingWidth))
                 }
             }
             LazyVerticalGrid(
@@ -476,8 +492,8 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             }
             // What is listed goes on a television, in the order it is listed.
                             val castButton = share(1f) { m -> CastButton(api, baseUrl, kind.title, m) { shown.map { it.id } } }
-                            // Kept to a comfortable width at the left of a tablet's grid.
-                            Box(Modifier.fillMaxWidth()) {
+                            // Kept to a comfortable width in the middle of a tablet's grid.
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                                 Column(Modifier.widthIn(max = ReadingWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val mapButton = share(1f) { m -> OutlinedButton(modifier = m, onClick = { onMap?.invoke() }) { ButtonIcon(AlbumIcons.Map); Text("Map") } }
                                     val narrow = listOfNotNull(filterButton.takeIf { canNarrow }, orderButton.takeIf { kind != ExploreKind.ON_THIS_DAY })
@@ -488,13 +504,11 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             }
                         }
                         if (canNarrow && filter.active && !selecting) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    listOfNotNull(filter.words.takeIf { it.isNotBlank() }?.let { "Looking for “$it”." }, Exploring.filterLine(filter, choices).takeIf { it.isNotEmpty() }).joinToString(" "),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { typed = ""; filter = BrowseFilter() }) { Text("Clear and show all photos") }
+                            // What is being shown keeps the width; at a large font Clear goes full width under it.
+                            WordsAndButton(
+                                listOfNotNull(filter.words.takeIf { it.isNotBlank() }?.let { "Looking for “$it”." }, Exploring.filterLine(filter, choices).takeIf { it.isNotEmpty() }).joinToString(" "),
+                            ) { m ->
+                                OutlinedButton(modifier = m.semantics { contentDescription = "Clear, and show all photos" }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), onClick = { typed = ""; filter = BrowseFilter() }) { Text("Clear") }
                             }
                         }
                         if (kind == ExploreKind.UNASSIGNED && all.isNotEmpty()) {
@@ -513,10 +527,10 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                         if (items != null && all.isEmpty() && loadProblem == null) {
                             Text(
                                 when (kind) {
-                                    ExploreKind.TIMELINE -> if (filter.active) "Nothing in the album matches that. Try fewer words, or tap Clear and show all photos." else "Nothing to show yet."
+                                    ExploreKind.TIMELINE -> if (filter.active) "Nothing in the album matches that. Try fewer words, or tap Clear to show all photos." else "Nothing to show yet."
                                     ExploreKind.SEARCH -> if (filter.words.isBlank()) "Type what to look for, then tap Find." else "Nothing matches “${filter.words}”."
                                     ExploreKind.FAVOURITES -> if (family) "Nobody in the family has marked a favorite yet." else "You have no favorites yet. Mark a photo with the heart and it will be here."
-                                    ExploreKind.UNASSIGNED -> if (filter.active) "Nothing here matches that. Try fewer words, or tap Clear and show all photos." else "Every photo is on a trip."
+                                    ExploreKind.UNASSIGNED -> if (filter.active) "Nothing here matches that. Try fewer words, or tap Clear to show all photos." else "Every photo is on a trip."
                                     ExploreKind.ON_THIS_DAY -> "Nothing was taken on this day in earlier years."
                                 },
                                 modifier = Modifier.padding(vertical = 16.dp).announced(),
@@ -537,7 +551,8 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                                 else viewing = shown.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
                             },
                         ) {
-                            AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry))
+                            val at = remember(shown, entry.id) { shown.indexOfFirst { it.id == entry.id } }
+                            AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry, at, shown.size))
                             if (picked) PickedOverlay()
                             if (selecting && !entry.mine) DimOverlay()
                             val mark = when {
@@ -566,10 +581,16 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                 BottomPanel {
                     WhereRow(Helpers.filingLine(filing, byDate = false)) { choosingWhere = true }
                     problem?.let { Problem(it) }
+                    // What is still to do is said in words above the button, never on a greyed-out button.
+                    MoveHint(chosen.size, filing.chosen)
                     Button(
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy && chosen.isNotEmpty() && filing.chosen,
-                        onClick = {
+                        enabled = !busy,
+                        onClick = move@{
+                            if (chosen.isEmpty() || !filing.chosen) {
+                                if (chosen.isNotEmpty()) choosingWhere = true
+                                return@move
+                            }
                             val ids = all.filter { it.id in chosen }.map { it.id }
                             val where = filing
                             busy = true
@@ -585,14 +606,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             }
                         },
                     ) {
-                        Text(
-                            when {
-                                busy -> "Putting them there…"
-                                chosen.isEmpty() -> "Choose photos"
-                                !filing.chosen -> "Say where ${chosen.size} should go"
-                                else -> "Put ${chosen.size} there"
-                            },
-                        )
+                        Text(moveLabel(busy, chosen.size))
                     }
                 }
             }

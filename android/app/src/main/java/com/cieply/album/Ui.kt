@@ -75,6 +75,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /*
  * The pieces every screen is built from, so that a button, a heading or a row looks and behaves the same wherever it
@@ -277,12 +278,23 @@ fun ButtonRow(modifier: Modifier = Modifier, vararg buttons: Pair<Float, @Compos
 /** One button of a ButtonRow, with its share of the row's width. */
 fun share(weight: Float, button: @Composable (Modifier) -> Unit): Pair<Float, @Composable (Modifier) -> Unit> = weight to button
 
-/** A word under a picture in the bar: it grows with the phone's letters only so far, as its place in the bar cannot. */
+/**
+ * A word under a picture in the bar: it grows with the phone's letters only so far, as its place in the bar cannot,
+ * and where the bar is narrow (a small phone, or "Display size" turned up) it is drawn a little smaller to fit rather
+ * than being cut off, never below the app's least size.
+ */
 @Composable
 private fun BarLabel(text: String) {
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
-        Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+        val style = MaterialTheme.typography.labelMedium.copy(color = LocalContentColor.current)
+        androidx.compose.foundation.text.BasicText(
+            text,
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 15.sp, maxFontSize = style.fontSize),
+        )
     }
 }
 
@@ -506,7 +518,8 @@ fun SearchField(value: String, onChange: (String) -> Unit, label: String, modifi
         placeholder = { Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         singleLine = true,
         shape = RoundedCornerShape(28.dp),
-        leadingIcon = { Icon(AlbumIcons.Search, contentDescription = null) },
+        // With the letters made large the magnifying glass goes, so the words typed have its room.
+        leadingIcon = if (bigText()) null else { { Icon(AlbumIcons.Search, contentDescription = null) } },
         trailingIcon = {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 4.dp)) {
                 if (value.isNotEmpty()) {

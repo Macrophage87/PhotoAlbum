@@ -699,7 +699,8 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
         val list = shown?.items ?: emptyList()
         items(list, key = { it.id }) { entry ->
             Box(Modifier.photoTile().clickable(onClickLabel = "open", role = Role.Button) { viewing = list.indexOfFirst { it.id == entry.id }.coerceAtLeast(0) }) {
-                AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry))
+                val at = remember(list, entry.id) { list.indexOfFirst { it.id == entry.id } }
+                AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry, at, list.size))
                 if (entry.video) {
                     TileMark("Video", Modifier.align(Alignment.BottomStart))
                 }

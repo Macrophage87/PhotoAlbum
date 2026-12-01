@@ -313,10 +313,11 @@ internal fun SendDialog(api: AlbumApi, items: List<AlbumItem>, title: String?, o
 /**
  * Who can see a trip, a collection or one activity, and its link: the website's settings, on the phone. Whoever made
  * it (or an admin) can change who can see it; anyone can send the link once there is one. A trip's own activities
- * are offered too, as each can be shared by link without the rest of the trip.
+ * are offered too, as each can be shared by link without the rest of the trip. `onSendPhotos`, when given, offers
+ * first the thing most people tapping Share want, whoever made the trip: sending some of its photos by message.
  */
 @Composable
-internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: String? = null, outings: List<Outing> = emptyList(), onClose: () -> Unit) {
+internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: String? = null, outings: List<Outing> = emptyList(), onSendPhotos: (() -> Unit)? = null, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sharing by remember { mutableStateOf<Sharing?>(null) }
@@ -421,6 +422,10 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
             // What was just done, or what went wrong, stays in view under the list however far the list is scrolled.
             Column(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onSendPhotos != null) {
+                    // Works for everyone in the family, whoever made the trip and whoever may see it.
+                    Line("Send some photos", "Choose photos here and send them by Messages, WhatsApp or email, to anyone you like.", icon = AlbumIcons.Send) { onSendPhotos() }
+                }
                 val failed = loadProblem
                 if (now == null && failed == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator()
@@ -441,7 +446,7 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
                         }
                     } else {
                         Text(Helpers.visibilityLabel(now.visibility))
-                        Hint("Only whoever made this $what, or an admin, can change who sees it.")
+                        Hint("Only whoever made this $what, or an admin, can change who sees it." + if (onSendPhotos != null && now.link == null) " To show some photos to somebody else, use Send some photos above." else "")
                     }
                     for (line in now.stillExposed) Text(line, color = Rust, style = MaterialTheme.typography.bodySmall)
                     val link = now.link
