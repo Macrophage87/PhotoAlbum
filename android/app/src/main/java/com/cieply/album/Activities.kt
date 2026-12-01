@@ -672,6 +672,7 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
+            Box(Modifier.fillMaxWidth()) {
             Column(Modifier.widthIn(max = ReadingWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (shown == null) {
                     val failed = problem
@@ -679,6 +680,7 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
                 } else {
                     ActivityHeader(baseUrl, shown, said, problem, onAdd = { onAdd(shown.outing) }, onShare = { sharing = true }, onEdit = { said = null; editing = true }, onDelete = { said = null; deleting = true })
                 }
+            }
             }
         }
         val list = shown?.items ?: emptyList()

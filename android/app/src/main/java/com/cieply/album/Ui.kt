@@ -1,5 +1,13 @@
 package com.cieply.album
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,6 +55,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -224,17 +236,48 @@ val ReadingWidth: Dp = 720.dp
  */
 @Composable
 fun Page(title: String, onBack: (() -> Unit)?, wide: Boolean = false, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.fillMaxSize().then(if (wide) Modifier else Modifier.widthIn(max = ReadingWidth))) {
-            TopBar(title, onBack, actions)
-            content()
+    // Its name is said by a screen reader when it opens: screens here change without anything else saying so.
+    Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
+        // The bar keeps to the screen's edges, so Back is always in the corner; what is under it is kept narrow.
+        TopBar(title, onBack, actions)
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Column((if (wide) Modifier else Modifier.widthIn(max = ReadingWidth)).fillMaxSize()) { content() }
         }
     }
 }
 
 /** Whether the screen is as wide as a tablet's (or a phone on its side wide enough to be laid out like one). */
 @Composable
-fun isWide(): Boolean = LocalConfiguration.current.screenWidthDp >= 600
+fun isWide(): Boolean = LocalConfiguration.current.let { it.screenWidthDp >= 600 && it.screenHeightDp >= 480 }
+
+/** Whether the phone's "Font size" is turned up far enough that buttons side by side would squeeze their words. */
+@Composable
+fun bigText(): Boolean = LocalDensity.current.fontScale > 1.3f
+
+/**
+ * Buttons that share a row, each given its share of the width; with the phone's letters turned up large they are
+ * stacked instead, each the full width, so no word is squeezed or cut.
+ */
+@Composable
+fun ButtonRow(modifier: Modifier = Modifier, vararg buttons: Pair<Float, @Composable (Modifier) -> Unit>) {
+    if (bigText()) {
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) { for ((_, button) in buttons) button(Modifier.fillMaxWidth()) }
+    } else {
+        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((share, button) in buttons) button(Modifier.weight(share)) }
+    }
+}
+
+/** One button of a ButtonRow, with its share of the row's width. */
+fun share(weight: Float, button: @Composable (Modifier) -> Unit): Pair<Float, @Composable (Modifier) -> Unit> = weight to button
+
+/** A word under a picture in the bar: it grows with the phone's letters only so far, as its place in the bar cannot. */
+@Composable
+private fun BarLabel(text: String) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
+        Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+    }
+}
 
 /** How many dp wide a photo's square should at least be in a grid: bigger on a tablet, so they are not specks. */
 @Composable
@@ -295,7 +338,7 @@ fun TryAgain(problem: String, onRetry: () -> Unit) {
 /** Something is being fetched or done: a turning ring, and what is being waited for. */
 @Composable
 internal fun Progress(text: String) {
-    Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    Row(Modifier.padding(vertical = 8.dp).announced(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -314,7 +357,7 @@ internal fun Line(title: String, detail: String = "", chosen: Boolean? = null, i
     Row(
         Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(shape)
             .background(if (picked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(if (picked) 2.dp else 1.dp, if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape)
+            .border(if (picked) 2.dp else 1.dp, if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape)
             .then(tap).heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -327,7 +370,9 @@ internal fun Line(title: String, detail: String = "", chosen: Boolean? = null, i
                 modifier = Modifier.size(26.dp),
             )
         } else if (icon != null) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+            Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(24.dp))
+            }
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = if (picked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
@@ -350,7 +395,7 @@ fun ChoiceChip(label: String, chosen: Boolean, modifier: Modifier = Modifier, mu
         modifier.heightIn(min = 48.dp).clip(shape)
             .background(if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
             .border(1.5.dp, if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape)
-            .selectable(selected = chosen, role = if (multi) Role.Checkbox else Role.RadioButton, onClick = onClick)
+            .then(if (multi) Modifier.toggleable(value = chosen, role = Role.Checkbox, onValueChange = { onClick() }) else Modifier.selectable(selected = chosen, role = Role.RadioButton, onClick = onClick))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -364,17 +409,20 @@ fun ChoiceChip(label: String, chosen: Boolean, modifier: Modifier = Modifier, mu
 @Composable
 fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     val shape = MaterialTheme.shapes.medium
-    Row(modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh).border(1.dp, MaterialTheme.colorScheme.outline, shape).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+            Row(
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
                     .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
                     .selectable(selected = on, role = Role.Tab, onClick = { onSelect(i) })
                     .padding(horizontal = 8.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             ) {
-                Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // A tick as well as the colour, so which is on is not told by colour alone.
+                if (on) Icon(AlbumIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -391,7 +439,7 @@ fun SwitchRow(title: String, detail: String, on: Boolean, modifier: Modifier = M
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             if (detail.isNotEmpty()) Hint(detail)
         }
@@ -405,7 +453,7 @@ fun SearchField(value: String, onChange: (String) -> Unit, label: String, modifi
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text(label) },
+        placeholder = { Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant) },
         singleLine = true,
         shape = RoundedCornerShape(28.dp),
         leadingIcon = { Icon(AlbumIcons.Search, contentDescription = null) },
@@ -416,7 +464,8 @@ fun SearchField(value: String, onChange: (String) -> Unit, label: String, modifi
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        modifier = modifier,
+        // The words in the empty box are its name; said still once something has been typed over them.
+        modifier = modifier.semantics { contentDescription = label },
     )
 }
 
@@ -472,7 +521,7 @@ fun TabFrame(at: Tab, onGo: (Tab) -> Unit, content: @Composable () -> Unit) {
                         selected = tab == at,
                         onClick = { onGo(tab) },
                         icon = { if (tab == Tab.ADD) AddMark() else Icon(tab.icon, contentDescription = null, modifier = Modifier.size(28.dp)) },
-                        label = { Text(tab.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+                        label = { BarLabel(tab.label) },
                         colors = NavigationRailItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -480,15 +529,15 @@ fun TabFrame(at: Tab, onGo: (Tab) -> Unit, content: @Composable () -> Unit) {
                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
-                        modifier = Modifier.padding(vertical = 6.dp),
+                        modifier = Modifier.padding(vertical = 6.dp).then(if (tab == Tab.ADD) Modifier.semantics { role = Role.Button } else Modifier),
                     )
                 }
             }
-            Box(Modifier.weight(1f).fillMaxSize()) { content() }
+            Box(Modifier.weight(1f).fillMaxSize().semantics { paneTitle = at.label }) { content() }
         }
     } else {
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+            Box(Modifier.weight(1f).fillMaxWidth().semantics { paneTitle = at.label }) { content() }
             TabBar(at, onGo)
         }
     }
@@ -497,9 +546,18 @@ fun TabFrame(at: Tab, onGo: (Tab) -> Unit, content: @Composable () -> Unit) {
 /** The plus in the bar: filled in, so it is seen to be something to do rather than somewhere to go. */
 @Composable
 private fun AddMark() {
-    Box(Modifier.size(width = 56.dp, height = 32.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-        Icon(AlbumIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(26.dp))
-    }
+    // Drawn behind the plus without taking room, so the word under it lines up with the other four.
+    val honey = MaterialTheme.colorScheme.secondaryContainer
+    Icon(
+        AlbumIcons.Add,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.size(26.dp).drawBehind {
+            val w = 60.dp.toPx()
+            val h = 32.dp.toPx()
+            drawRoundRect(honey, topLeft = Offset((size.width - w) / 2, (size.height - h) / 2), size = Size(w, h), cornerRadius = CornerRadius(h / 2))
+        },
+    )
 }
 
 /** The bar along the bottom of the app's four main pages, so each is one tap from any other. */
@@ -508,10 +566,12 @@ private fun TabBar(at: Tab, onGo: (Tab) -> Unit) {
     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
         for (tab in Tab.values()) {
             NavigationBarItem(
+                // Adding is something to do, not a page to be on.
+                modifier = if (tab == Tab.ADD) Modifier.semantics { role = Role.Button } else Modifier,
                 selected = tab == at,
                 onClick = { onGo(tab) },
                 icon = { if (tab == Tab.ADD) AddMark() else Icon(tab.icon, contentDescription = null, modifier = Modifier.size(26.dp)) },
-                label = { Text(tab.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+                label = { BarLabel(tab.label) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -529,7 +589,7 @@ private fun TabBar(at: Tab, onGo: (Tab) -> Unit) {
 fun ShortcutTile(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = MaterialTheme.shapes.medium
     Column(
-        modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+        modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow).border(1.dp, MaterialTheme.colorScheme.outline, shape)
             .clickable(role = Role.Button, onClick = onClick).defaultMinSize(minHeight = 92.dp).padding(horizontal = 8.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
@@ -541,8 +601,3 @@ fun ShortcutTile(icon: ImageVector, label: String, modifier: Modifier = Modifier
     }
 }
 
-/** Runs `content` with words and pictures drawn in `color` unless they say otherwise. */
-@Composable
-fun Tinted(color: Color, content: @Composable () -> Unit) {
-    androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides color, content = content)
-}

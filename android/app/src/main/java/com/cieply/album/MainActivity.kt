@@ -1,5 +1,7 @@
 package com.cieply.album
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -626,8 +628,8 @@ private fun TripCard(api: AlbumApi, show: Show, modifier: Modifier = Modifier, o
             // The title is written underneath, so the picture itself has nothing more to say.
             show.cover?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
         }
-        Text(show.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
-        if (show.detail.isNotEmpty()) Hint(show.detail, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp))
+        Text(show.title, style = MaterialTheme.typography.titleSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (show.detail.isNotEmpty()) Hint(show.detail, Modifier.padding(bottom = 4.dp))
     }
 }
 
@@ -670,6 +672,9 @@ internal fun HomeScreen(
             queueTakenUp = true
             if (queue.items.any { it.state == ItemState.WAITING }) UploadWorker.kick(context)
         }
+        // A Garmin key pasted before an update that brought the daily check is given one (it was the front page's
+        // Garmin button that did this, which now lives under More).
+        if (GarminKey(context).read() != null) GarminWorker.schedule(context)
     }
     var problem by remember { mutableStateOf<String?>(null) }
     var asked by remember { mutableIntStateOf(0) }
@@ -712,7 +717,8 @@ internal fun HomeScreen(
             // Finding a photo comes first: it is what most of the family open the app for.
             Row(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SearchField(words, { words = it }, "Find a photo", Modifier.weight(1f)) { if (words.isNotBlank()) onSearch(words.trim()) }
-                Button(enabled = words.isNotBlank(), onClick = { onSearch(words.trim()) }) { Text("Find") }
+                // With nothing typed it opens the search page, where the words can be typed: never a button that does nothing.
+                Button(modifier = Modifier.height(56.dp), onClick = { onSearch(words.trim()) }) { Text("Find") }
             }
 
             // Adding comes straight after: one big button, and what is still on its way to the album under it.
@@ -740,13 +746,17 @@ internal fun HomeScreen(
             Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("Look through the album")
                 // The simple ways of looking. Recording a route, Garmin and the television are under "More".
-                Row(Modifier.widthIn(max = ReadingWidth), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ShortcutTile(AlbumIcons.Heart, "Favorites", Modifier.weight(1f)) { onExplore(ExploreKind.FAVOURITES) }
-                    ShortcutTile(AlbumIcons.People, "People and pets", Modifier.weight(1f), onClick = onPeople)
-                }
-                Row(Modifier.widthIn(max = ReadingWidth), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ShortcutTile(AlbumIcons.Today, "On this day", Modifier.weight(1f)) { onExplore(ExploreKind.ON_THIS_DAY) }
-                    ShortcutTile(AlbumIcons.Map, "Album map", Modifier.weight(1f), onClick = onMap)
+                val tiles = listOf<@Composable (Modifier) -> Unit>(
+                    { m -> ShortcutTile(AlbumIcons.Heart, "Favorites", m) { onExplore(ExploreKind.FAVOURITES) } },
+                    { m -> ShortcutTile(AlbumIcons.People, "People and pets", m, onClick = onPeople) },
+                    { m -> ShortcutTile(AlbumIcons.Today, "On this day", m) { onExplore(ExploreKind.ON_THIS_DAY) } },
+                    { m -> ShortcutTile(AlbumIcons.Map, "Album map", m, onClick = onMap) },
+                )
+                // Two by two on a phone; all four side by side where there is the width.
+                for (row in tiles.chunked(if (isWide()) 4 else 2)) {
+                    Row(Modifier.widthIn(max = ReadingWidth).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (tile in row) tile(Modifier.weight(1f).fillMaxHeight())
+                    }
                 }
             }
 
@@ -776,7 +786,7 @@ internal fun MenuScreen(
       Page("More", onBack = null) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = ScreenEdge, end = ScreenEdge, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SectionTitle("Find photos", Modifier.padding(bottom = 4.dp))
-            Line("Search", "Look for a place, a food, a year or somebody's name.", icon = AlbumIcons.Search) { onExplore(ExploreKind.SEARCH) }
+            Line("Find photos", "Look for a place, a food, a year or somebody's name.", icon = AlbumIcons.Search) { onExplore(ExploreKind.SEARCH) }
             Line("Favorites", "Photos you or the family marked with a heart.", icon = AlbumIcons.Heart) { onExplore(ExploreKind.FAVOURITES) }
             Line("On this day", "Photos taken on this day in earlier years.", icon = AlbumIcons.Today) { onExplore(ExploreKind.ON_THIS_DAY) }
             Line("People and pets", "Everybody named on the album's photos.", icon = AlbumIcons.People, onClick = onPeople)
@@ -793,7 +803,7 @@ internal fun MenuScreen(
             OutingsButton(onOutings)
 
             SectionTitle("This app", Modifier.padding(top = 10.dp, bottom = 4.dp))
-            Line("Settings", "Adding new photos by themselves, Wi-Fi only, the weekly email, Garmin, the phones signed in, and signing out.", icon = AlbumIcons.Settings, onClick = onSettings)
+            Line("Settings", "Adding photos by themselves, Wi-Fi, the weekly email, and signing out.", icon = AlbumIcons.Settings, onClick = onSettings)
         }
       }
     }
@@ -841,7 +851,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                 }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("What Android allows this app", style = MaterialTheme.typography.titleSmall)
+                        Text("What Android allows this app", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                         Text(
                             when (access) {
                                 LibraryAccess.ALL -> "Photos and videos: all of them."
@@ -866,7 +876,7 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                 SectionTitle("Advanced")
                 Hint("Most people never need anything below here.")
                 GarminSettings()
-                Text("Testing one file", style = MaterialTheme.typography.titleSmall)
+                Text("Testing one file", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                 Hint("Pick one thing to see what Android hands over and what the album makes of it. Each way of picking is tested separately, because Android treats them differently.")
                 OutlinedButton(
                     modifier = Modifier.fillMaxWidth(),
@@ -1064,7 +1074,7 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
 internal fun DayRow(day: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(day, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { heading() })
-        if (action != null) TextButton(onClick = onAction) { Text(action) }
+        if (action != null) OutlinedButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text(action) }
     }
 }
 
@@ -1554,16 +1564,19 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
         // Always there once there is something to show, so the remote never loses its buttons; with no television
         // chosen yet they move the outline, and the television picks up from there.
         if (shown.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val tight = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                OutlinedButton(modifier = Modifier.weight(1f).heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(-1) }) { Icon(AlbumIcons.Previous, contentDescription = null); Text("Previous", maxLines = 1) }
-                Button(modifier = Modifier.weight(1f).heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.setPlaying(!(playing || elsewhere)) }) {
-                    Icon(if (playing || elsewhere) AlbumIcons.Pause else AlbumIcons.Play, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (playing || elsewhere) "Pause" else "Play", maxLines = 1)
-                }
-                OutlinedButton(modifier = Modifier.weight(1f).heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(1) }) { Text("Next", maxLines = 1); Icon(AlbumIcons.Next, contentDescription = null) }
-            }
+            val tight = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+            ButtonRow(
+                Modifier,
+                share(1f) { m -> OutlinedButton(modifier = m.heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(-1) }) { Icon(AlbumIcons.Previous, contentDescription = null); Text("Previous") } },
+                share(1f) { m ->
+                    Button(modifier = m.heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.setPlaying(!(playing || elsewhere)) }) {
+                        Icon(if (playing || elsewhere) AlbumIcons.Pause else AlbumIcons.Play, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (playing || elsewhere) "Pause" else "Play")
+                    }
+                },
+                share(1f) { m -> OutlinedButton(modifier = m.heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(1) }) { Text("Next"); Icon(AlbumIcons.Next, contentDescription = null) } },
+            )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (elsewhere && !playing) "Another phone is playing this slideshow. Pause stops it; Previous and Next still work."

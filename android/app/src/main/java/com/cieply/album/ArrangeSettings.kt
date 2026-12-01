@@ -441,10 +441,10 @@ private fun arrangeDay(s: String): LocalDate = try {
 
 /** The whole screen, for arranging one trip or collection. */
 @Composable
-private fun FullScreen(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+private fun FullScreen(title: String, onDismiss: () -> Unit, wide: Boolean = false, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Page(title, onBack = onDismiss, wide = true) { Box(Modifier.weight(1f).fillMaxWidth()) { content() } }
+            Page(title, onBack = onDismiss, wide = wide) { Box(Modifier.weight(1f).fillMaxWidth()) { content() } }
         }
     }
 }
@@ -678,7 +678,7 @@ private fun CoverScreen(api: AlbumApi, a: PlaceSettings, onChosen: (PlaceSetting
             if (done != null) onChosen(done)
         }
     }
-    FullScreen("Choose a cover", { if (!busy) onBack() }) {
+    FullScreen("Choose a cover", { if (!busy) onBack() }, wide = true) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = tileSize()),
             modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
@@ -896,7 +896,7 @@ private fun TakeOutScreen(api: AlbumApi, a: PlaceSettings, onDone: (String) -> U
             dismissButton = { OutlinedButton(onClick = { confirming = false }) { Text("Cancel") } },
         )
     }
-    FullScreen(if (isTrip) "Take photos off" else "Take photos out", { if (!busy) onBack() }) {
+    FullScreen(if (isTrip) "Take photos off" else "Take photos out", { if (!busy) onBack() }, wide = true) {
         Column(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = tileSize()),
@@ -1010,7 +1010,7 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
         )
     }
     val list = items ?: emptyList()
-    FullScreen("Add from the album", { if (!busy) onClose() }) {
+    FullScreen("Add from the album", { if (!busy) onClose() }, wide = true) {
         Column(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = tileSize()),

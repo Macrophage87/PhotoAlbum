@@ -1,5 +1,8 @@
 package com.cieply.album
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -73,7 +76,7 @@ import androidx.compose.foundation.layout.size
 /** Which of the album-wide pages is open. */
 enum class ExploreKind(val title: String) {
     TIMELINE("Timeline"),
-    SEARCH("Search"),
+    SEARCH("Find photos"),
     FAVOURITES("Favorites"),
     UNASSIGNED("Photos without a trip"),
     ON_THIS_DAY("On this day"),
@@ -434,7 +437,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                 // Stays put above the photos, so looking for something is always one tap away.
                 Row(Modifier.padding(start = ScreenEdge, end = ScreenEdge, bottom = 8.dp).widthIn(max = ReadingWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SearchField(typed, { typed = it }, if (kind == ExploreKind.SEARCH) "What to look for" else "Find a photo", Modifier.weight(1f), onSearch = search)
-                    Button(onClick = search) { Text("Find") }
+                    Button(modifier = Modifier.height(56.dp), onClick = search) { Text("Find") }
                 }
             }
             LazyVerticalGrid(
@@ -454,24 +457,26 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                             ExploreKind.ON_THIS_DAY -> Hint("Photos taken on this day in earlier years.")
                         }
                         if (!selecting) {
-                            Row(Modifier.fillMaxWidth().widthIn(max = ReadingWidth), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (canNarrow) {
-                                    val n = filterCount(filter)
-                                    OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp), onClick = { narrowing = true }) {
-                                        ButtonIcon(AlbumIcons.Tune)
-                                        Text(if (n == 0) "Filter" else "Filter ($n)", maxLines = 1)
-                                    }
+                            val n = filterCount(filter)
+                            val filterButton = share(1f) { m ->
+                                OutlinedButton(modifier = m, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp), onClick = { narrowing = true }) {
+                                    ButtonIcon(AlbumIcons.Tune)
+                                    Text(if (n == 0) "Filter" else "Filter ($n)")
                                 }
-                                if (kind != ExploreKind.ON_THIS_DAY) {
-                                    OutlinedButton(
-                                        modifier = Modifier.weight(if (canNarrow) 1.6f else 1f).semantics { contentDescription = "Order and grouping: $orderWords" },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                        onClick = { ordering = true },
-                                    ) {
-                                        ButtonIcon(AlbumIcons.Sort)
-                                        Text(orderWords, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
+                            }
+                            val orderButton = share(1.6f) { m ->
+                                OutlinedButton(
+                                    modifier = m.semantics { contentDescription = "Order and grouping: $orderWords" },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    onClick = { ordering = true },
+                                ) {
+                                    ButtonIcon(AlbumIcons.Sort)
+                                    Text(orderWords, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
+                            }
+                            // Kept to a comfortable width at the left of a tablet's grid.
+                            Box(Modifier.fillMaxWidth()) {
+                                ButtonRow(Modifier.widthIn(max = ReadingWidth), *listOfNotNull(filterButton.takeIf { canNarrow }, orderButton.takeIf { kind != ExploreKind.ON_THIS_DAY }).toTypedArray())
                             }
                         }
                         if (canNarrow && filter.active && !selecting) {
@@ -481,7 +486,7 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.weight(1f),
                                 )
-                                TextButton(onClick = { typed = ""; filter = BrowseFilter() }) { Text("Show everything") }
+                                TextButton(onClick = { typed = ""; filter = BrowseFilter() }) { Text("Clear and show all photos") }
                             }
                         }
                         if (kind == ExploreKind.UNASSIGNED && all.isNotEmpty()) {
@@ -500,16 +505,16 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
                         if (items != null && all.isEmpty() && loadProblem == null) {
                             Text(
                                 when (kind) {
-                                    ExploreKind.TIMELINE -> if (filter.active) "Nothing in the album matches that. Try fewer words, or tap Show everything." else "Nothing to show yet."
+                                    ExploreKind.TIMELINE -> if (filter.active) "Nothing in the album matches that. Try fewer words, or tap Clear and show all photos." else "Nothing to show yet."
                                     ExploreKind.SEARCH -> if (filter.words.isBlank()) "Type what to look for, then tap Find." else "Nothing matches “${filter.words}”."
                                     ExploreKind.FAVOURITES -> if (family) "Nobody in the family has marked a favorite yet." else "You have no favorites yet. Mark a photo with the heart and it will be here."
-                                    ExploreKind.UNASSIGNED -> if (filter.active) "Nothing here matches that. Try fewer words, or tap Show everything." else "Every photo is on a trip."
+                                    ExploreKind.UNASSIGNED -> if (filter.active) "Nothing here matches that. Try fewer words, or tap Clear and show all photos." else "Every photo is on a trip."
                                     ExploreKind.ON_THIS_DAY -> "Nothing was taken on this day in earlier years."
                                 },
-                                modifier = Modifier.padding(vertical = 16.dp),
+                                modifier = Modifier.padding(vertical = 16.dp).announced(),
                             )
                         }
-                        if (kind == ExploreKind.SEARCH && all.isNotEmpty()) Hint(if (all.size == 1) "1 match." else "${all.size} matches.")
+                        if (kind == ExploreKind.SEARCH && all.isNotEmpty()) Hint(if (all.size == 1) "1 match." else "${all.size} matches.", Modifier.padding(bottom = 6.dp).announced())
                     }
                 }
                 for ((key, ofPart) in parts) {

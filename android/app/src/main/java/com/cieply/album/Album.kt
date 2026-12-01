@@ -1,5 +1,13 @@
 package com.cieply.album
 
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -429,15 +437,15 @@ internal fun FilingDialog(api: AlbumApi, filing: Filing, byDate: Boolean, span: 
 @Composable
 internal fun PlaceCard(api: AlbumApi, show: Show, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "open", role = Role.Button, onClick = onClick)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(96.dp).background(Pale)) {
+        Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(96.dp).fillMaxHeight().heightIn(min = 96.dp).background(Pale)) {
                 // The name beside it says what this is, so the picture itself is not read out.
                 show.cover?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
             }
             Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text(show.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val count = if (show.items == 1) "1 item" else "${show.items} items"
-                Hint(if (show.detail.isEmpty()) count else "${show.detail} · $count")
+                if (show.detail.isNotEmpty()) Hint(show.detail)
+                Hint(if (show.items == 1) "1 photo or video" else "${show.items} photos and videos")
             }
             Icon(AlbumIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 10.dp).size(24.dp))
         }
@@ -472,9 +480,9 @@ internal fun BrowseScreen(api: AlbumApi, onOpen: (Show) -> Unit, frame: @Composa
     frame {
         Page("Trips and collections", onBack = null, wide = true) {
             Segmented(listOf("Trips", "Collections"), if (collections) 1 else 0, Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth)) { collections = it == 1 }
-            // Two to a row on a tablet, where one would leave each card mostly empty.
+            // As many to a row as fit comfortably: one on a phone, two or three on a tablet.
             LazyVerticalGrid(
-                columns = GridCells.Fixed(if (wide) 2 else 1),
+                columns = GridCells.Adaptive(minSize = 340.dp),
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ScreenEdge),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -570,17 +578,22 @@ internal fun Viewer(
         }
     }
     BackHandler(onBack = close)
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+    Column(Modifier.fillMaxSize().background(Color.Black).semantics { paneTitle = "Photo" }) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = close, modifier = Modifier.padding(start = 4.dp).size(56.dp)) { Icon(AlbumIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(28.dp)) }
-            Text("${pager.currentPage + 1} of ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp))
+            Text("${pager.currentPage + 1} of ${items.size}", color = Color.White, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 4.dp).announced())
         }
-        HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
             val item = items[page]
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 AlbumPicture(api, item.medium, Modifier.fillMaxSize(), ContentScale.Fit, description = tileDescription(item))
                 if (item.video) ClipPlayer(api, item, active = page == pager.currentPage, modifier = Modifier.fillMaxSize())
             }
+        }
+        // Swiping is not something every hand can do: an arrow at each side goes a photo at a time.
+        if (pager.currentPage > 0) ViewerArrow(AlbumIcons.ChevronLeft, "Previous photo", Modifier.align(Alignment.CenterStart)) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
+        if (pager.currentPage < items.size - 1) ViewerArrow(AlbumIcons.ChevronRight, "Next photo", Modifier.align(Alignment.CenterEnd)) { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }
         }
         val item = items.getOrNull(pager.currentPage)?.let { withDetails(it, changed[it.id]) }
         if (item != null) {
@@ -592,14 +605,15 @@ internal fun Viewer(
                 heartProblem?.let { Text(it, color = Color(0xFFFFB4A0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp).announced()) }
                 // The heart, sending and the details are what most people want; they wrap onto as many rows as they
                 // need, so nothing is ever off the side of the screen.
-                FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    val mine = hearts[item.id]?.mine == true
-                    ViewerAction(
+                val mine = hearts[item.id]?.mine == true
+                val actions = buildList<@Composable (Modifier) -> Unit> {
+                    add { cell -> ViewerAction(
                         if (mine) AlbumIcons.Heart else AlbumIcons.HeartOutline,
-                        if (mine) "Favorite" else "Favorite",
+                        if (mine) "✓ Favorite" else "Favorite",
                         says = if (mine) "One of my favorites. Tap to take it out." else "Mark as a favorite",
                         tint = if (mine) LocalAlbumColors.current.heartOnBlack else Color.White,
                         enabled = !heartBusy,
+                        modifier = cell,
                         onClick = {
                             val id = item.id
                             val on = !mine
@@ -620,23 +634,41 @@ internal fun Viewer(
                                 }
                             }
                         },
-                    )
-                    ViewerAction(AlbumIcons.Send, "Send", says = "Send to another app") { sending = item }
-                    ViewerAction(AlbumIcons.Info, "Details") { details = item }
-                    WhoIsInItButton(api, item)
-                    CommentsButton(api, item)
+                    ) }
+                    add { cell -> ViewerAction(AlbumIcons.Send, "Send", says = "Send to another app", modifier = cell) { sending = item } }
+                    add { cell -> ViewerAction(AlbumIcons.Info, "Details", modifier = cell) { details = item } }
+                    add { cell -> WhoIsInItButton(api, item, cell) }
+                    add { cell -> CommentsButton(api, item, cell) }
                     if (item.page.isNotEmpty()) {
-                        ViewerAction(AlbumIcons.OpenInNew, "Website", says = "Open on the website") {
+                        add { cell -> ViewerAction(AlbumIcons.OpenInNew, "Website", says = "Open on the website", modifier = cell) {
                             try {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(baseUrl + item.page)))
                             } catch (e: Exception) {
                                 // No browser to open it with: nothing to do.
                             }
+                        } }
+                    }
+                }
+                // Equal places to tap, three to a row on a phone and all in one row where there is the width.
+                val perRow = if (isWide()) actions.size else 3
+                Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (row in actions.chunked(perRow)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (action in row) action(Modifier.weight(1f))
+                            repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** A round arrow at the side of the photo being looked at, to go to the one before or after without swiping. */
+@Composable
+private fun ViewerArrow(icon: ImageVector, says: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.padding(6.dp).size(52.dp).clip(CircleShape).background(Color(0x99000000)).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }, contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
     }
 }
 
@@ -646,10 +678,10 @@ internal fun Viewer(
  * alone would not be enough.
  */
 @Composable
-internal fun ViewerAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, says: String = label, tint: Color = Color.White, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun ViewerAction(icon: ImageVector, label: String, says: String = label, tint: Color = Color.White, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
-        Modifier.clip(MaterialTheme.shapes.small).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .defaultMinSize(minWidth = 76.dp, minHeight = 64.dp).padding(horizontal = 6.dp, vertical = 8.dp)
+        modifier.clip(MaterialTheme.shapes.small).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .defaultMinSize(minHeight = 64.dp).padding(horizontal = 2.dp, vertical = 8.dp)
             .clearAndSetSemantics { contentDescription = says },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -788,6 +820,8 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
+              // A grid gives this the whole row; the box lets it keep to a comfortable width at the left of it.
+              Box(Modifier.fillMaxWidth()) {
                 Column(Modifier.widthIn(max = ReadingWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val count = if (all.size == 1) "1 photo or video" else "${all.size} photos and videos"
                     Hint(listOfNotNull(show.detail.takeIf { it.isNotEmpty() }, count.takeIf { items != null && all.isNotEmpty() }).joinToString(" · "))
@@ -796,15 +830,18 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { stopChoosing(); said = null }) { Text("Stop choosing photos") }
                     } else {
                         // What most people come to a trip to do sits here; the rest is behind "More".
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val tight = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                            Button(modifier = Modifier.weight(1.5f), contentPadding = tight, onClick = { onAdd(if (isTrip) Filing(trip = asTrip) else Filing(collection = CollectionName(show.id, show.title))) }) {
-                                ButtonIcon(AlbumIcons.Add)
-                                Text("Add photos", maxLines = 1)
-                            }
-                            OutlinedButton(modifier = Modifier.weight(1f), contentPadding = tight, onClick = { sharingOpen = true }) { Text("Share", maxLines = 1) }
-                            OutlinedButton(modifier = Modifier.weight(1f), contentPadding = tight, onClick = { moreOpen = true }) { Text("More", maxLines = 1) }
-                        }
+                        val tight = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                        ButtonRow(
+                            Modifier,
+                            share(1.5f) { m ->
+                                Button(modifier = m, contentPadding = tight, onClick = { onAdd(if (isTrip) Filing(trip = asTrip) else Filing(collection = CollectionName(show.id, show.title))) }) {
+                                    ButtonIcon(AlbumIcons.Add)
+                                    Text("Add photos")
+                                }
+                            },
+                            share(1f) { m -> OutlinedButton(modifier = m, contentPadding = tight, onClick = { sharingOpen = true }) { Text("Share") } },
+                            share(1f) { m -> OutlinedButton(modifier = m, contentPadding = tight, onClick = { moreOpen = true }) { Text("More") } },
+                        )
                         outings?.outings?.takeIf { it.isNotEmpty() }?.let { list ->
                             SectionTitle("Activities")
                             // A tap opens the activity's own page, where photos are added to it and it is shared.
@@ -822,6 +859,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     if (items != null) loadProblem?.let { failed -> TryAgain(failed) { again++ } }
                     if (items != null && all.isEmpty() && loadProblem == null) Text("Nothing here yet. Tap Add photos to put some here.", modifier = Modifier.padding(vertical = 12.dp))
                 }
+              }
             }
             for ((day, ofDay) in days) {
                 val mine = ofDay.filter { forSending || it.mine }.map { it.id }

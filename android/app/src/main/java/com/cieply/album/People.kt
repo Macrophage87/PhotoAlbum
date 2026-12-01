@@ -405,9 +405,9 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
 
 /** The viewer's "Who's in it" button, for the photo showing. */
 @Composable
-internal fun WhoIsInItButton(api: AlbumApi, item: AlbumItem) {
+internal fun WhoIsInItButton(api: AlbumApi, item: AlbumItem, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
-    ViewerAction(AlbumIcons.People, "Who's in it") { open = true }
+    ViewerAction(AlbumIcons.People, "Who's in it", modifier = modifier) { open = true }
     if (open) WhoIsInItDialog(api, item.id, onClose = { open = false })
 }
 

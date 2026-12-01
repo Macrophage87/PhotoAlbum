@@ -153,9 +153,9 @@ private suspend fun <T> talking(say: (String?) -> Unit, what: () -> T): T? = try
 
 /** The viewer's Comments button, for the photo on screen: opens its comments. */
 @Composable
-internal fun CommentsButton(api: AlbumApi, item: AlbumItem) {
+internal fun CommentsButton(api: AlbumApi, item: AlbumItem, modifier: Modifier = Modifier) {
     var open by remember(item.id) { mutableStateOf(false) }
-    ViewerAction(AlbumIcons.Comment, "Comments") { open = true }
+    ViewerAction(AlbumIcons.Comment, "Comments", modifier = modifier) { open = true }
     if (open) CommentsDialog(api, item, onClose = { open = false })
 }
 

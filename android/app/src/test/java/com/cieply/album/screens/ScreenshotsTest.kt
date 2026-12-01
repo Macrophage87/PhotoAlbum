@@ -241,6 +241,32 @@ class ScreenshotsTest {
     }
 
     @Test
+    fun tripHugeText() {
+        show(fontScale = 2f) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("trip-huge-text")
+    }
+
+    @Test
+    fun timelineHugeText() {
+        show(fontScale = 2f) { Photos() }
+        capture("timeline-huge-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun homeLandscape() {
+        show { Home() }
+        capture("landscape-home")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun photoLandscape() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("landscape-photo")
+    }
+
+    @Test
     fun photo() {
         show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
         capture("photo")

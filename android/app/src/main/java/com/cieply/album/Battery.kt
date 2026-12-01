@@ -72,8 +72,8 @@ internal fun BatteryNote() {
             if (unrestricted) {
                 Said("Android is letting this app run in the background, so adding photos and slideshows on the television carry on with the screen off.")
             } else {
-                Text("To save battery, Android may pause this app in the background. Photos then wait to be added to the album until you open the app, and a slideshow on the television may stop when the phone's screen goes off.")
-                Text("To stop that, let the app use the battery without limits.")
+                Hint("To save battery, Android may pause this app in the background. Photos then wait to be added to the album until you open the app, and a slideshow on the television may stop when the phone's screen goes off.")
+                Hint("To stop that, let the app use the battery without limits.")
             }
             if (Battery.samsung) {
                 SectionTitle("On a Samsung Galaxy phone:")

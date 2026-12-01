@@ -383,7 +383,7 @@ private fun KeepHealthSwitch() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            SectionTitle("Send heart rate, cadence and power")
+            Text("Send heart rate, cadence and power", style = MaterialTheme.typography.titleSmall)
             Text(
                 if (on) "Route files go to the album with everything the watch recorded."
                 else "Taken out before a route file is sent: the album gets the route, the times and the heights.",

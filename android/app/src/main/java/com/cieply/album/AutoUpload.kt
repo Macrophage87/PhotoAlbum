@@ -291,7 +291,7 @@ internal fun AutoUploadSwitch() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                SectionTitle("Add new photos by themselves")
+                Text("Add new photos by themselves", style = MaterialTheme.typography.titleSmall)
                 Text(
                     if (on) "New photos and videos from this phone's camera are added to the album on their own, as if you had chosen them."
                     else "Off: only what you choose is added to the album.",
