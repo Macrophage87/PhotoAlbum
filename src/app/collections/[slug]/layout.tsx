@@ -57,7 +57,7 @@ export default async function CollectionLayout({ params, children }: LayoutProps
     // A member's own, and the family's shortlist: nothing for somebody holding a share link.
     ...(viewer.kind === "user" ? [{ href: `${base}/favorites`, label: "Favorites" }] : []),
     // What the album thinks looks alike is for the family, not for whoever holds a share link.
-    ...(viewer.kind === "user" && mlConfigured() ? [{ href: `${base}/graph`, label: "Graph" }] : []),
+    ...(viewer.kind === "user" && mlConfigured() ? [{ href: `${base}/graph`, label: "Look-alikes" }] : []),
     { href: `${base}/photos`, label: "Photos" },
     { href: `${base}/overview`, label: "Overview" },
     ...(owns ? [{ href: `${base}/settings`, label: "Settings" }] : []),

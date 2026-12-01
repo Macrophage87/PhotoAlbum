@@ -1103,7 +1103,7 @@ test("faces are found once an admin opts in, named with consent recorded, shown 
   await form.getByRole("checkbox", { name: /Recognize this person/ }).check();
   await form.getByRole("button", { name: "Name these faces" }).click();
   await expect(page.getByRole("link", { name: /Grandma Jo/ })).toBeVisible();
-  await expect(page.getByText("recognized · by birthday")).toBeVisible();
+  await expect(page.getByText("found in new photos · by birthday")).toBeVisible();
   const person = await withDb((c) => c.query('SELECT id, "faceIndexing", "faceIndexingSetById" FROM "Person" WHERE name = $1', ["Grandma Jo"]));
   expect(person.rows[0].faceIndexing).toBe(true);
   expect(person.rows[0].faceIndexingSetById).toBeTruthy();
@@ -1263,7 +1263,7 @@ test("a trip and a collection each draw their own photographs by what they look 
 
   await page.goto("/trips/acadia");
   // Scoped to the trip's own tabs: "Graph" is also the album-wide one up in the site's nav.
-  await page.getByTestId("trip-tabs").getByRole("link", { name: "Graph", exact: true }).click();
+  await page.getByTestId("trip-tabs").getByRole("link", { name: "Look-alikes", exact: true }).click();
   await expect(page).toHaveURL(/\/trips\/acadia\/graph$/);
   await expect(page.getByRole("status")).toContainText(/\d+ items/);
   await expect(page.getByTestId("graph-canvas").locator("canvas").first()).toBeVisible();
@@ -1278,7 +1278,7 @@ test("a trip and a collection each draw their own photographs by what they look 
     .poll(async () => (await withDb((c) => c.query(`SELECT count(*)::int AS n FROM "CollectionItem" ci JOIN "Collection" c ON c.id = ci."collectionId" JOIN "Photo" p ON p.id = ci."photoId" WHERE c.slug = 'best-of-2025' AND p."embeddedAt" IS NOT NULL AND p.status = 'READY' AND p."trashedAt" IS NULL`))).rows[0].n, { timeout: 30_000, intervals: [500] })
     .toBeGreaterThan(1);
   await page.goto("/collections/best-of-2025");
-  await page.getByTestId("trip-tabs").getByRole("link", { name: "Graph", exact: true }).click();
+  await page.getByTestId("trip-tabs").getByRole("link", { name: "Look-alikes", exact: true }).click();
   await expect(page).toHaveURL(/\/collections\/best-of-2025\/graph$/);
   await expect(page.getByTestId("graph-canvas").locator("canvas").first()).toBeVisible();
 });

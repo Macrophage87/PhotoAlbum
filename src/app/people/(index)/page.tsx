@@ -26,7 +26,7 @@ export default async function PeoplePage() {
         <div>
           <h1 className="font-display text-3xl font-semibold">People</h1>
           <p className="text-muted mt-1">
-            {gates.active ? "Faces are found on this server and grouped; name a group once and it becomes a person." : gates.sidecar ? "Face detection is off. An admin can turn it on from the Admin page." : "Face detection needs the optional local ML service, which the person who runs this album has not set up."}
+            {gates.active ? "The album finds faces in the photos and puts the ones that look alike together. Give a group a name once, and the album knows that person." : gates.sidecar ? "Finding faces is switched off. An admin can switch it on from the Admin page." : "Finding faces is not set up on this album. Whoever runs the album can set it up."}
           </p>
         </div>
 
@@ -42,8 +42,8 @@ export default async function PeoplePage() {
                   <div className="text-xs text-muted">{p.relationship ?? (p.kind === "PET" ? "pet" : "")}</div>
                   <div className="text-xs text-muted mt-1">{p.photoCount} photo{p.photoCount === 1 ? "" : "s"}</div>
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {p.kind === "HUMAN" && (p.faceIndexing ? <Badge tone="success">recognized · {p.basis === "attestation" ? "attested adult" : "by birthday"}</Badge> : p.optedOut ? <Badge tone="warning">asked to be forgotten</Badge> : p.pendingDecision ? <Badge tone="warning">awaiting admin decision</Badge> : <Badge tone="neutral">not recognized</Badge>)}
-                    {p.minor && <Badge tone="neutral">minor</Badge>}
+                    {p.kind === "HUMAN" && (p.faceIndexing ? <Badge tone="success">found in new photos{isAdmin ? ` · ${p.basis === "attestation" ? "said to be an adult" : "by birthday"}` : ""}</Badge> : p.optedOut ? <Badge tone="warning">asked to be forgotten</Badge> : p.pendingDecision ? <Badge tone="warning">waiting for an admin to decide</Badge> : <Badge tone="neutral">not looked for in new photos</Badge>)}
+                    {p.minor && <Badge tone="neutral">under 18</Badge>}
                   </div>
                 </Link>
               ))}
@@ -74,7 +74,7 @@ export default async function PeoplePage() {
           )}
           <Card className="p-4">
             <p className="text-sm font-medium mb-2">Add a pet</p>
-            <p className="text-xs text-muted mb-3">Pets are tagged by hand from a photo or proposed when your notes mention their name. {petsActive ? "Once a pet has been tagged on a photo where the album spotted an animal, look-alikes of the same kind are proposed as “Probably …?” for you to confirm; a flock record is proposed whenever its kind is seen." : "Automatic spotting is off (it needs the ML sidecar and PET_MATCHING_ENABLED)."}</p>
+            <p className="text-xs text-muted mb-3">Pets are tagged by hand from a photo or proposed when your notes mention their name. {petsActive ? "Once a pet has been tagged on a photo where the album spotted an animal, look-alikes of the same kind are proposed as “Probably …?” for you to confirm; a flock record is proposed whenever its kind is seen." : "The album does not spot animals by itself on this album, so pets are tagged by hand."}</p>
             <PetForm />
           </Card>
         </section>
