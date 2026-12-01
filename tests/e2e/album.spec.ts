@@ -1,7 +1,7 @@
 import { expect, test, type Dialog, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import fs from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { stillIsBlank } from "@/lib/images/poster";
 import { createTrip, expectOneSetOfMetadata, inviteFor, magicLinkFor, pressSignIn, resetDb, setVisibility, signIn, withDb } from "./helpers";
@@ -13,21 +13,34 @@ const ADMIN_LABEL = ADMIN.split("@")[0];
 const fixture = (n: string) => path.join(__dirname, "../fixtures", n);
 
 /**
+ * A photograph the album has never seen: the fixture with one pixel nudged at random, its date, place and the rest of
+ * its metadata kept. These tests send the same handful of fixtures over and over while meaning a different photograph
+ * each time, and the album folds an upload whose pixels match one it already has into that one, from whoever it comes
+ * (src/lib/media/same-photo.ts): a few bytes after the JPEG's end marker no longer make another photograph of it. One
+ * pixel does, and changes nothing anything else here looks at (the mock ML sidecar sees the same picture in it).
+ */
+async function newPicture(name: string): Promise<Buffer> {
+  const dot = { r: Math.floor(Math.random() * 256), g: Math.floor(Math.random() * 256), b: Math.floor(Math.random() * 256) };
+  return sharp(fixture(name))
+    .composite([{ input: { create: { width: 1, height: 1, channels: 3, background: dot } }, left: Math.floor(Math.random() * 64), top: Math.floor(Math.random() * 64) }])
+    .keepMetadata()
+    .jpeg({ quality: 95 })
+    .toBuffer();
+}
+
+/**
  * Pick a file only once the page has hydrated, otherwise React's change handler is not attached yet and nothing
  * uploads. The photo uploader offers two ways in — the phone's own storage first, then the photo library — so take
  * the first input rather than insisting there is only one. The track importer's page has just the one.
  *
- * Each pick sends bytes of its own. The album refuses a file it already holds, byte for byte, and these tests send
- * the same handful of fixtures over and over while meaning a different photograph each time; a few bytes after a
- * JPEG's end marker, which every decoder ignores, keep that pretence honest. Tests about duplicates send the same
- * bytes deliberately — see `chooseSameFile`.
+ * Each JPEG pick is a new photograph (`newPicture`). Tests about duplicates send the same bytes deliberately — see
+ * `chooseSameFile`.
  */
 async function chooseFile(page: Page, name: string) {
   await page.waitForLoadState("networkidle");
   const input = page.locator('input[type="file"]').first();
-  if (/\.(jpe?g|png)$/i.test(name)) {
-    const buffer = Buffer.concat([fs.readFileSync(fixture(name)), Buffer.from(`\n<!-- ${randomUUID()} -->`)]);
-    await input.setInputFiles({ name, mimeType: name.endsWith(".png") ? "image/png" : "image/jpeg", buffer });
+  if (/\.jpe?g$/i.test(name)) {
+    await input.setInputFiles({ name, mimeType: "image/jpeg", buffer: await newPicture(name) });
     return;
   }
   await input.setInputFiles(fixture(name));
@@ -90,6 +103,44 @@ test("opening a sign-in link does not use it up; only its Sign in button does", 
   await page.context().clearCookies();
   await page.goto(link);
   await expect(page).toHaveURL(/\/auth\/signin\?error=used/);
+});
+
+test("the code from the invitation email signs in on the invitation page itself", async ({ browser }) => {
+  // An invitation whose link this test holds, as the email would carry it.
+  const email = "e2e-invited-code@example.com";
+  const token = randomBytes(32).toString("base64url");
+  await withDb((c) =>
+    c.query(
+      `INSERT INTO "Invite" (id, email, "tokenHash", role, "invitedById", "expiresAt") SELECT $1, $2, $3, 'MEMBER', id, now() + interval '14 days' FROM "User" WHERE email = $4`,
+      [randomBytes(12).toString("hex"), email, createHash("sha256").update(token).digest("hex"), ADMIN],
+    ),
+  );
+  const fresh = await browser.newContext();
+  const page = await fresh.newPage();
+  await page.goto(`/invite/${token}`);
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "Email me a sign-in link" }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  // The email's code is only kept as a hash, salted with this browser's request id: give the link a code this test
+  // knows, worked out the way the album does (src/lib/auth/sign-in-code.ts).
+  const requestId = (await fresh.cookies()).find((c) => c.name === "signin_request")?.value;
+  expect(requestId).toBeTruthy();
+  const code = "246810";
+  await expect
+    .poll(async () => (await withDb((c) => c.query(`UPDATE "MagicLinkToken" SET "codeHash" = $2 WHERE email = $1 AND "usedAt" IS NULL AND "codeHash" IS NOT NULL`, [email, createHash("sha256").update(`${requestId}:${code}`).digest("hex")]))).rowCount)
+    .toBe(1);
+  // Typed on the invitation page, where the form posts to /invite/<token>, not to /auth.
+  await page.getByLabel("Type the code from the email").fill("246 810");
+  await page.getByRole("button", { name: "Sign in with the code" }).click();
+  await page.waitForURL((u) => u.pathname === "/", { timeout: 20_000 });
+  const made = await withDb((c) => c.query(`SELECT role FROM "User" WHERE email = $1`, [email]));
+  expect(made.rows[0]).toMatchObject({ role: "MEMBER" });
+  await fresh.close();
+  // Nobody else in this file expects another member.
+  await withDb(async (c) => {
+    await c.query(`DELETE FROM "User" WHERE email = $1`, [email]);
+    await c.query(`DELETE FROM "Invite" WHERE email = $1`, [email]);
+  });
 });
 
 test("uploading a photo processes it and assigns it to the trip by date", async ({ context, page }) => {
@@ -502,7 +553,7 @@ test("a trip can say who was on it, and stops collecting everybody else's photog
   const named = await withDb((c) => c.query(`SELECT u.email FROM "_TripParticipants" tp JOIN "User" u ON u.id = tp."B" JOIN "Trip" t ON t.id = tp."A" WHERE t.slug = 'acadia'`));
   expect(named.rows.map((r) => r.email)).toEqual([ADMIN]);
 
-  // The same photograph, uploaded again by the same outsider, is no longer swept onto the trip.
+  // Another photograph from that day and place, uploaded by the same outsider, is no longer swept onto the trip.
   await theirs.goto("/upload");
   await chooseFile(theirs, "photo-with-gps.jpg");
   await expect(theirs.getByTestId("upload-progress")).toHaveText("All 1 uploaded.", { timeout: 30_000 });
@@ -1166,7 +1217,7 @@ test("a consented person is proposed on the next upload, names in the notes prop
   await form.getByRole("button", { name: "Name these faces" }).click();
   await expect(page.getByRole("link", { name: /Uncle Dan/ })).toBeVisible();
 
-  // The mock sidecar returns the same face for the same bytes, so the next upload of that image is a match.
+  // The mock sidecar returns the same face for the same picture, so the next upload of that image is a match.
   await page.goto("/upload");
   await chooseFile(page, "photo-with-gps.jpg");
   await expect(page.locator("img[src*='/api/photos/']")).toBeVisible({ timeout: 30_000 });
@@ -1198,7 +1249,7 @@ test("a consented person is proposed on the next upload, names in the notes prop
   await expect.poll(async () => { await page.reload(); return page.getByText(/Probably Biscuit/).count(); }, { timeout: 30_000, intervals: [1500] }).toBe(1);
   const biscuitConfirmed = async () => (await withDb((c) => c.query('SELECT count(*)::int AS n FROM "Face" f JOIN "Person" p ON p.id = f."personId" WHERE p.name = $1 AND f.status = $2', ["Biscuit", "CONFIRMED"]))).rows[0].n === 1;
   await clickUntil(page, () => page.getByRole("button", { name: /Yes, that's Biscuit/ }), biscuitConfirmed);
-  // The two fixture images have the same pixels, so Dan is proposed here too; saying no records a negative example.
+  // The two fixture images look the same, so Dan is proposed here too; saying no records a negative example.
   const danRow = page.getByTestId("proposal").filter({ hasText: "Uncle Dan" });
   await expect.poll(async () => { await page.reload(); return danRow.count(); }, { timeout: 30_000, intervals: [1500] }).toBe(1);
   const danRejected = async () => (await withDb((c) => c.query('SELECT count(*)::int AS n FROM "Face" f JOIN "Person" p ON p.id = f."proposedPersonId" WHERE p.name = $1 AND f.status = $2', ["Uncle Dan", "REJECTED"]))).rows[0].n === 1;
@@ -2002,6 +2053,24 @@ test("a panorama is recognized, kept long, and shown as a panorama rather than a
     const touchDialog = touch.getByRole("dialog", { name: "Photo viewer" });
     await touchDialog.getByTestId("panorama-view").tap();
     await expect(touchDialog).toBeVisible();
+
+    // A flat photograph is made bigger by tapping twice, as the guide says, and back by tapping twice again. The
+    // double-click the phone also sends after the second tap must not undo it.
+    const flat = (await withDb((c) => c.query(`SELECT p.id FROM "Photo" p JOIN "Trip" t ON t.id = p."tripId" WHERE t.slug = 'acadia' AND p.kind = 'PHOTO' AND NOT p.panorama AND p.status = 'READY' AND p."trashedAt" IS NULL ORDER BY p."createdAt" LIMIT 1`))).rows[0].id as string;
+    await touch.goto("/trips/acadia/photos");
+    await touch.locator(`button:has(img[src*='/api/photos/${flat}/'])`).first().tap();
+    const zoomed = touch.getByRole("dialog", { name: "Photo viewer" }).getByTestId("lightbox-zoom").locator("img");
+    await expect(zoomed).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+    const doubleTap = async () => {
+      const box = (await zoomed.boundingBox())!;
+      await touch.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await touch.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    await doubleTap();
+    await expect(zoomed).toHaveCSS("transform", "matrix(2.5, 0, 0, 2.5, 0, 0)");
+    await touch.waitForTimeout(400);
+    await doubleTap();
+    await expect(zoomed).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
   } finally {
     await phone.close();
   }
@@ -2445,9 +2514,9 @@ test("a batch keeps going when the member leaves the page, and what did not make
     else await route.fallback();
     answered.push(name);
   });
-  const jpeg = fs.readFileSync(fixture("photo-no-exif.jpg"));
-  const file = (name: string) => ({ name, mimeType: "image/jpeg", buffer: Buffer.concat([jpeg, Buffer.from(`\n<!-- ${name} ${tag} -->`)]) });
-  await page.locator("#photo-file-input").first().setInputFiles([`away-1-${tag}.jpg`, `away-2-${tag}.jpg`, `away-3-${tag}.jpg`, `refused-${tag}.jpg`].map(file));
+  const names = [`away-1-${tag}.jpg`, `away-2-${tag}.jpg`, `away-3-${tag}.jpg`, `refused-${tag}.jpg`];
+  const pictures = await Promise.all(names.map(() => newPicture("photo-no-exif.jpg")));
+  await page.locator("#photo-file-input").first().setInputFiles(names.map((name, i) => ({ name, mimeType: "image/jpeg", buffer: pictures[i] })));
 
   // Off to the home page while they are still on their way.
   await page.locator('header a[href="/"]').first().click();
@@ -2674,7 +2743,7 @@ test("photographs are taken off a trip and out of a collection, and stay in the 
 
 test("a file the album already has, sent to a trip or a collection, is put there instead of copied, and a collection takes uploads on its own page", async ({ context, page }) => {
   await signIn(context, ADMIN);
-  const bytes = Buffer.concat([fs.readFileSync(fixture("photo-with-gps.jpg")), Buffer.from(`\n<!-- filed not copied ${randomUUID()} -->`)]);
+  const bytes = await newPicture("photo-with-gps.jpg");
   const rows = async () => (await withDb((c) => c.query(`SELECT id, "tripId" FROM "Photo" WHERE "originalName" = 'filed.jpg' AND "trashedAt" IS NULL`))).rows as { id: string; tripId: string | null }[];
   const trip = (await withDb((c) => c.query(`SELECT id, slug FROM "Trip" WHERE slug = 'acadia'`))).rows[0] as { id: string; slug: string };
   const collection = (await withDb((c) => c.query(`SELECT id, slug FROM "Collection" ORDER BY "createdAt" LIMIT 1`))).rows[0] as { id: string; slug: string };
@@ -2701,7 +2770,7 @@ test("a file the album already has, sent to a trip or a collection, is put there
     await page.getByTestId("collection-upload-device").click();
     const here = page.getByTestId("collection-upload");
     // Something new first, which goes straight into the collection as it arrives.
-    const fresh = Buffer.concat([fs.readFileSync(fixture("photo-with-gps.jpg")), Buffer.from(`\n<!-- new to the album ${randomUUID()} -->`)]);
+    const fresh = await newPicture("photo-with-gps.jpg");
     await here.locator('input[type="file"]').first().setInputFiles({ name: "straight-in.jpg", mimeType: "image/jpeg", buffer: fresh });
     await expect
       .poll(async () => (await withDb((c) => c.query(`SELECT count(*)::int AS n FROM "CollectionItem" ci JOIN "Photo" p ON p.id = ci."photoId" WHERE p."originalName" = 'straight-in.jpg' AND ci."collectionId" = $1`, [collection.id]))).rows[0].n, { timeout: 60_000, intervals: [500] })
@@ -2722,7 +2791,7 @@ test("a file the album already has, sent to a trip or a collection, is put there
 test("the same file twice is one photograph, and the copies already in the album fold together", async ({ context, page }) => {
   await signIn(context, ADMIN);
   // One particular file, sent twice. The first goes up; the second is the same bytes and must add nothing.
-  const twice = Buffer.concat([fs.readFileSync(fixture("photo-with-gps.jpg")), Buffer.from("\n<!-- sent twice on purpose -->")]);
+  const twice = await newPicture("photo-with-gps.jpg");
   const rows = async () => (await withDb((c) => c.query(`SELECT count(*)::int AS n FROM "Photo" WHERE "originalName" = $1`, ["twice.jpg"]))).rows[0].n;
 
   await page.goto("/upload");
@@ -2772,13 +2841,14 @@ test("a photograph says it is done as soon as it is done, while the rest are sti
   await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 40, downloadThroughput: 5_000_000, uploadThroughput: 300_000 });
 
   const tag = randomUUID().slice(0, 8);
+  const pictures = await Promise.all(Array.from({ length: 4 }, () => newPicture("photo-with-gps.jpg")));
   const files = Array.from({ length: 4 }, (_, i) => ({
     name: `slow-${tag}-${i}.jpg`,
     mimeType: "image/jpeg",
     // The first is small and the rest are large on purpose. Sending them all has to take far longer than the wait
     // between asking, and the first one has to be finished and processed while the others are still climbing —
     // four of a size leaves that to chance, and a machine that processes slowly enough finishes the batch first.
-    buffer: Buffer.concat([fs.readFileSync(fixture("photo-with-gps.jpg")), Buffer.alloc(i === 0 ? 150_000 : 3_000_000, i + 1), Buffer.from(`\n<!-- ${randomUUID()} -->`)]),
+    buffer: Buffer.concat([pictures[i], Buffer.alloc(i === 0 ? 150_000 : 3_000_000, i + 1)]),
   }));
   const started = Date.now();
   await page.locator("#photo-file-input").setInputFiles(files);
@@ -2818,9 +2888,9 @@ test("a batch whose progress checks go missing keeps its photographs, and says s
     }
     return route.continue();
   });
-  const base = fs.readFileSync(fixture("photo-with-gps.jpg"));
+  const pictures = await Promise.all([1, 2, 3].map(() => newPicture("photo-with-gps.jpg")));
   await page.locator('input[type="file"]').first().setInputFiles(
-    [1, 2, 3].map((n) => ({ name: `blip-${n}.jpg`, mimeType: "image/jpeg", buffer: Buffer.concat([base, Buffer.from(`\n<!-- ${randomUUID()} -->`)]) })),
+    [1, 2, 3].map((n) => ({ name: `blip-${n}.jpg`, mimeType: "image/jpeg", buffer: pictures[n - 1] })),
   );
 
   // It says it has lost touch, and fails nothing.
