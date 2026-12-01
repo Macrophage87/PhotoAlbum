@@ -47,6 +47,8 @@
 # pinned container on the host network, so nothing has to be installed on the server and IMDSv2's default hop
 # limit of 1 is enough.
 set -euo pipefail
+# Where this script is, before the cd below: its helper (server-bundle.sh) is beside it.
+SELF_DIR=$(dirname "$(readlink -f "$0")")
 
 CONFIG="${SAFETY_COPY_CONFIG:-/etc/photoalbum-safety-copy.env}"
 # shellcheck disable=SC1090 # a file of KEY=value lines the operator writes
@@ -207,7 +209,7 @@ echo "== media: $FILES files, $BYTES bytes =="
 # 3b. the server-only files (.env, its FORGET_KEY and the rest), encrypted so only the keys' holders can read them
 if [ -n "${SAFETY_COPY_BUNDLE_RECIPIENTS:-}" ]; then
   BUNDLE="$STATE_DIR/server-bundle-$STAMP.tar.gz.gpg"
-  if APP_DIR="$APP_DIR" bash "$(dirname "$(readlink -f "$0")")/server-bundle.sh" "$SAFETY_COPY_BUNDLE_RECIPIENTS" "$BUNDLE"; then
+  if APP_DIR="$APP_DIR" bash "$SELF_DIR/server-bundle.sh" "$SAFETY_COPY_BUNDLE_RECIPIENTS" "$BUNDLE"; then
     aws_in -v "$STATE_DIR:/state:ro" -- s3 cp "/state/$(basename "$BUNDLE")" "$DEST/server-bundle/$(basename "$BUNDLE")" \
       --storage-class DEEP_ARCHIVE --no-progress --only-show-errors
     echo "== server files: $DEST/server-bundle/$(basename "$BUNDLE") =="
