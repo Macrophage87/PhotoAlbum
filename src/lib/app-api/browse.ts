@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import type { Prisma } from "@/generated/prisma/client";
 import type { Viewer } from "@/lib/auth/viewer";
 import { visibleTripsWhere } from "@/lib/auth/access";
 import { photoCardSelect, type PhotoCard } from "@/lib/photos/queries";
@@ -32,12 +33,12 @@ export function appFilter(url: URL): GalleryFilter {
  * read as an offset.
  */
 export async function albumTimelinePage(viewer: Viewer, filter: GalleryFilter, order: TimelineOrder, from: number | string | null): Promise<{ photos: PhotoCard[]; total: number; next: string | null }> {
-  const restrict = filterIsActive(filter) ? await timelineIds(filter, null) : null;
+  const restrict = filterIsActive(filter) ? await timelineIds(filter, null, { personsInWhere: true }) : null;
   if (restrict && restrict.length === 0) return { photos: [], total: 0, next: null };
   const where = { tripId: { not: null }, trip: visibleTripsWhere(viewer), ...narrowedWhere(filter, restrict) };
-  const sort = order === "oldest" ? "asc" : "desc";
+  const sort: "asc" | "desc" = order === "oldest" ? "asc" : "desc";
   const columns: KeyColumn[] = [{ field: "takenAt", dir: sort, nullsLast: true }];
-  const orderBy = [{ takenAt: { sort, nulls: "last" as const } }, { id: sort }];
+  const orderBy: Prisma.PhotoOrderByWithRelationInput[] = [{ takenAt: { sort, nulls: "last" } }, { id: sort }];
   const offset = typeof from === "number" ? from : from && /^\d+$/.test(from) ? Math.min(Number(from), 2 ** 31 - 1) : null;
   const cursor = offset === null && typeof from === "string" ? readCursor(from, columns) : null;
   const [photos, total] = await Promise.all([
