@@ -34,6 +34,7 @@ export const QUEUES = {
   finishRemovals: "finish-removals",
   visitorCopy: "visitor-copy",
   mailVisitorNote: "mail-visitor-note",
+  weeklyDigest: "weekly-digest",
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];

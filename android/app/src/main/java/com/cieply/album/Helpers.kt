@@ -27,7 +27,31 @@ data class SlideDay(val key: String, val label: String, val slides: List<Slide>)
 
 /** Everything here is plain Kotlin with no Android in it, so it is tested on the build machine. */
 
+/** What is said when the album could not be asked at all: no connection, a timeout, an answer that is not the album's. */
+internal const val NOT_REACHED = "Could not reach the album. Check the internet connection and try again."
+
+/**
+ * A failed album call in plain words. The album's own worded answer (an [AlbumException]) is shown as it is; anything
+ * else (no connection, a timeout) is said the same plain way, never as the phone's own error text.
+ */
+internal fun reachProblem(e: Throwable): String = Helpers.reachProblem(e)
+
+/** A day as the app writes one everywhere: "Tue, Aug 12, 2025". */
+internal fun dayText(date: java.time.LocalDate): String = Helpers.dayText(date)
+
+/** A time of day as the app writes one everywhere: "3:04 PM". */
+internal fun timeText(time: java.time.LocalTime): String = Helpers.timeText(time)
+
 object Helpers {
+    /** See the function of the same name outside this object. */
+    fun reachProblem(e: Throwable): String = (e as? AlbumException)?.message?.takeIf { it.isNotBlank() } ?: NOT_REACHED
+
+    private val dayTextFormat = java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US)
+
+    fun dayText(date: java.time.LocalDate): String = date.format(dayTextFormat)
+
+    fun timeText(time: java.time.LocalTime): String = clock(time.hour, time.minute)
+
     /**
      * The album's address as someone would type it ("album.example.com", with or without https:// or a trailing
      * slash) made into the origin every request starts from. Plain http is refused: the token rides on each request.
@@ -95,7 +119,7 @@ object Helpers {
             return "This is ${formatBytes(bytes)}; the album takes ${if (video) "videos" else "photos"} up to ${formatBytes(max)}."
         }
         if (video && durationMs != null && durationMs > limits.clipSeconds * 1000L) {
-            return "This video is ${durationMs / 1000} seconds long; the album takes clips up to ${limits.clipSeconds} seconds. Longer videos go on YouTube and are linked from the album."
+            return "This video is ${durationMs / 1000} seconds long; the album takes videos up to ${limits.clipSeconds} seconds. Longer videos go on YouTube and are linked from the album."
         }
         return null
     }
@@ -113,15 +137,16 @@ object Helpers {
     /** A moment as the calendar day it fell on where the phone is ("2025-08-12"): how the album is told a video's day. */
     fun dayString(ms: Long, zone: java.time.ZoneId): String = java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDate().toString()
 
-    /** "10 to 16 August 2025", "30 July to 2 August 2025": a trip's days in a line, from the album's own dates. */
+    /** "Aug 10 to 16, 2025", "Jul 30 to Aug 2, 2025": a trip's days in a line, from the album's own dates. */
     fun tripDays(start: String, end: String): String = try {
         val a = java.time.LocalDate.parse(start)
         val b = java.time.LocalDate.parse(end)
-        val full = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.US)
+        val full = java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+        val short = java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.US)
         when {
             a == b -> a.format(full)
-            a.year == b.year && a.month == b.month -> "${a.dayOfMonth} to ${b.format(full)}"
-            a.year == b.year -> "${a.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", Locale.US))} to ${b.format(full)}"
+            a.year == b.year && a.month == b.month -> "${a.format(short)} to ${b.dayOfMonth}, ${b.year}"
+            a.year == b.year -> "${a.format(short)} to ${b.format(full)}"
             else -> "${a.format(full)} to ${b.format(full)}"
         }
     } catch (e: Exception) {
@@ -201,7 +226,8 @@ object Helpers {
     /** "Tue, Aug 12", with the year when asked; "No date" for the ones nobody can date. */
     fun dayLabel(key: String, withYear: Boolean): String = try {
         if (key == UNDATED) "No date"
-        else java.time.LocalDate.parse(key).format(java.time.format.DateTimeFormatter.ofPattern(if (withYear) "EEE, MMM d, yyyy" else "EEE, MMM d", Locale.US))
+        else if (withYear) dayText(java.time.LocalDate.parse(key))
+        else java.time.LocalDate.parse(key).format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US))
     } catch (e: Exception) {
         key
     }
@@ -284,14 +310,14 @@ object Helpers {
     const val ALL = "all"
 
     /** What the notification says while files are going, and when they have all gone. */
-    fun progressLine(left: Int): String = if (left == 1) "1 left to send" else "$left left to send"
+    fun progressLine(left: Int): String = if (left == 1) "1 left to add" else "$left left to add"
 
     fun finishedLine(inAlbum: Int, failed: Int, tooBig: Int): String {
         val parts = ArrayList<String>()
         if (inAlbum > 0) parts.add("$inAlbum in the album")
-        if (failed > 0) parts.add("$failed not sent")
+        if (failed > 0) parts.add("$failed not added")
         if (tooBig > 0) parts.add(if (tooBig == 1) "1 video is too big and needs YouTube" else "$tooBig videos are too big and need YouTube")
-        return if (parts.isEmpty()) "Nothing left to send" else parts.joinToString(", ")
+        return if (parts.isEmpty()) "Nothing left to add" else parts.joinToString(", ")
     }
 
     /**
@@ -306,9 +332,9 @@ object Helpers {
     /** "3 waiting, 12 in the album, 1 failed": the queue in a line, or null when it is empty. */
     fun queueSummary(waiting: Int, inAlbum: Int, failed: Int, tooBig: Int = 0): String? {
         val parts = ArrayList<String>()
-        if (waiting > 0) parts.add("$waiting waiting to send")
+        if (waiting > 0) parts.add("$waiting waiting to be added")
         if (inAlbum > 0) parts.add("$inAlbum in the album")
-        if (failed > 0) parts.add("$failed not sent")
+        if (failed > 0) parts.add("$failed not added")
         if (tooBig > 0) parts.add("$tooBig for YouTube")
         return if (parts.isEmpty()) null else parts.joinToString(", ")
     }
@@ -317,5 +343,59 @@ object Helpers {
         bytes >= 1L shl 30 -> String.format(Locale.US, "%.1f GB", bytes / (1L shl 30).toDouble())
         bytes >= 1L shl 20 -> String.format(Locale.US, "%.1f MB", bytes / (1L shl 20).toDouble())
         else -> String.format(Locale.US, "%d KB", (bytes + 1023) / 1024)
+    }
+
+    /** The most a photo is sent on at, along its long side: plenty for any screen, and small enough to send. */
+    const val SEND_EDGE = 4096
+
+    /**
+     * How far to shrink a picture as it is read so its long side is no more than `edge`: a power of two, as Android
+     * takes it. Anything over the edge is halved at least once, so a very large photo is never read at full size.
+     */
+    fun sampleSize(width: Int, height: Int, edge: Int = SEND_EDGE): Int {
+        var sample = 1
+        val long = maxOf(width, height)
+        while (long / sample > edge) sample *= 2
+        return sample
+    }
+
+    /** "Coast-03.jpg": the name a file is sent on under, from what it is called in the album. */
+    fun outgoingName(title: String?, index: Int, extension: String): String {
+        val base = (title ?: "").replace(Regex("[^A-Za-z0-9 _-]"), "").trim().replace(Regex("\\s+"), "-").take(40).ifEmpty { "Family-album" }
+        return String.format(Locale.US, "%s-%02d.%s", base, index + 1, extension)
+    }
+
+    /** What the album's word for who can see something means, in a line. */
+    fun visibilityLabel(visibility: String): String = when (visibility) {
+        "PUBLIC" -> "Public: anyone can find it"
+        "LINK" -> "Anyone with the link"
+        else -> "Family only"
+    }
+
+    /** The words sent with a link, so the message says what it is. */
+    fun linkMessage(title: String, link: String): String = if (title.isBlank()) link else "$title\n$link"
+
+    /**
+     * Whether a file another app has handed over is one the album can be sent by the app as it sends from the
+     * library: Android keeps the original (with its location) only for the phone's own media and documents.
+     */
+    fun canSendShared(authority: String?): Boolean = authority == "media" || authority == "com.android.providers.media.documents" || authority == "com.android.externalstorage.documents"
+
+    /**
+     * Google Photos hands a photo that is on the phone over under its own address, with the phone's own address for
+     * it written inside: "content://com.google.android.apps.photos.contentprovider/-1/1/content%3A%2F%2Fmedia%2F…/ORIGINAL/NONE/…".
+     * Returns that inner address, through which the original (with its location) can be read, or null.
+     */
+    fun embeddedMediaUri(address: String): String? {
+        val path = address.substringAfter("://", "").substringAfter('/', "")
+        for (segment in path.split('/')) {
+            val decoded = try {
+                java.net.URLDecoder.decode(segment, "UTF-8")
+            } catch (e: Exception) {
+                continue
+            }
+            if (decoded.startsWith("content://media/")) return decoded
+        }
+        return null
     }
 }

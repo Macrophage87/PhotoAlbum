@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps a slideshow going on the television while the app is in the background, and is its remote control from
- * the notification shade and the lock screen: Back, Play or Pause, Next, and Stop. It runs only while a television
+ * the notification shade and the lock screen: Previous, Play or Pause, Next, and Stop. It runs only while a television
  * is connected. The slideshow itself is `ShowPlayer`; this is what tells Android the app is still doing something
  * the member can see, so Android leaves it running.
  */
@@ -93,7 +93,7 @@ class ShowService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(0, "Back", action(BACK, 1))
+            .addAction(0, "Previous", action(BACK, 1))
             .addAction(0, if (playing) "Pause" else "Play", action(TOGGLE, 2))
             .addAction(0, "Next", action(NEXT, 3))
             .addAction(0, "Stop", action(STOP, 4))

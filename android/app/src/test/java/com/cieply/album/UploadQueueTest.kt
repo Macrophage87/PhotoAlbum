@@ -135,4 +135,91 @@ class UploadQueueTest {
         assertEquals(listOf(big.id), queue.state.value.items.map { it.id })
         assertTrue(item(2).key !in queue.state.value.sent)
     }
+
+    @Test
+    fun `what was found by itself is kept as such, and passed over while it waits for Wi-Fi`() {
+        val file = File(folder.root, "queue.json")
+        val queue = UploadQueue.on(file)
+        queue.add(listOf(item(1).copy(auto = true), item(2), item(3).copy(auto = true)))
+        assertEquals(listOf(true, false, true), UploadQueue.on(file).state.value.items.map { it.auto })
+        // A queue written before there was such a thing reads as chosen by hand.
+        assertEquals(false, QueueJson.read("""{"items":[{"id":"x","uri":"content://x","name":"a.jpg","key":"k","state":"WAITING"}],"sent":[]}""").items[0].auto)
+
+        // Off Wi-Fi only the member's own goes.
+        assertEquals("id2", queue.claimNext(includeAuto = false)!!.id)
+        assertNull(queue.claimNext(includeAuto = false))
+        // On Wi-Fi the rest go, in turn.
+        assertEquals("id1", queue.claimNext(includeAuto = true)!!.id)
+        assertEquals("id3", queue.claimNext()!!.id)
+        assertNull(queue.claimNext())
+    }
+
+    @Test
+    fun `what is held for Wi-Fi says so, and only that`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1).copy(auto = true), item(2), item(3).copy(auto = true), item(4).copy(auto = true)))
+        queue.finish(queue.claimNext()!!.id, ItemState.FAILED, "No")
+        assertEquals(2, queue.noteHeld("Waiting for Wi-Fi."))
+        val now = queue.state.value.items.associate { it.id to it.message }
+        assertEquals(mapOf("id1" to "No", "id2" to null, "id3" to "Waiting for Wi-Fi.", "id4" to "Waiting for Wi-Fi."), now)
+        // Said again, nothing changes; and the note goes when the file is taken to be sent.
+        assertEquals(2, queue.noteHeld("Waiting for Wi-Fi."))
+        assertEquals("id2", queue.claimNext()!!.id)
+        assertNull(queue.claimNext()!!.message)
+        assertEquals(1, queue.noteHeld("Waiting for Wi-Fi."))
+        // With none held there is nothing to say.
+        val empty = UploadQueue.on(File(folder.root, "other.json"))
+        empty.add(listOf(item(1)))
+        assertEquals(0, empty.noteHeld("Waiting for Wi-Fi."))
+        assertNull(empty.state.value.items.single().message)
+    }
+
+    @Test
+    fun `one found by itself and then chosen by the member becomes the member's own`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1).copy(auto = true), item(2).copy(auto = true)))
+        queue.noteHeld("Waiting for Wi-Fi.")
+        // Chosen by hand, for a trip: it takes the place of the one that was waiting, and no longer waits for Wi-Fi.
+        assertEquals(1, queue.add(listOf(item(1).copy(id = "mine", tripId = "t1", tripTitle = "Acadia"))))
+        val now = queue.state.value.items
+        assertEquals(listOf("id2", "mine"), now.map { it.id })
+        val mine = now.first { it.id == "mine" }
+        assertEquals(false, mine.auto)
+        assertEquals("t1", mine.tripId)
+        assertNull(mine.message)
+        assertEquals("mine", queue.claimNext(includeAuto = false)!!.id)
+        assertNull(queue.claimNext(includeAuto = false))
+
+        // The other way about nothing changes: found by itself while the member's own is waiting, it is not added twice.
+        val other = UploadQueue.on(File(folder.root, "other.json"))
+        other.add(listOf(item(1)))
+        assertEquals(0, other.add(listOf(item(1).copy(id = "found", auto = true))))
+        assertEquals(false, other.state.value.items.single().auto)
+        // Nor does one found by itself take over from one being sent.
+        val sending = UploadQueue.on(File(folder.root, "sending.json"))
+        sending.add(listOf(item(1).copy(auto = true)))
+        sending.claimNext()
+        assertEquals(0, sending.add(listOf(item(1).copy(id = "mine"))))
+    }
+
+    @Test
+    fun `a file that keeps breaking off is counted, across a restart, until it is tried afresh`() {
+        val file = File(folder.root, "queue.json")
+        val queue = UploadQueue.on(file)
+        queue.add(listOf(item(1), item(2)))
+        val first = queue.claimNext()!!
+        assertEquals(1, queue.stumbled(first.id))
+        assertEquals(ItemState.WAITING, queue.state.value.items[0].state)
+        queue.claimNext()
+        assertEquals(2, queue.stumbled(first.id))
+        val reopened = UploadQueue.on(file)
+        reopened.claimNext()
+        assertEquals(3, reopened.stumbled(first.id))
+        // Set aside, the one behind it goes; tried again by the member, the count starts over.
+        reopened.finish(first.id, ItemState.FAILED, "Broke off")
+        assertEquals("id2", reopened.claimNext()!!.id)
+        assertEquals(1, reopened.retryFailed())
+        assertEquals(0, reopened.state.value.items[0].stumbles)
+        assertEquals(0, reopened.stumbled("nobody"))
+    }
 }

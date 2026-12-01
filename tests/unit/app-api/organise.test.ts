@@ -45,12 +45,15 @@ describe("arranging the album from the app", () => {
     const res = await newTrip(req("/api/v1/trips", token, { title: "  Acadia 2025 ", startDate: "2025-08-10", endDate: "2025-08-16", timezone: "America/New_York" }));
     expect(res.status).toBe(201);
     const { trip } = await res.json();
-    expect(trip).toMatchObject({ slug: "acadia-2025", title: "Acadia 2025", startDate: "2025-08-10", endDate: "2025-08-16" });
+    expect(trip).toMatchObject({ slug: "acadia-2025", title: "Acadia 2025", startDate: "2025-08-10", endDate: "2025-08-16", timezone: "America/New_York" });
     expect(await db.trip.findUniqueOrThrow({ where: { id: trip.id } })).toMatchObject({ createdById: userId, timezone: "America/New_York", visibility: "PRIVATE", themeKey: "default" });
     // The same title again gets an address of its own, and is offered where photos are sent.
     const again = await (await newTrip(req("/api/v1/trips", token, { title: "Acadia 2025", startDate: "2025-09-01", endDate: "2025-09-01" }))).json();
     expect(again.trip.slug).not.toBe(trip.slug);
-    expect((await (await trips(req("/api/v1/trips", token))).json()).trips).toHaveLength(2);
+    const listed = (await (await trips(req("/api/v1/trips", token))).json()).trips;
+    expect(listed).toHaveLength(2);
+    // Each says what clock it is on: the one asked for, or UTC when the phone did not say.
+    expect(listed.map((t: { slug: string; timezone: string }) => [t.slug, t.timezone]).sort()).toEqual([[trip.slug, "America/New_York"], [again.trip.slug, "UTC"]].sort());
 
     const backwards = await newTrip(req("/api/v1/trips", token, { title: "Back", startDate: "2025-08-16", endDate: "2025-08-10" }));
     expect(backwards.status).toBe(400);
@@ -59,13 +62,25 @@ describe("arranging the album from the app", () => {
     expect((await newTrip(req("/api/v1/trips", token, { title: "Zone", startDate: "2025-08-16", endDate: "2025-08-16", timezone: "Mars/Olympus" }))).status).toBe(400);
   });
 
+  it("says, for each trip, whether this member can add a route to it: whoever made it, and admins", async () => {
+    const made = await (await newTrip(req("/api/v1/trips", token, { title: "Mine", startDate: "2025-08-10", endDate: "2025-08-11" }))).json();
+    expect(made.trip.canAddRoute).toBe(true);
+    await db.trip.create({ data: { slug: "sams", title: "Sam's", startDate: new Date("2025-07-01"), endDate: new Date("2025-07-02"), createdById: otherId } });
+    const can = async (t: string) => Object.fromEntries((await (await trips(req("/api/v1/trips", t))).json()).trips.map((x: { slug: string; canAddRoute: boolean }) => [x.slug, x.canAddRoute]));
+    // Each member sees both trips, and can put photos on either, but a route only on the one they made.
+    expect(await can(token)).toEqual({ mine: true, sams: false });
+    expect(await can(otherToken)).toEqual({ mine: false, sams: true });
+    await db.user.update({ where: { id: userId }, data: { role: "ADMIN" } });
+    expect(await can(token)).toEqual({ mine: true, sams: true });
+  });
+
   it("makes an activity at the trip's own clock, files what was taken in it, and only for whoever arranges the trip", async () => {
     const tripId = (await db.trip.create({ data: { slug: "coast", title: "Coast", startDate: new Date("2025-08-10"), endDate: new Date("2025-08-16"), timezone: "America/New_York", createdById: userId } })).id;
     const during = await photo(userId, { tripId, takenAt: new Date("2025-08-12T15:00:00Z") });
     const after = await photo(userId, { tripId, takenAt: new Date("2025-08-12T22:00:00Z") });
 
     const empty = await (await activities(req(`/api/v1/trips/${tripId}/activities`, token), at(tripId))).json();
-    expect(empty).toMatchObject({ activities: [], canAdd: true });
+    expect(empty).toMatchObject({ activities: [], canAdd: true, timezone: "America/New_York" });
     expect(empty.types).toContainEqual({ type: "HIKE", label: "Hike" });
     expect((await (await activities(req(`/api/v1/trips/${tripId}/activities`, otherToken), at(tripId))).json()).canAdd).toBe(false);
 

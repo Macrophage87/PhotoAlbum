@@ -470,6 +470,8 @@ export type MemberText = {
   tracks: { id: string; label: string; href: string; fields: TrackTextField[] }[];
   /** Takeout imports whose report lists a file or album by the name (admins'). */
   imports: { id: string; label: string }[];
+  /** Family comments on photographs (src/lib/comments): members only, and never sent to the helper. */
+  comments?: { id: string; photoId: string; label: string }[];
 };
 
 /**
@@ -484,6 +486,7 @@ export type LeftoverItems = {
   people: { id: string; fields: PersonTextField[] }[];
   tracks: { id: string; fields: TrackTextField[] }[];
   imports: { id: string }[];
+  comments?: { id: string; photoId: string }[];
 };
 
 /** The list as kept (see `LeftoverItems`). */
@@ -496,12 +499,13 @@ export function leftoverItems(t: MemberText): LeftoverItems {
     people: t.people.map((x) => ({ id: x.id, fields: x.fields })),
     tracks: t.tracks.map((x) => ({ id: x.id, fields: x.fields })),
     imports: t.imports.map((x) => ({ id: x.id })),
+    comments: (t.comments ?? []).map((x) => ({ id: x.id, photoId: x.photoId })),
   };
 }
 
 /** Everything listed, counted. */
 export function memberTextCount(t: MemberText): number {
-  return t.photos.length + t.trips.length + t.collections.length + t.activities.length + t.people.length + t.tracks.length + t.imports.length;
+  return t.photos.length + t.trips.length + t.collections.length + t.activities.length + t.people.length + t.tracks.length + t.imports.length + (t.comments?.length ?? 0);
 }
 
 /** How many of each are listed: enough to act on, not the whole album. */
@@ -606,7 +610,7 @@ function runsTogether(pieces: string[], joined: string[]): boolean {
  * import's report. Listed so their authors (or an admin) can decide what to do with those words.
  */
 export async function memberTextMentioning(m: NameMatcher, tagged: Set<string> = new Set(), personId?: string, limit = MEMBER_TEXT_LIMIT): Promise<MemberText> {
-  const out: MemberText = { photos: [], trips: [], collections: [], activities: [], people: [], tracks: [], imports: [] };
+  const out: MemberText = { photos: [], trips: [], collections: [], activities: [], people: [], tracks: [], imports: [], comments: [] };
   const words = probes(m.albumForms);
   const loose = looseMatcher(m);
   // For what is spelled without capitals or spaces: the long runs of every full name.
@@ -642,6 +646,20 @@ export async function memberTextMentioning(m: NameMatcher, tagged: Set<string> =
     if (loose(p.trashNote)) fields.push("trash note");
     if ((linkNotes.get(p.id) ?? []).some(loose)) fields.push("link note");
     if (fields.length && out.photos.length < limit) out.photos.push({ id: p.id, label: p.title?.trim() || p.caption?.trim() || p.originalName, fields, ...(p.trashedAt ? { trashed: true } : {}) });
+  }
+  // Family comments are prose a member wrote, read as captions are: on their photographs a first name counts, away
+  // from them only a full name. Only listed — they never reach the helper, so nothing it wrote came from them. A
+  // photograph in the trash is seen to once it is back, as its caption would be.
+  if (words.length) {
+    const comments = await db.photoComment.findMany({
+      where: { photo: { trashedAt: null }, OR: words.map((w) => ({ body: { contains: w, mode: "insensitive" as const } })) },
+      select: { id: true, photoId: true, body: true, photo: { select: { title: true, caption: true, originalName: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+    for (const c of comments) {
+      const where: Where = { tagged: tagged.has(c.photoId), others: others.get(c.photoId) ?? [], ...(tagged.has(c.photoId) ? {} : AWAY) };
+      if (m.mentions(c.body, where) && out.comments!.length < limit) out.comments!.push({ id: c.id, photoId: c.photoId, label: `A comment on ${c.photo.title?.trim() || c.photo.caption?.trim() || c.photo.originalName}` });
+    }
   }
   const near = await containersOf(taggedIds);
   // Around their photographs anybody's words count, the helper's too; elsewhere only members' — and a trip's,

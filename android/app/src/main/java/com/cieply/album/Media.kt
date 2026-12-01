@@ -88,7 +88,7 @@ object Media {
      * marked as such; Samsung's Gallery moves the file into a hidden ".Trash" folder instead. Neither belongs in a
      * list of things to send to the album, and nor does anything else kept in a hidden folder.
      */
-    private const val NOT_THROWN_AWAY =
+    internal const val NOT_THROWN_AWAY =
         "${MediaStore.MediaColumns.IS_TRASHED} = 0 AND ${MediaStore.MediaColumns.IS_PENDING} = 0" +
             " AND (${MediaStore.MediaColumns.RELATIVE_PATH} IS NULL OR (${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE '.%'" +
             " AND ${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE '%/.%'))"
@@ -174,7 +174,8 @@ object Media {
             context.contentResolver.openInputStream(original)?.close()
             original to null
         } catch (e: Exception) {
-            null to "${e.javaClass.simpleName}: ${e.message ?: "no reason given"}"
+            // Said in plain words: the phone's own error text means nothing to whoever is reading this.
+            null to if (e is SecurityException) "Android would not allow it. Check what Android allows this app, in Settings." else "Android could not open the file as it is kept on the phone."
         }
     }
 
@@ -241,5 +242,67 @@ object Media {
             place = place,
             readUri = readUri,
         )
+    }
+
+    /**
+     * What another app shared to this one, as the phone's own media: the address the original (and its location) is
+     * read through, with what the queue needs. Anything that is not on this phone as media, a photo shared from
+     * someone's cloud or a messaging app's copy, has no original to read here and is counted in `others` instead.
+     */
+    fun shared(context: Context, uris: List<Uri>): Pair<List<GridItem>, Int> {
+        val found = ArrayList<GridItem>()
+        var others = 0
+        for (uri in uris) {
+            val media = mediaAddressOf(context, uri)
+            val item = media?.let { describe(context, it) }
+            if (item == null) others++ else if (found.none { it.uri == item.uri }) found.add(item)
+        }
+        return found to others
+    }
+
+    private fun mediaAddressOf(context: Context, uri: Uri): Uri? {
+        if (uri.scheme != "content") return null
+        if (uri.authority == "media") return uri
+        Helpers.embeddedMediaUri(uri.toString())?.let { return Uri.parse(it) }
+        if (Helpers.canSendShared(uri.authority)) {
+            return try {
+                MediaStore.getMediaUri(context, uri)
+            } catch (e: Exception) {
+                null
+            }
+        }
+        return null
+    }
+
+    private fun describe(context: Context, uri: Uri): GridItem? {
+        val columns = arrayOf(
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.MIME_TYPE,
+        )
+        return try {
+            context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return null
+                val mime = if (cursor.isNull(5)) context.contentResolver.getType(uri) else cursor.getString(5)
+                val video = mime?.startsWith("video/") == true
+                if (!video && mime?.startsWith("image/") != true) return null
+                val added = if (cursor.isNull(4)) 0L else cursor.getLong(4) * 1000
+                val taken = if (cursor.isNull(3) || cursor.getLong(3) <= 0) added else cursor.getLong(3)
+                GridItem(
+                    uri = uri,
+                    video = video,
+                    name = if (cursor.isNull(0)) "shared-${System.currentTimeMillis()}" else cursor.getString(0),
+                    bytes = if (cursor.isNull(1)) null else cursor.getLong(1).takeIf { it > 0 },
+                    modifiedSeconds = if (cursor.isNull(2)) null else cursor.getLong(2),
+                    takenMs = taken,
+                )
+            }
+        } catch (e: Exception) {
+            // Not readable as media after all: counted with the others.
+            null
+        }
     }
 }

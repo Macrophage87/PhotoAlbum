@@ -53,7 +53,7 @@ describe("importing tracks is arranging the trip", () => {
     const before = await stored();
     const res = await post(tripId);
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toMatch(/import tracks/);
+    expect((await res.json()).error).toMatch(/add a route/);
     expect(boss.sent).toEqual([]);
     expect(await stored()).toBe(before);
   });
@@ -172,5 +172,17 @@ describe("an import's progress is its importer's", () => {
     // What pg-boss writes when it expires a job whose worker died with it.
     expect(await failed({ value: { message: "job timed out" } })).toBe("The import took too long and was stopped.");
     expect(await failed(null)).toBe("Import failed");
+  });
+});
+
+describe("decodeXml", () => {
+  it("reads a GPX file in the encoding it declares", async () => {
+    const { decodeXml } = await import("@/lib/tracks/import");
+    const latin = Buffer.concat([Buffer.from('<?xml version="1.0" encoding="ISO-8859-1"?><gpx><name>Caf', "latin1"), Buffer.from([0xe9]), Buffer.from("</name></gpx>", "latin1")]);
+    expect(decodeXml(latin)).toContain("Café");
+    expect(decodeXml(Buffer.from('<?xml version="1.0"?><gpx><name>Café</name></gpx>', "utf8"))).toContain("Café");
+    const wide = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("<gpx><name>Café</name></gpx>", "utf16le")]);
+    expect(decodeXml(wide)).toContain("Café");
+    expect(decodeXml(Buffer.from('<?xml version="1.0" encoding="no-such"?><gpx/>', "utf8"))).toContain("<gpx/>");
   });
 });

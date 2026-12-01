@@ -1,5 +1,7 @@
 package com.cieply.album
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.Cache
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -31,8 +33,12 @@ data class PhotoStatus(
 /** A file the album already holds, found by its hash. */
 data class Have(val photoId: String, val mine: Boolean)
 
-/** A trip the member can send to, as `/api/v1/trips` lists it. Dates are calendar days ("2025-08-10"). */
-data class Trip(val id: String, val title: String, val startDate: String, val endDate: String)
+/**
+ * A trip the member can add to, as `/api/v1/trips` lists it. Dates are calendar days ("2025-08-10"). `timezone` is the
+ * trip's own (an IANA name such as "America/New_York"), which its activities' clock times are read in; empty when the
+ * album did not say.
+ */
+data class Trip(val id: String, val title: String, val startDate: String, val endDate: String, val timezone: String = "", val canAddRoute: Boolean = true)
 
 /** One of a trip's activities. Its times are the clock's on the trip, to the minute ("2025-08-12T15:04"). */
 data class Outing(val id: String, val title: String, val label: String, val start: String, val end: String)
@@ -64,6 +70,24 @@ data class AlbumItem(
     val caption: String? = null,
     val place: String? = null,
     val page: String = "",
+    /** For sending it on: a copy without the file's metadata (a photo), the playable copy (a clip), or a YouTube id. */
+    val send: String? = null,
+    val clip: String? = null,
+    val youtubeId: String? = null,
+)
+
+/** One answer to "who can see this?": the album's word for it, what to call it, and what choosing it would open up. */
+data class ShareChoice(val value: String, val label: String, val help: String, val warnings: List<String>)
+
+/** Who can see a trip, a collection or an activity, its link for outsiders when it has one, and whether this member may change it. */
+data class Sharing(
+    val kind: String,
+    val title: String,
+    val visibility: String,
+    val link: String?,
+    val canChange: Boolean,
+    val choices: List<ShareChoice>,
+    val stillExposed: List<String>,
 )
 
 /** One page of a trip's or a collection's items, and what to ask the next page with (null at the end). */
@@ -88,6 +112,8 @@ data class Show(
     val description: String? = null,
     val startDate: String = "",
     val endDate: String = "",
+    /** A trip's own time zone (an IANA name); empty for a collection, or when the album did not say. */
+    val timezone: String = "",
 )
 
 /** One page of the album's list of trips or collections, and where the next page starts (null at the end). */
@@ -203,13 +229,13 @@ object AlbumJson {
 
     fun trips(body: String): List<Trip> {
         val array = JSONObject(body).getJSONArray("trips")
-        return (0 until array.length()).map {
-            val t = array.getJSONObject(it)
-            Trip(t.getString("id"), t.getString("title"), t.optString("startDate"), t.optString("endDate"))
-        }
+        return (0 until array.length()).map { tripOf(array.getJSONObject(it)) }
     }
 
-    private fun tripOf(t: JSONObject) = Trip(t.getString("id"), t.getString("title"), t.optString("startDate"), t.optString("endDate"))
+    private fun tripOf(t: JSONObject) = Trip(t.getString("id"), t.getString("title"), t.optString("startDate"), t.optString("endDate"), zoneOf(t), t.optBoolean("canAddRoute", true))
+
+    /** A trip's time zone as the album names it; empty when it is missing or null. */
+    private fun zoneOf(o: JSONObject): String = if (o.isNull("timezone")) "" else o.optString("timezone")
 
     /** The answer to making a trip. */
     fun trip(body: String): Trip = tripOf(JSONObject(body).getJSONObject("trip"))
@@ -254,10 +280,39 @@ object AlbumJson {
                     caption = text(o, "caption"),
                     place = text(o, "place"),
                     page = o.optString("page"),
+                    send = text(o, "send") ?: if (o.optString("kind") == "PHOTO") text(o, "medium") else null,
+                    clip = text(o, "video"),
+                    youtubeId = text(o, "youtubeId"),
                 )
             },
             if (root.isNull("next")) null else root.get("next").toString(),
         )
+    }
+
+    fun sharing(body: String): Sharing {
+        val o = JSONObject(body)
+        val choices = o.optJSONArray("choices") ?: JSONArray()
+        return Sharing(
+            kind = o.getString("kind"),
+            title = o.optString("title"),
+            visibility = o.getString("visibility"),
+            link = text(o, "link"),
+            canChange = o.optBoolean("canChange", false),
+            choices = (0 until choices.length()).map { i ->
+                val c = choices.getJSONObject(i)
+                ShareChoice(c.getString("value"), c.optString("label", c.getString("value")), c.optString("help"), c.optJSONArray("warnings")?.let { strings(it).toList() } ?: emptyList())
+            },
+            stillExposed = o.optJSONArray("stillExposed")?.let { strings(it).toList() } ?: emptyList(),
+        )
+    }
+
+    /** What is sent to change who can see something, or to swap its link for a new one. */
+    fun shareRequest(kind: String, slug: String, activityId: String?, visibility: String?, newLink: Boolean): String {
+        val o = JSONObject().put("kind", kind).put("slug", slug)
+        if (activityId != null) o.put("activityId", activityId)
+        if (visibility != null) o.put("visibility", visibility)
+        if (newLink) o.put("newLink", true)
+        return o.toString()
     }
 
     fun filed(body: String): Filed = JSONObject(body).let { Filed(it.optInt("filed", 0), it.optInt("notYours", 0)) }
@@ -293,6 +348,7 @@ object AlbumJson {
                 description = text(o, "description"),
                 startDate = o.optString("startDate"),
                 endDate = o.optString("endDate"),
+                timezone = zoneOf(o),
             )
         }
         return ShowPage(shows, if (root.isNull("next")) null else root.optInt("next"))
@@ -367,14 +423,26 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
     private fun request(path: String): Request.Builder =
         Request.Builder().url("$baseUrl$path").header("Authorization", "Bearer $token").header("Accept", "application/json")
 
+    /**
+     * The album no longer takes this phone's sign-in (it was signed out from the website or another phone, or left
+     * unused too long). Said once, here, for every call: the app shows "Sign in again" from [signedOut].
+     */
+    private fun refused(code: Int) {
+        if (code != 401) return
+        // An answer to an older sign-in, arriving after a new one was made, says nothing about the new one.
+        val now = current
+        if (now == null || now == token) signedOut.value = true
+    }
+
     private fun send(request: Request): String {
         client.newCall(request).execute().use { response ->
             val body = response.body?.string()
             if (response.isSuccessful && body != null) return body
+            refused(response.code)
             val said = AlbumJson.error(body)
             throw AlbumException(
                 when {
-                    response.code == 401 -> "The album did not accept this sign-in. The token may be mistyped, revoked, or unused for too long."
+                    response.code == 401 -> SIGNED_OUT
                     said != null -> said
                     else -> "The album answered with an error (${response.code})."
                 },
@@ -422,6 +490,19 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
     }
 
     private fun post(path: String, json: String): String = send(request(path).post(json.toRequestBody("application/json".toMediaTypeOrNull())).build())
+
+    /** For a feature's own file: one of the album's JSON routes, read as this member. */
+    internal fun getJson(path: String): String = send(request(path).get().build())
+
+    /** For a feature's own file: JSON sent to one of the album's routes as this member, and its answer. */
+    internal fun postJson(path: String, json: String): String = post(path, json)
+
+    /** Sends a body as it is (a file's own bytes), with what describes it in headers, and answers with what the album said. */
+    internal fun postBody(path: String, body: RequestBody, headers: Map<String, String>): String {
+        val builder = request(path).post(body)
+        for ((name, value) in headers) builder.header(name, value)
+        return send(builder.build())
+    }
 
     /** Calls the album and reads its answer; an answer that will not read is said plainly. */
     private fun <T> read(what: String, ask: () -> T): T = try {
@@ -472,6 +553,17 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
         all
     }
 
+    /** Who can see a trip, a collection (`slug`) or one of a trip's activities (`activityId` too). */
+    fun sharing(kind: String, slug: String, activityId: String? = null): Sharing = read("sharing") {
+        val q = "kind=$kind&slug=${java.net.URLEncoder.encode(slug, "UTF-8")}" + (activityId?.let { "&activity=${java.net.URLEncoder.encode(it, "UTF-8")}" } ?: "")
+        AlbumJson.sharing(send(request("/api/v1/album/share?$q").get().build()))
+    }
+
+    /** Changes who can see it, or swaps its link for a new one; answers with how it is now. */
+    fun changeSharing(kind: String, slug: String, activityId: String?, visibility: String?, newLink: Boolean = false): Sharing = read("sharing") {
+        AlbumJson.sharing(post("/api/v1/album/share", AlbumJson.shareRequest(kind, slug, activityId, visibility, newLink)))
+    }
+
     /** Adds a YouTube link to the album: what stands in for a video too big or too long to keep there. */
     fun addVideo(url: String, day: String, tripId: String?): AddedVideo = try {
         AlbumJson.addedVideo(
@@ -513,18 +605,85 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
         throw AlbumException("The album's music could not be read.")
     }
 
-    /** A picture's bytes from one of the album's own paths, as this member. */
+    /**
+     * A picture's bytes from one of the album's own paths, as this member. Pictures the album says may be kept (its
+     * small and medium copies, whose addresses change when the picture does) are kept on the phone, so a grid seen
+     * before is drawn without asking again.
+     */
     fun bytes(path: String): ByteArray {
-        client.newCall(request(path).get().build()).execute().use { response ->
-            val body = response.body?.bytes()
-            if (!response.isSuccessful || body == null) throw AlbumException("The album would not give that picture (${response.code}).", response.code)
+        pictures().newCall(request(path).get().build()).execute().use { response ->
+            val body = if (response.isSuccessful) response.body?.bytes() else null
+            if (body == null) {
+                refused(response.code)
+                throw AlbumException(if (response.code == 401) SIGNED_OUT else "The album would not give that picture (${response.code}).", response.code)
+            }
             return body
         }
     }
 
+    /** A file from one of the album's own paths, as this member, written to `to` as it comes: a clip may be large. */
+    fun download(path: String, to: java.io.File) {
+        client.newCall(request(path).get().build()).execute().use { response ->
+            val body = response.body
+            if (!response.isSuccessful || body == null) {
+                refused(response.code)
+                throw AlbumException(if (response.code == 401) SIGNED_OUT else "The album would not give that file (${response.code}).", response.code)
+            }
+            to.outputStream().use { out -> body.byteStream().use { it.copyTo(out) } }
+        }
+    }
+
+    /** The whole address of one of the album's own paths, for a player that fetches it itself (a clip played in the app). */
+    internal fun address(path: String): String = "$baseUrl$path"
+
+    /** The sign-in such a player sends with every request, so the album knows the member as it does on every other call. */
+    internal fun authorization(): Map<String, String> = mapOf("Authorization" to "Bearer $token")
+
     fun status(id: String): PhotoStatus? = AlbumJson.status(send(request("/api/photos/status?ids=$id").get().build()), id)
 
     companion object {
+        /** What every call says when the album no longer takes this phone's sign-in. */
+        const val SIGNED_OUT = "This phone was signed out. Sign in again."
+
+        /**
+         * True once the album has answered 401 to any call: this phone's sign-in no longer works. The app shows
+         * "Sign in again" from this, and sets it back to false when the member has signed in.
+         */
+        val signedOut = MutableStateFlow(false)
+
+        /** The sign-in the app is using now, once it has said so; a 401 to any other does not count. */
+        @Volatile
+        internal var current: String? = null
+
+        /** Where fetched pictures are kept, once the app has said where (see [keepPicturesIn]). */
+        @Volatile
+        private var pictureClient: OkHttpClient? = null
+
+        private fun pictures(): OkHttpClient = pictureClient ?: client
+
+        /**
+         * Keeps the album's pictures in `folder` (the app's cache, which Android may empty when short of room), up to
+         * 150 MB. The album marks what may be kept and for how long; nothing else is. Asked once, at the app's start.
+         */
+        @Synchronized
+        fun keepPicturesIn(folder: java.io.File) {
+            if (pictureClient != null) return
+            pictureClient = try {
+                client.newBuilder().cache(Cache(java.io.File(folder, "album-pictures"), 150L * 1024 * 1024)).build()
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        /** Signing out: nothing fetched as the member who left stays on the phone. */
+        fun forgetPictures() {
+            try {
+                pictureClient?.cache?.evictAll()
+            } catch (e: Exception) {
+                // Nothing to be done about a cache that will not empty; Android clears it with the app's cache.
+            }
+        }
+
         /**
          * The last step of signing in: the code the website handed back, with the secret only this app holds, for
          * this phone's token. Nobody is signed in yet, so it carries no Authorization header.

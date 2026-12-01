@@ -39,6 +39,11 @@ export type AppItem = {
   youtubeId: string | null;
   /** The item's own page on the album's website. */
   page: string;
+  /**
+   * The picture to send on to somebody outside the family: the same size as `full`, as a copy without the file's
+   * metadata (no GPS, no camera details). Null until it has been processed, and for anything but a photo.
+   */
+  send: string | null;
 };
 
 export function toAppItem(p: PhotoCard): AppItem {
@@ -61,6 +66,7 @@ export function toAppItem(p: PhotoCard): AppItem {
     video: p.kind === "VIDEO" ? photoUrl(p, "video") : null,
     youtubeId: p.kind === "EXTERNAL_VIDEO" ? p.externalId : null,
     page: `/photos/${p.id}`,
+    send: p.kind === "PHOTO" ? fullSizeUrl(p, false) : null,
   };
 }
 
@@ -74,6 +80,8 @@ export function toAppTrip(t: TripCardData, cover: Cover) {
     description: readableContainerDescription(t, true),
     startDate: dateColumnToDay(t.startDate),
     endDate: dateColumnToDay(t.endDate),
+    /** The trip's clock (an IANA zone such as "America/New_York"): the times of its activities are read on it. */
+    timezone: t.timezone,
     items: t._count.photos,
     cover: cover ? { thumb: photoUrl(cover, "thumb"), medium: photoUrl(cover, "medium") } : null,
     page: `/trips/${t.slug}`,

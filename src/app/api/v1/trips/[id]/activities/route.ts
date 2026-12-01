@@ -35,6 +35,8 @@ export async function GET(request: Request, { params }: RouteContext<"/api/v1/tr
   if (!trip) return Response.json({ error: "Trip not found" }, { status: 404 });
   return Response.json({
     activities: trip.activities.map((a) => toApp(a, trip.timezone)),
+    // The trip's clock, which the times above are written on.
+    timezone: trip.timezone,
     types: ACTIVITY_TYPES.map((type) => ({ type, label: ACTIVITY_LABEL[type] })),
     canAdd: canEditContainer(viewer.user, trip),
   });

@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { getBoss, HEAVY_HEARTBEAT_REFRESH_SECONDS, HEAVY_JOB_EXPIRE_SECONDS, JOB_EXPIRE_SECONDS } from "./boss";
 import { QUEUES } from "./queues";
+import { digestTimeZone } from "@/lib/digest/digest";
 
 /**
  * A photo left in PROCESSING longer than the job expiry plus all retries can no longer have a live job
@@ -131,6 +132,12 @@ export async function startWorker(): Promise<void> {
     const data = job.data as { noteId: string; member?: boolean };
     return mailVisitorNote(data.noteId, { member: data.member === true });
   });
+  // The weekly "what's new" email to the members who asked for it (src/lib/digest).
+  const { sendWeeklyDigests } = await import("@/lib/digest/digest");
+  await boss.work(QUEUES.weeklyDigest, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async () => {
+    const r = await sendWeeklyDigests();
+    console.log(`[digest] ${r.sent} weekly email(s) sent, ${r.nothingNew} with nothing new, ${r.failed} failed`);
+  });
   await boss.work(QUEUES.purgeMagicLinks, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async () => void (await purgeExpiredMagicLinks({ db })));
   await boss.work(QUEUES.sweepStrandedUploads, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async () => void (await sweepStrandedUploads()));
   const { revokeQueuedConnection } = await import("@/lib/google/account");
@@ -171,6 +178,10 @@ export async function startWorker(): Promise<void> {
   // Expired sign-in links, including placeholders for addresses that may not sign in. Its own minute: the members-only
   // sweep has 3:20.
   await boss.schedule(QUEUES.purgeMagicLinks, "25 3 * * *", {}, { retryLimit: 0 });
+  // Sunday at nine in the morning where the family is (DIGEST_TZ, an IANA zone; the US east coast unless set), not
+  // nine by the server's clock, which is the middle of the night there. Retries are safe: whoever was sent theirs
+  // is skipped (see DIGEST_MIN_GAP_MS).
+  await boss.schedule(QUEUES.weeklyDigest, "0 9 * * 0", {}, { retryLimit: 2, tz: digestTimeZone() });
   await boss.schedule(QUEUES.sweepStrandedUploads, "40 * * * *", {}, { retryLimit: 0 });
   await boss.schedule(QUEUES.reconcilePhotos, "*/15 * * * *", {}, { retryLimit: 0 });
   await boss.schedule(QUEUES.finishRemovals, "7-59/15 * * * *", {}, { retryLimit: 0 });

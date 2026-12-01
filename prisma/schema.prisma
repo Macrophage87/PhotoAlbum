@@ -224,6 +224,11 @@ model User {
   /// Larger text and stronger contrast on every page, chosen from the foot of any page. Kept on the account so it
   /// follows the member to every device they sign in on; a visitor's choice is kept in a cookie instead.
   largeText    Boolean  @default(false)
+  /// The weekly "what's new" email (src/lib/digest): off until the member turns it on, on the account page or in
+  /// the app, and off again from the link in any of them.
+  weeklyDigest Boolean  @default(false)
+  /// When the last one went to them, so a retried run never sends a second copy and the next one starts from here.
+  digestSentAt DateTime?
 
   sessions Session[]
   deviceTokens DeviceToken[]
@@ -246,6 +251,7 @@ model User {
   visits   Visit[]
   tripsOn      Trip[]     @relation("TripParticipants")
   activitiesOn Activity[] @relation("ActivityParticipants")
+  photoComments PhotoComment[]
 }
 
 model Invite {
@@ -595,6 +601,7 @@ model Photo {
   similarB          MediaSimilarity[] @relation("SimB")
   visits            Visit[]
   visitorNotes      VisitorNote[]
+  comments          PhotoComment[]
   originalCopy      OriginalCopy?
 
   @@index([takenAt])
@@ -1111,6 +1118,26 @@ model VisitorNote {
   @@index([createdAt])
   @@index([clientHash, createdAt])
   @@index([networkHash, createdAt])
+}
+
+/// A family member's comment on a photograph: who is in it, or a memory of it. Members only, written and read by
+/// signed-in members and the phone app (src/lib/comments): never shown to visitors or share-link holders, never put
+/// in search, and never sent to the AI helper, so a name in one stays inside the family.
+model PhotoComment {
+  id        String   @id @default(cuid())
+  photoId   String
+  photo     Photo    @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  /// Who wrote it. Left empty, not deleted with them, when a member's account goes: the memory stays, shown as a
+  /// former member's (see src/lib/auth/remove-member.ts).
+  authorId  String?
+  author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  body      String
+  createdAt DateTime @default(now())
+  /// Set when its words were changed after it was first written.
+  editedAt  DateTime?
+
+  @@index([photoId, createdAt])
+  @@index([authorId])
 }
 
 /// The random salt a single day's visitor hashes are made with. Kept in the database rather than in the process so

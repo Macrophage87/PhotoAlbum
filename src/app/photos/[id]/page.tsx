@@ -12,7 +12,7 @@ import { Button, Card, Label, Select, Textarea } from "@/components/ui";
 import { formatBytes, formatDateTime, formatTakenAt } from "@/lib/time/format";
 import { reprocessPhoto, setAsCover, shiftPhotoTimezone, trashPhoto, updatePhoto } from "./actions";
 
-const SOURCE_LABEL: Record<string, string> = { EXIF_OFFSET: "from the camera", EXIF_TZLOOKUP: "from the camera", TRIP_TZ: "from the camera, in the trip's zone", SIDECAR: "from Google Photos", FILE_NAME: "from the file name", EXIF_CREATED: "from the file\u2019s created-date tag, which may be when it was edited", FILE_MTIME: "from the file's modified time", UPLOAD_TIME: "the upload time" };
+const SOURCE_LABEL: Record<string, string> = { EXIF_OFFSET: "from the camera", EXIF_TZLOOKUP: "from the camera", TRIP_TZ: "from the camera, in the trip's zone", SIDECAR: "from Google Photos", FILE_NAME: "from the file name", EXIF_CREATED: "from the file\u2019s created-date tag, which may be when it was edited", FILE_MTIME: "from the file's modified time", UPLOAD_TIME: "the time it was added to the album" };
 import { TimezoneShift } from "@/components/photos/TimezoneShift";
 import { PhotoLinkEditor } from "@/components/photos/PhotoLinkEditor";
 import { LinkedPhotos } from "@/components/photos/LinkedPhotos";
@@ -55,6 +55,8 @@ import { PhotoTagger } from "@/components/people/PhotoTagger";
 import { NOT_TRASHED } from "@/lib/photos/trash";
 import { readableTitle } from "@/lib/photos/readable-text";
 import { isCoverable } from "@/lib/photos/cover";
+import { readComments } from "@/lib/comments/comments";
+import { PhotoComments } from "@/components/photos/PhotoComments";
 
 /** The tab and link-preview title: the item's title, else its caption, else the file name. Members only, like the page. */
 export async function generateMetadata({ params }: PageProps<"/photos/[id]">): Promise<Metadata> {
@@ -227,6 +229,10 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
             {photo.caption && <p className="mt-3 text-lg">{photo.caption}</p>}
             <div className="mt-2 space-y-2"><PersonChips photoId={photo.id} faces={faces} people={people} editable={mine} /><ProposalList proposals={proposals} /></div>
             {photo.takenAt && <p className="text-sm text-muted mt-1">{formatTakenAt(photo.takenAt, photo.tzOffsetMin, photo.trip?.timezone)}</p>}
+            {/* The family's own words about it: this page is members only, and so are they. */}
+            <Card className="p-4 mt-4">
+              <PhotoComments photoId={photo.id} initial={await readComments(viewer, photo.id)} />
+            </Card>
           </div>
 
           <div className="space-y-6 min-w-0">

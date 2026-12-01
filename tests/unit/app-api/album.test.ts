@@ -46,6 +46,11 @@ describe("the app's album browsing", () => {
     expect(body.trips[0]).toMatchObject({ title: "Coast", startDate: "2025-08-10", endDate: "2025-08-16", items: 3, page: "/trips/coast" });
     expect(body.trips[0].cover.thumb).toMatch(new RegExp(`^/api/photos/${firstId}/thumb\\?v=`));
     expect(body.next).toBeNull();
+    // Each trip says what clock it is on, for the times of its activities.
+    for (const t of body.trips) expect(t.timezone).toBe((await db.trip.findUniqueOrThrow({ where: { slug: t.slug } })).timezone);
+    await db.trip.update({ where: { slug: "coast" }, data: { timezone: "Europe/Warsaw" } });
+    expect((await (await trips(req("/api/v1/album/trips", token))).json()).trips[0].timezone).toBe("Europe/Warsaw");
+    expect((await (await trip(req("/api/v1/album/trips/coast", token), { params: Promise.resolve({ slug: "coast" }) })).json()).trip.timezone).toBe("Europe/Warsaw");
     expect((await (await trips(req("/api/v1/album/trips?from=1", token))).json()).trips.map((t: { slug: string }) => t.slug)).toEqual(["older"]);
   });
 

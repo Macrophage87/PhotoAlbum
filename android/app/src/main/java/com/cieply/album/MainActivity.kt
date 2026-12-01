@@ -21,6 +21,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +42,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -70,39 +73,55 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 /** Where the app is. A handful of places, and no need of a navigation library. */
 private sealed interface Screen {
     data object Setup : Screen
     data object Home : Screen
-    data object Pick : Screen
-    data object Queue : Screen
+    /** Choosing from this phone what to send. `filing` is where it goes to begin with; `back` is where Back goes. */
+    data class Pick(val filing: Filing = Filing(), val back: Screen = Home) : Screen
+    /**
+     * What is waiting to be added and how far each has got. `back` is where Back goes: the trip the photos were chosen
+     * from, say. `filing` is where the last ones chosen were put, so that "Choose more" starts from the same place.
+     */
+    data class Queue(val back: Screen = Home, val filing: Filing = Filing()) : Screen
 
     /** The way round for one video too big for the album: put it on YouTube, paste its link. */
-    data class YouTube(val itemId: String) : Screen
+    data class YouTube(val itemId: String, val back: Screen = Queue()) : Screen
 
     /** The album's trips and collections, to look through. */
     data object Browse : Screen
 
+    /** The album's people and pets, and the photos each is in. */
+    data object People : Screen
+
     /** One trip or one collection, and its photos. `fromHome` is where Back goes. */
     data class Place(val show: Show, val fromHome: Boolean = false) : Screen
 
+    /** A map of the whole album, a trip or a collection. `back` is where Back goes. */
+    data class OnMap(val of: MapOf, val back: Screen = Home) : Screen
+
     /** What Android allows the app, sending on Wi-Fi, trying one file, and signing out. */
     data object More : Screen
+
+    /** The phones signed in to the app as this member, to sign one out. */
+    data object Phones : Screen
 
     /** Choosing a trip or a collection to show on a television. */
     data object Shows : Screen
@@ -110,21 +129,55 @@ private sealed interface Screen {
     /** The remote control for one slideshow on a television. */
     data class Remote(val show: Show, val from: Screen = Shows) : Screen
     data class Item(val uri: Uri, val origin: Origin) : Screen
+
+    /** Photos or videos another app shared to this one, to send to the album. */
+    data class Incoming(val uris: List<Uri>) : Screen
+
+    /** One of the ways through the whole album: the timeline, search, favorites, photos without a trip, on this day. */
+    data class Explore(val kind: ExploreKind) : Screen
+    /** Recording an activity's route, and adding it to a trip. */
+    data object Record : Screen
+
+    /** Garmin activities waiting to be put on a trip (Garmin.kt). */
+    data object Outings : Screen
+
+    /** Route files (GPX, FIT, TCX) another app shared to this one, to add to a trip (Garmin.kt). */
+    data class SharedTracks(val uris: List<Uri>) : Screen
 }
 
 class MainActivity : ComponentActivity() {
     /** The link the album's website handed back, until the sign-in screen has dealt with it. */
     private val handedBack = mutableStateOf<String?>(null)
 
+    /** What another app shared to this one ("Add to the family album"), until it has been looked at. */
+    private val shared = mutableStateOf<List<Uri>>(emptyList())
+
+    private fun sharedIn(intent: Intent?): List<Uri> = when (intent?.action) {
+        Intent.ACTION_SEND -> listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        Intent.ACTION_SEND_MULTIPLE -> androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: emptyList()
+        else -> emptyList()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val store = TokenStore(applicationContext)
-        if (savedInstanceState == null) handedBack.value = intent?.dataString
+        // The album's pictures are kept in the app's cache between visits, as far as the album says they may be.
+        AlbumApi.keepPicturesIn(cacheDir)
+        if (savedInstanceState == null) {
+            // Copies made for sending to another app last time are of no more use; nothing else would delete them.
+            val app = applicationContext
+            Thread { Outgoing.clear(app) }.start()
+            handedBack.value = intent?.dataString
+            shared.value = sharedIn(intent)
+            RecordingService.opened(intent)
+            // A track file is not a photo to upload, nor a sign-in link: it opens its own screen.
+            if (IncomingTracks.take(intent, this)) { shared.value = emptyList(); handedBack.value = null }
+        }
         setContent {
             AlbumTheme {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    App(store, handedBack.value, onHandled = { handedBack.value = null })
+                    App(store, handedBack.value, onHandled = { handedBack.value = null }, shared.value, onShared = { shared.value = emptyList() })
                 }
             }
         }
@@ -133,48 +186,163 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.dataString?.let { handedBack.value = it }
+        sharedIn(intent).takeIf { it.isNotEmpty() }?.let { shared.value = it }
+        RecordingService.opened(intent)
+        if (IncomingTracks.take(intent, this)) { shared.value = emptyList(); handedBack.value = null }
     }
 }
 
 @Composable
-private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit) {
+private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, shared: List<Uri>, onShared: () -> Unit) {
+    val context = LocalContext.current
     var signIn by remember { mutableStateOf(store.read()) }
     var member by remember { mutableStateOf<Member?>(null) }
-    var screen by remember { mutableStateOf<Screen>(if (signIn == null) Screen.Setup else Screen.Home) }
+    // The website handing the member back to finish a sign-in this phone asked for: the sign-in screen deals with it,
+    // also when the phone is signed in already (signing in again after the album signed it out, say).
+    val finishing = remember(handedBack) { Helpers.codeFrom(handedBack) != null && store.pending() != null }
+    var screen by remember { mutableStateOf<Screen>(if (signIn == null || finishing) Screen.Setup else Screen.Home) }
+    LaunchedEffect(finishing) { if (finishing) screen = Screen.Setup }
+    // The album has stopped taking this phone's sign-in (AlbumApi says so on any 401).
+    val refused by AlbumApi.signedOut.collectAsState()
+    // Asking "are you sure?" before signing out of this phone.
+    var confirmingSignOut by remember { mutableStateOf(false) }
+    var signingOut by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    // Everything of one member's that this phone keeps, gone: what was waiting was for that member's album, and the
+    // next to sign in may be someone else. Only signing out on purpose, or another member signing in, does this.
+    val forgetMember = {
+        UploadWorker.cancel(context)
+        AutoUpload.turnOff(context)
+        UploadQueue.get(context).clear()
+        Tracks.forgetAll(context)
+        // A route being recorded stops, and what was recorded is not left for the next member.
+        Recorder.load(context)
+        val recording = Recorder.status.value?.state
+        if (recording != null && recording != RecordingState.STOPPED) RecordingService.stop(context)
+        Recorder.discard(context)
+        pictures.evictAll()
+        largePictures.evictAll()
+        store.forgetMember()
+        // "Sign in again to keep adding photos" has nothing left to say.
+        Notifier.signedIn(context)
+        val app = context.applicationContext
+        Thread {
+            Outgoing.clear(app)
+            AlbumApi.forgetPictures()
+        }.start()
+    }
+    val signedOutLocally = {
+        forgetMember()
+        store.clear()
+        AlbumApi.current = null
+        AlbumApi.signedOut.value = false
+        confirmingSignOut = false
+        signingOut = false
+        signIn = null
+        member = null
+        screen = Screen.Setup
+    }
+    // "Sign out of this phone": the album is told first, so the sign-in stops working there too, and then the phone
+    // is cleared whether or not the album could be reached.
+    val signOut: () -> Unit = {
+        val leaving = signIn
+        if (leaving == null || refused) {
+            signedOutLocally()
+        } else if (!signingOut) {
+            signingOut = true
+            scope.launch {
+                // No connection, or the album had signed it out already: the phone is cleared all the same. And the
+                // album is not waited for long (a slow connection can take minutes to give up): the call is left to
+                // finish or fail by itself.
+                val told = async(Dispatchers.IO) {
+                    try {
+                        AlbumApi(leaving.baseUrl, leaving.token).signOutThisPhone()
+                    } catch (e: Exception) {
+                        // Nothing to say: see above.
+                    }
+                }
+                withTimeoutOrNull(SIGN_OUT_WAIT_MS) { told.await() }
+                signedOutLocally()
+            }
+        }
+    }
+    if (confirmingSignOut) {
+        AlertDialog(
+            onDismissRequest = { if (!signingOut) confirmingSignOut = false },
+            title = { Text("Sign out of this phone?") },
+            text = { Text("This phone will no longer be signed in to the album. $SIGN_OUT_CLEARS") },
+            confirmButton = { Button(enabled = !signingOut, onClick = signOut) { Text(if (signingOut) "Signing out…" else "Sign out") } },
+            dismissButton = { OutlinedButton(enabled = !signingOut, onClick = { confirmingSignOut = false }) { Text("Cancel") } },
+        )
+    }
 
     val current = signIn
     if (current == null || screen == Screen.Setup) {
+        // Signing in again after the album signed this phone out: Back returns to saying so.
+        if (current != null) BackHandler { screen = Screen.Home }
         SetupScreen(
             store = store,
             handedBack = handedBack,
             onHandled = onHandled,
+            onBack = if (current != null) ({ screen = Screen.Home }) else null,
             onSignedIn = { saved, who ->
+                // The same member back on the same album finds everything as it was: what was waiting to be added,
+                // adding new photos by itself, the Garmin key. Anyone else starts with nothing of theirs.
+                // A phone signed in before the app kept who it was (an older version) has no member on record: the
+                // same album is then taken as the same member, so updating the app loses nothing that was waiting.
+                val known = store.member()
+                val same = if (known == null) current?.baseUrl == saved.baseUrl else known == TokenStore.memberKey(saved.baseUrl, who.email)
+                if (!same) forgetMember()
+                Notifier.signedIn(context)
                 store.save(saved)
+                store.saveMember(saved.baseUrl, who.email)
                 store.clearPending()
+                AlbumApi.current = saved.token
+                AlbumApi.signedOut.value = false
                 signIn = saved
                 member = who
                 screen = Screen.Home
+                if (same && UploadQueue.get(context).state.value.items.any { it.state == ItemState.WAITING }) UploadWorker.kick(context)
             },
         )
         return
     }
+    AlbumApi.current = current.token
+    if (refused) {
+        SignedOutScreen(onSignIn = { screen = Screen.Setup }, onSignOut = { confirmingSignOut = true })
+        return
+    }
     val api = remember(current) { AlbumApi(current.baseUrl, current.token) }
-    val context = LocalContext.current
-    // Asked for the first time something is sent, by whichever screen sends it. The answer changes nothing but
+    // Something shared from another app opens straight onto adding it, once signed in.
+    LaunchedEffect(shared) {
+        if (shared.isNotEmpty()) {
+            screen = Screen.Incoming(shared)
+            onShared()
+        }
+    }
+    // The recording's notification opens the app on the recording.
+    val openRecording by Recorder.opened.collectAsState()
+    LaunchedEffect(openRecording) {
+        if (openRecording) {
+            screen = Screen.Record
+            Recorder.opened.value = false
+        }
+    }
+    // A route file shared from another app opens onto choosing its trip, once signed in.
+    val tracksIn = IncomingTracks.pending.value
+    LaunchedEffect(tracksIn) {
+        if (tracksIn.isNotEmpty()) {
+            screen = Screen.SharedTracks(tracksIn)
+            IncomingTracks.pending.value = emptyList()
+        }
+    }
+    // Asked for the first time something is added, by whichever screen adds it. The answer changes nothing but
     // whether the progress is shown, so nothing waits on it.
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val askToNotify = {
         val permission = Notifier.permission
         if (permission != null && !Notifier.allowed(context)) notifications.launch(permission)
-    }
-    val signOut = {
-        // What was waiting was for this member's album; the next sign-in may be someone else's.
-        UploadWorker.cancel(context)
-        UploadQueue.get(context).clear()
-        store.clear()
-        signIn = null
-        member = null
-        screen = Screen.Setup
     }
 
     when (val at = screen) {
@@ -182,13 +350,16 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit) {
             BackHandler { screen = Screen.More }
             ItemScreen(api, current.baseUrl, member, at, onBack = { screen = Screen.More })
         }
-        Screen.Pick -> {
-            BackHandler { screen = Screen.Home }
-            PickScreen(api, onBack = { screen = Screen.Home }, onQueued = { screen = Screen.Queue; askToNotify() })
+        is Screen.Pick -> {
+            BackHandler { screen = at.back }
+            // Back from the list of what is waiting goes where Back from choosing would have: the trip they were
+            // chosen for, say. Choosing more from that list comes back to the same list.
+            val from = at.back
+            PickScreen(api, at.filing, onBack = { screen = at.back }, onQueued = { where -> screen = if (from is Screen.Queue) from.copy(filing = where) else Screen.Queue(from, where); askToNotify() })
         }
-        Screen.Queue -> {
-            BackHandler { screen = Screen.Home }
-            QueueScreen(current.baseUrl, onBack = { screen = Screen.Home }, onPickMore = { screen = Screen.Pick }, onYouTube = { screen = Screen.YouTube(it) })
+        is Screen.Queue -> {
+            BackHandler { screen = at.back }
+            QueueScreen(current.baseUrl, onBack = { screen = at.back }, onPickMore = { screen = Screen.Pick(at.filing, at) }, onYouTube = { screen = Screen.YouTube(it, at) })
         }
         Screen.Shows -> {
             BackHandler { screen = Screen.Home }
@@ -198,6 +369,10 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit) {
             BackHandler { screen = at.from }
             RemoteScreen(api, current.baseUrl, at.show, onBack = { screen = at.from })
         }
+        Screen.People -> {
+            BackHandler { screen = Screen.Home }
+            PeopleScreen(api, current.baseUrl, onBack = { screen = Screen.Home })
+        }
         Screen.Browse -> {
             BackHandler { screen = Screen.Home }
             BrowseScreen(api, onBack = { screen = Screen.Home }, onOpen = { screen = Screen.Place(it) })
@@ -205,28 +380,59 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit) {
         is Screen.Place -> {
             // Its own back handling comes first: leaving a photo, then leaving selecting, then this.
             val back = { screen = if (at.fromHome) Screen.Home else Screen.Browse }
-            PlaceScreen(api, current.baseUrl, at.show, onBack = back, onTv = { screen = Screen.Remote(it, at) })
+            PlaceScreen(api, current.baseUrl, at.show, onBack = back, onTv = { screen = Screen.Remote(it, at) }, onAdd = { screen = Screen.Pick(it, at) }, onMap = { screen = Screen.OnMap(MapOf(it.kind, it.slug, it.title), at) }, onReopen = { screen = Screen.Place(it, at.fromHome) })
+        }
+        is Screen.OnMap -> {
+            BackHandler { screen = at.back }
+            MapScreen(api, current.baseUrl, at.of, onBack = { screen = at.back })
         }
         Screen.More -> {
             BackHandler { screen = Screen.Home }
-            MoreScreen(onBack = { screen = Screen.Home }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = signOut)
+            MoreScreen(api, onBack = { screen = Screen.Home }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = { confirmingSignOut = true }, onPhones = { screen = Screen.Phones })
+        }
+        Screen.Phones -> {
+            BackHandler { screen = Screen.More }
+            // The album has signed this phone out already (the member confirmed it there), so only the phone is cleared.
+            PhonesScreen(api, onBack = { screen = Screen.More }, onSignedOut = signedOutLocally)
+        }
+        is Screen.Incoming -> {
+            BackHandler { screen = Screen.Home }
+            IncomingScreen(api, at.uris, onBack = { screen = Screen.Home }, onQueued = { where -> screen = Screen.Queue(filing = where); askToNotify() })
+        }
+        Screen.Outings -> {
+            BackHandler { screen = Screen.Home }
+            OutingsScreen(api, onBack = { screen = Screen.Home })
+        }
+        is Screen.SharedTracks -> {
+            BackHandler { screen = Screen.Home }
+            SharedTracksScreen(api, at.uris, onBack = { screen = Screen.Home })
         }
         is Screen.YouTube -> {
-            BackHandler { screen = Screen.Queue }
-            YouTubeScreen(api, at.itemId, onBack = { screen = Screen.Queue })
+            BackHandler { screen = at.back }
+            YouTubeScreen(api, at.itemId, onBack = { screen = at.back })
+        }
+        // Its own back handling comes first: leaving a photo, then leaving choosing, then this.
+        is Screen.Explore -> ExploreScreen(api, current.baseUrl, at.kind, onBack = { screen = Screen.Home })
+        Screen.Record -> {
+            BackHandler { screen = Screen.Home }
+            RecordScreen(api, onBack = { screen = Screen.Home })
         }
         else -> HomeScreen(
             api = api,
             baseUrl = current.baseUrl,
             member = member,
-            onMember = { member = it },
-            onUpload = { screen = Screen.Pick },
-            onQueue = { screen = Screen.Queue },
+            onMember = { member = it; store.saveMember(current.baseUrl, it.email) },
+            onUpload = { screen = Screen.Pick() },
+            onQueue = { screen = Screen.Queue() },
             onSlideshow = { screen = Screen.Shows },
             onBrowse = { screen = Screen.Browse },
+            onPeople = { screen = Screen.People },
             onOpen = { screen = Screen.Place(it, fromHome = true) },
             onMore = { screen = Screen.More },
-            onSignOut = signOut,
+            onExplore = { screen = Screen.Explore(it) },
+            onRecord = { screen = Screen.Record },
+            onMap = { screen = Screen.OnMap(MapOf("album")) },
+            onOutings = { screen = Screen.Outings },
         )
     }
 }
@@ -236,11 +442,31 @@ internal fun Heading(text: String) {
     Text(text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Navy)
 }
 
+/**
+ * The album no longer takes this phone's sign-in: it was signed out from the website or another phone, or not used
+ * for a long time. Nothing on the phone is lost by that; signing in again as the same member carries on.
+ */
+@Composable
+private fun SignedOutScreen(onSignIn: () -> Unit, onSignOut: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("Family Album")
+        Text(AlbumApi.SIGNED_OUT, fontWeight = FontWeight.Bold, modifier = Modifier.announced())
+        Text("This happens when the phone is signed out from the album's website or from another phone, or when the app has not been used for a long time. Photos and videos waiting to be added are still here, and carry on once you have signed in again.")
+        Button(modifier = Modifier.fillMaxWidth(), onClick = onSignIn) { Text("Sign in again") }
+        Text("Or, if this phone is to be used by someone else:", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onSignOut) { Text("Sign out of this phone") }
+    }
+}
+
 @Composable
 private fun SetupScreen(
     store: TokenStore,
     handedBack: String?,
     onHandled: () -> Unit,
+    onBack: (() -> Unit)? = null,
     onSignedIn: (TokenStore.SignIn, Member) -> Unit,
 ) {
     val context = LocalContext.current
@@ -277,7 +503,7 @@ private fun SetupScreen(
         } catch (e: CancellationException) {
             throw e // the screen went away (say, the phone was turned); not a failure to report
         } catch (e: Exception) {
-            problem = if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
+            problem = reachProblem(e)
             busy = false
             waiting = false
             store.clearPending()
@@ -289,6 +515,7 @@ private fun SetupScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (onBack != null) OutlinedButton(onClick = onBack) { Text("‹ Back") }
         Heading("Family Album")
         Text("Sign in the same way you do on the album's website. Your browser will open, and then bring you back here.")
         if (builtIn == null) {
@@ -302,7 +529,7 @@ private fun SetupScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        problem?.let { Text(it, color = Rust) }
+        problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
         if (busy) {
             Progress("Finishing sign-in…")
         } else {
@@ -347,6 +574,12 @@ private fun HomeCard(title: String, detail: String, strong: Boolean = false, onC
     }
 }
 
+/** Whether what was left waiting has been taken up again since the app was started (HomeScreen). */
+private var queueTakenUp = false
+
+/** How long signing out waits for the album to be told, before the phone is cleared anyway. */
+private const val SIGN_OUT_WAIT_MS = 8_000L
+
 /** The front page: the album's latest trips to open, and the few things the app does. */
 @Composable
 private fun HomeScreen(
@@ -358,31 +591,42 @@ private fun HomeScreen(
     onQueue: () -> Unit,
     onSlideshow: () -> Unit,
     onBrowse: () -> Unit,
+    onPeople: () -> Unit,
     onOpen: (Show) -> Unit,
     onMore: () -> Unit,
-    onSignOut: () -> Unit,
+    onExplore: (ExploreKind) -> Unit = {},
+    onRecord: () -> Unit = {},
+    onMap: () -> Unit = {},
+    onOutings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val queue by UploadQueue.get(context).state.collectAsState()
-    // Anything left waiting from last time (the phone was restarted, say) is taken up again.
+    // Anything left waiting from last time (the phone was restarted, say) is taken up again: once each time the app
+    // is started, not on every visit to this page, which would start the sender and its notification over each time.
     LaunchedEffect(Unit) {
-        if (queue.items.any { it.state == ItemState.WAITING }) UploadWorker.kick(context)
+        if (!queueTakenUp) {
+            queueTakenUp = true
+            if (queue.items.any { it.state == ItemState.WAITING }) UploadWorker.kick(context)
+        }
     }
     var problem by remember { mutableStateOf<String?>(null) }
+    var asked by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(api) {
+    LaunchedEffect(api, asked) {
         if (member == null) {
+            problem = null
             try {
                 onMember(withContext(Dispatchers.IO) { api.me() })
-            } catch (e: AlbumException) {
-                if (e.status == 401) onSignOut() else problem = e.message
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                problem = "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
+                // A sign-in the album no longer takes is said by the whole app (AlbumApi.signedOut), not here.
+                problem = reachProblem(e)
             }
         }
     }
     // The newest trips, for a row to open one from. Without them the page still does everything else.
-    val latest by produceState<List<Show>>(initialValue = emptyList(), api) {
+    val latest by produceState<List<Show>>(initialValue = emptyList(), api, asked) {
         value = try {
             withContext(Dispatchers.IO) { api.latestTrips() }
         } catch (e: CancellationException) {
@@ -400,7 +644,7 @@ private fun HomeScreen(
         Text(
             if (member != null) "Hello, ${member.name ?: member.email}." else "Signed in to ${baseUrl.removePrefix("https://")}.",
         )
-        problem?.let { Text(it, color = Rust) }
+        problem?.let { TryAgain(it) { asked++ } }
 
         if (latest.isNotEmpty()) {
             Text("Latest trips", fontWeight = FontWeight.Bold)
@@ -408,6 +652,7 @@ private fun HomeScreen(
                 for (show in latest) {
                     Column(Modifier.width(150.dp).clickable { onOpen(show) }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(Color(0xFFE6E9EE))) {
+                            // The title is written underneath, so the picture itself has nothing more to say.
                             show.cover?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
                         }
                         Text(show.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -418,18 +663,26 @@ private fun HomeScreen(
         }
 
         HomeCard("Browse the album", "Trips, collections and their photos. Make a new trip, activity or collection, and put photos on them.", strong = true, onClick = onBrowse)
-        HomeCard("Upload photos and videos", "Choose from this phone, and say which trip, activity or collection they go to.", onClick = onUpload)
+        ExploreButtons(onExplore)
+        HomeCard("People and pets", "Everybody named on the album's photos, and the photos each is in.", onClick = onPeople)
+        HomeCard("Add photos and videos", "Choose from this phone, and say which trip, activity or collection they go to.", onClick = onUpload)
         summaryOf(queue)?.let { summary ->
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onQueue) { Text(summary) }
         }
+        HomeCard("Record a route", "Record the route of a walk, a ride or a drive on this phone, then add it to a trip.", onClick = onRecord)
+        HomeCard("Album map", "Where the family's photos were taken, and the routes of walks and rides.", onClick = onMap)
+        OutingsButton(onOutings)
         HomeCard("Show a slideshow on a TV", "Pictures on the television, with this phone as the remote control.", onClick = onSlideshow)
-        HomeCard("Settings", "Wi-Fi only, what Android allows the app, and signing out.", onClick = onMore)
+        HomeCard("Settings", "Adding new photos by themselves, Wi-Fi only, the weekly email, Garmin, the phones signed in, and signing out.", onClick = onMore)
     }
 }
 
-/** The settings and the testing tools: what Android allows, sending on Wi-Fi, trying one file, and signing out. */
+/**
+ * The settings, in the order they matter to most people: adding photos, the weekly email, the account. What few will
+ * want (Garmin, and trying one file) comes last, under "Advanced".
+ */
 @Composable
-private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit) {
+private fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSignOut: () -> Unit, onPhones: () -> Unit = {}) {
     val context = LocalContext.current
     // Bumped whenever a permission answer comes back, so everything below is read again.
     var asked by remember { mutableIntStateOf(0) }
@@ -457,7 +710,11 @@ private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSign
             Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = onBack) { Text("‹ Back") }
                 Heading("Settings")
+
+                Text("Adding photos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Navy)
+                AutoUploadSwitch()
                 WifiOnlySwitch()
+                BatteryNote()
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("What Android allows this app", fontWeight = FontWeight.Bold)
@@ -478,7 +735,17 @@ private fun MoreScreen(onBack: () -> Unit, onPick: (Uri, Origin) -> Unit, onSign
                         }
                     }
                 }
+
+                Text("Email", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Navy, modifier = Modifier.padding(top = 8.dp))
+                WeeklyEmailSwitch(api)
+
+                Text("Account", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Navy, modifier = Modifier.padding(top = 8.dp))
+                OutlinedButton(onClick = onPhones) { Text("Phones signed in") }
                 OutlinedButton(onClick = onSignOut) { Text("Sign out of this phone") }
+
+                Text("Advanced", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Navy, modifier = Modifier.padding(top = 8.dp))
+                Text("Most people never need anything below here.", style = MaterialTheme.typography.bodySmall)
+                GarminSettings()
                 Text("Testing one file", fontWeight = FontWeight.Bold)
                 Text("Pick one thing to see what Android hands over and what the album makes of it. Each way of picking is tested separately, because Android treats them differently.")
                 OutlinedButton(
@@ -524,38 +791,35 @@ private fun summaryOf(queue: QueueFile): String? = Helpers.queueSummary(
 private fun WifiOnlySwitch() {
     val context = LocalContext.current
     var on by remember { mutableStateOf(Settings.wifiOnly(context)) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val change: (Boolean) -> Unit = {
+        on = it
+        Settings.setWifiOnly(context, it)
+        val waiting = UploadQueue.get(context).state.value.items.any { item -> item.state == ItemState.WAITING || item.state == ItemState.SENDING }
+        if (waiting) UploadWorker.restart(context)
+    }
+    // The whole row is the switch, so TalkBack reads what it is for with "on" or "off".
+    Row(Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = change), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Send on Wi-Fi only", fontWeight = FontWeight.Bold)
+            Text("Photos I choose: add on Wi-Fi only", fontWeight = FontWeight.Bold)
             Text(
-                if (on) "Photos and videos wait until this phone is on Wi-Fi." else "Photos and videos are sent on mobile data too.",
+                if (on) "Photos and videos wait until this phone is on Wi-Fi." else "Photos you choose are added on mobile data too. Photos added by themselves wait for Wi-Fi unless you allow mobile data in Settings.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        Switch(
-            checked = on,
-            onCheckedChange = {
-                on = it
-                Settings.setWifiOnly(context, it)
-                val waiting = UploadQueue.get(context).state.value.items.any { item -> item.state == ItemState.WAITING || item.state == ItemState.SENDING }
-                if (waiting) UploadWorker.restart(context)
-            },
-        )
+        Switch(checked = on, onCheckedChange = null)
     }
 }
 
 @Composable
 private fun TripLine(title: String, detail: String, chosen: Boolean, onClick: () -> Unit) = Line(title, detail, chosen, onClick)
 
-private val dayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy")
-
 private fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
 
-/** The library by day, to choose what goes to the album. Sent from this phone already: ticked, and not chosen again. */
+/** The library by day, to choose what goes to the album. Added from this phone already: ticked, and not chosen again. */
 @Composable
-private fun PickScreen(api: AlbumApi, onBack: () -> Unit, onQueued: () -> Unit) {
+private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueued: (Filing) -> Unit) {
     val context = LocalContext.current
-    var filing by remember { mutableStateOf(Filing()) }
+    var filing by remember { mutableStateOf(start) }
     var choosingWhere by remember { mutableStateOf(false) }
     val queue by UploadQueue.get(context).state.collectAsState()
     var asked by remember { mutableIntStateOf(0) }
@@ -584,14 +848,14 @@ private fun PickScreen(api: AlbumApi, onBack: () -> Unit, onQueued: () -> Unit) 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onBack) { Text("‹ Back") }
-            Heading("Choose what to send")
+            Heading("Choose what to add")
             when {
                 access == LibraryAccess.NONE -> {
                     Text("The app needs to see this phone's photos to show them here.")
                     Button(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow access") }
                 }
                 !location -> {
-                    Text("Android is not letting the app read the location inside photos. Sending them without their place would defeat the point, so nothing is sent until that is allowed.", color = Rust)
+                    Text("Android is not letting the app read the location inside photos. Adding them without their place would defeat the point, so nothing is added until that is allowed.", color = Rust)
                     Button(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow location in photos") }
                 }
                 access == LibraryAccess.SELECTED -> {
@@ -618,7 +882,7 @@ private fun PickScreen(api: AlbumApi, onBack: () -> Unit, onQueued: () -> Unit) 
                     val allChosen = open.isNotEmpty() && open.all { it in chosen }
                     item(key = "day-$day", span = { GridItemSpan(maxLineSpan) }, contentType = "day") {
                         Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(day.format(dayFormat), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(dayText(day), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             if (open.isNotEmpty()) {
                                 OutlinedButton(onClick = { chosen = if (allChosen) chosen - open.toSet() else chosen + open }) {
                                     Text(if (allChosen) "Clear day" else "Select day")
@@ -660,42 +924,120 @@ private fun PickScreen(api: AlbumApi, onBack: () -> Unit, onQueued: () -> Unit) 
             }
         }
         OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
-            Text(Helpers.filingLine(filing, byDate = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(Helpers.filingLine(filing, byDate = true), maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         Button(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             enabled = chosen.isNotEmpty() && location,
             onClick = {
                 val picked = (all ?: emptyList()).filter { it.uri.toString() in chosen }
-                UploadQueue.get(context).add(
-                    picked.map {
-                        QueueItem(
-                            id = UUID.randomUUID().toString(),
-                            uri = it.uri.toString(),
-                            video = it.video,
-                            name = it.name,
-                            key = it.key,
-                            bytes = it.bytes,
-                            lastModifiedMs = it.modifiedSeconds?.times(1000),
-                            tripId = filing.trip?.id,
-                            tripTitle = filing.trip?.title,
-                            outingId = filing.outing?.id,
-                            outingTitle = filing.outing?.title,
-                            collectionId = filing.collection?.id,
-                            collectionTitle = filing.collection?.title,
-                            takenMs = it.takenMs,
-                        )
-                    },
-                )
+                UploadQueue.get(context).add(picked.map { queueItem(it, filing) })
                 UploadWorker.kick(context)
                 chosen = emptySet()
-                onQueued()
+                onQueued(filing)
             },
-        ) { Text(if (chosen.isEmpty()) "Choose photos to send" else "Send ${chosen.size} to the album") }
+        ) { Text(if (chosen.isEmpty()) "Choose photos to add" else "Add ${chosen.size} to the album") }
     }
 }
 
-/** Everything chosen, and how far each has got. Sending carries on with the app closed. */
+/** One of this phone's files, to be added where the member said. */
+private fun queueItem(it: GridItem, filing: Filing) = QueueItem(
+    id = UUID.randomUUID().toString(),
+    uri = it.uri.toString(),
+    video = it.video,
+    name = it.name,
+    key = it.key,
+    bytes = it.bytes,
+    lastModifiedMs = it.modifiedSeconds?.times(1000),
+    tripId = filing.trip?.id,
+    tripTitle = filing.trip?.title,
+    outingId = filing.outing?.id,
+    outingTitle = filing.outing?.title,
+    collectionId = filing.collection?.id,
+    collectionTitle = filing.collection?.title,
+    takenMs = it.takenMs,
+)
+
+/**
+ * What another app shared to this one: shown, put where the member says, and sent as the library's own files are.
+ * Only the phone's own photos and videos can be sent with their location, so anything else is said and left out.
+ */
+@Composable
+private fun IncomingScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit, onQueued: (Filing) -> Unit) {
+    val context = LocalContext.current
+    var filing by remember { mutableStateOf(Filing()) }
+    var choosingWhere by remember { mutableStateOf(false) }
+    var asked by remember { mutableIntStateOf(0) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked++ }
+    val location = remember(asked) { Media.mediaLocationGranted(context) }
+    val queue by UploadQueue.get(context).state.collectAsState()
+    val found by produceState<Pair<List<GridItem>, Int>?>(initialValue = null, uris, asked) {
+        value = withContext(Dispatchers.IO) { Media.shared(context, uris) }
+    }
+    LaunchedEffect(Unit) {
+        if (!location || Media.libraryAccess(context) == LibraryAccess.NONE) permissions.launch(Media.wantedPermissions())
+    }
+    val shown = found?.first ?: emptyList()
+    val fresh = shown.filter { it.key !in queue.sent }
+    if (choosingWhere) {
+        FilingDialog(api, filing, byDate = true, span = Helpers.span(shown.map { it.takenMs }), onChange = { filing = it }, onClose = { choosingWhere = false })
+    }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onBack) { Text("‹ Back") }
+            Heading("Add to the album")
+            if (!location) {
+                Text("Android is not letting the app read the location inside photos, so nothing is added until that is allowed.", color = Rust)
+                Button(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow location in photos") }
+            }
+            val others = found?.second ?: 0
+            if (others > 0) {
+                Text(
+                    (if (others == 1) "One of these is" else "$others of these are") +
+                        " not on this phone as a photo or video of its own (it may be in the cloud, or a copy from a message), so it would reach the album without its place. Add it from the phone's Gallery, or download it to the phone first.",
+                    color = Rust,
+                )
+            }
+            if (found != null && shown.isNotEmpty() && fresh.isEmpty()) Text("The album already has all of these.", color = Good)
+        }
+        if (found == null) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { CircularProgressIndicator() }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                items(shown, key = { it.uri.toString() }) { entry ->
+                    Box(Modifier.aspectRatio(1f).background(Color(0xFFE6E9EE))) {
+                        Thumbnail(entry.uri, Modifier.fillMaxSize())
+                        val sent = entry.key in queue.sent
+                        if (sent) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
+                        val mark = if (sent) "✓ In the album" else if (entry.video) "Video" else null
+                        if (mark != null) {
+                            Text(mark, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(if (sent) Good else Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
+                        }
+                    }
+                }
+            }
+        }
+        OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
+            Text(Helpers.filingLine(filing, byDate = true), maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        Button(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            enabled = fresh.isNotEmpty() && location,
+            onClick = {
+                UploadQueue.get(context).add(fresh.map { queueItem(it, filing) })
+                UploadWorker.kick(context)
+                onQueued(filing)
+            },
+        ) { Text(if (fresh.isEmpty()) "Nothing to add" else if (fresh.size == 1) "Add it to the album" else "Add ${fresh.size} to the album") }
+    }
+}
+
+/** Everything chosen, and how far each has got. Adding carries on with the app closed. */
 @Composable
 private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> Unit, onYouTube: (String) -> Unit) {
     val context = LocalContext.current
@@ -703,15 +1045,17 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
     val lines = queue.items
     val failed = lines.count { it.state == ItemState.FAILED }
     val finished = lines.count { it.state == ItemState.SENT || it.state == ItemState.ALREADY || it.state == ItemState.LINKED }
+    // The one whose "Open on the website" found no browser on this phone, to say so beside it.
+    var notOpened by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                Heading("Uploads")
+                Heading("Waiting to be added")
                 Text(summaryOf(queue) ?: "Nothing has been chosen yet.")
                 if (lines.any { it.state == ItemState.WAITING || it.state == ItemState.SENDING }) {
-                    Text("These keep sending with the app closed, whenever the phone has a connection. The album then takes a moment to read each one.")
+                    Text("These keep going with the app closed, whenever the phone has a connection. The album then takes a moment to read each one.")
                 }
                 WifiOnlySwitch()
                 Button(onClick = onPickMore) { Text("Choose more") }
@@ -733,22 +1077,32 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
                         Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val (label, color) = when (item.state) {
                             ItemState.WAITING -> "Waiting" to Color.Unspecified
-                            ItemState.SENDING -> "Sending…" to Navy
-                            ItemState.SENT -> "Sent" to Good
+                            ItemState.SENDING -> "Adding…" to Navy
+                            ItemState.SENT -> "In the album" to Good
                             ItemState.ALREADY -> "Already in the album" to Good
-                            ItemState.FAILED -> "Not sent" to Rust
+                            ItemState.FAILED -> "Not added" to Rust
                             ItemState.TOO_BIG -> "Too big for the album" to Rust
                             ItemState.LINKED -> "Linked from YouTube" to Good
                         }
                         Text(label, color = color, fontWeight = FontWeight.Bold)
-                        Helpers.filingLine(Filing(item.tripTitle?.let { t -> Trip("", t, "", "") }, item.outingTitle?.let { t -> Outing("", t, "", "", "") }, item.collectionTitle?.let { t -> CollectionName("", t) }), byDate = false).takeIf { item.tripTitle != null || item.outingTitle != null || item.collectionTitle != null }?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        Helpers.filingLine(Filing(item.tripTitle?.let { t -> Trip("", t, "", "") }, item.outingTitle?.let { t -> Outing("", t, "", "", "") }, item.collectionTitle?.let { t -> CollectionName("", t) }), byDate = false).takeIf { item.tripTitle != null || item.outingTitle != null || item.collectionTitle != null }?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                         item.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        if (notOpened == item.id) Text("This phone has no browser to open the album's website.", color = Rust, style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
                     }
                     val photoId = item.photoId
                     if (item.state == ItemState.TOO_BIG) {
                         OutlinedButton(onClick = { onYouTube(item.id) }) { Text("Use YouTube") }
                     } else if (photoId != null) {
-                        OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$baseUrl/photos/$photoId"))) }) { Text("Open") }
+                        OutlinedButton(
+                            onClick = {
+                                notOpened = try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$baseUrl/photos/$photoId")))
+                                    null
+                                } catch (e: Exception) {
+                                    item.id
+                                }
+                            },
+                        ) { Text("Open on the website") }
                     }
                 }
             }
@@ -783,7 +1137,7 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
         Heading("Too big for the album")
         Text(item.name, fontWeight = FontWeight.Bold)
         item.message?.let { Text(it) }
-        Text("The album keeps short clips itself. A longer video lives on YouTube, and the album shows it from there:")
+        Text("The album keeps short videos itself. A longer video lives on YouTube, and the album shows it from there:")
         Text("1. Tap the button below and choose YouTube.")
         Text("2. Set who can see it to Unlisted. Then only people with the link, which is to say the album, can watch it.")
         Text("3. Upload it. When YouTube has finished, open the video there, tap Share, then Copy link.")
@@ -819,10 +1173,10 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
             },
         ) { Text("Paste the copied link") }
         Text(
-            item.tripTitle?.let { "It will go on the trip $it." } ?: "The album will file it by the day it was filmed.",
+            item.tripTitle?.let { "It will go on the trip $it." } ?: "The album will put it on the day it was filmed.",
             style = MaterialTheme.typography.bodySmall,
         )
-        problem?.let { Text(it, color = Rust) }
+        problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
         if (busy) {
             Progress("Adding it to the album…")
         } else {
@@ -841,7 +1195,7 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            problem = if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
+                            problem = reachProblem(e)
                             busy = false
                         }
                     }
@@ -856,13 +1210,16 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
 @Composable
 private fun ShowsScreen(api: AlbumApi, onBack: () -> Unit, onChoose: (Show) -> Unit) {
     var problem by remember { mutableStateOf<String?>(null) }
-    val shows by produceState<List<Show>?>(initialValue = null, api) {
+    var asked by remember { mutableIntStateOf(0) }
+    val shows by produceState<List<Show>?>(initialValue = null, api, asked) {
+        value = null
+        problem = null
         value = try {
             withContext(Dispatchers.IO) { api.shows("trip") + api.shows("collection") }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
+            problem = reachProblem(e)
             emptyList()
         }
     }
@@ -873,7 +1230,7 @@ private fun ShowsScreen(api: AlbumApi, onBack: () -> Unit, onChoose: (Show) -> U
                 OutlinedButton(onClick = onBack) { Text("‹ Back") }
                 Heading("Slideshow on a TV")
                 Text("Choose what to show. The TV shows the pictures; this phone is the remote control.")
-                problem?.let { Text(it, color = Rust) }
+                problem?.let { TryAgain(it) { asked++ } }
                 Button(modifier = Modifier.fillMaxWidth(), onClick = { onChoose(Show(Helpers.ALL, "", "Search the whole album", "", 0)) }) {
                     Text("Search the whole album")
                 }
@@ -915,6 +1272,7 @@ private sealed interface GridLine {
  * the show narrowed as on the website, and Next and Previous then move through what is left. The television
  * fetches each picture itself, from an address the album signed for it; the phone only says which.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -939,6 +1297,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     var narrowing by remember { mutableStateOf(show.kind == Helpers.ALL) }
     var loaded by remember { mutableStateOf<SlideShow?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var asked by remember { mutableIntStateOf(0) }
     // Music under the photos, where this build casts to the album's own page (see `Caster.OWN_PAGE`).
     var choosingMusic by remember { mutableStateOf(false) }
     val songs by ShowPlayer.songs.collectAsState()
@@ -956,7 +1315,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     }
 
     val kind = if (everywhere) Helpers.ALL else show.kind
-    LaunchedEffect(show, kind, filter, clips) {
+    LaunchedEffect(show, kind, filter, clips, asked) {
         loading = true
         problem = null
         try {
@@ -969,7 +1328,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
+            problem = reachProblem(e)
         }
         loading = false
     }
@@ -992,7 +1351,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
     val place = shown.indexOfFirst { it.id == slide?.id }
     val grid = rememberLazyGridState()
 
-    // Next, Back and playing by itself move through what is listed here; the player puts each photo on the television.
+    // Next, Previous and playing by itself move through what is listed here; the player puts each photo on the television.
     LaunchedEffect(shown) { ShowPlayer.list(shown) }
     // The grid follows the television: when the photo on it is off the screen, the grid is brought to it.
     LaunchedEffect(slide?.id, lines) {
@@ -1033,7 +1392,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             OutlinedButton(onClick = onBack) { Text("‹ Back") }
             Text(show.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
-        problem?.let { Text(it, color = Rust) }
+        problem?.let { TryAgain(it) { asked++ } }
         if (!caster.available) {
             Text("This phone cannot cast: it needs Google Play services, which it does not have or which are out of date.", color = Rust)
         } else if (connected == null) {
@@ -1066,7 +1425,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(96.dp).background(Color(0xFFE6E9EE))) {
                     // A photo another phone put up, from a slideshow this one has not opened, may come without its small picture.
-                    if (slide.thumb.isNotEmpty()) AlbumPicture(api, slide.thumb, Modifier.fillMaxSize())
+                    if (slide.thumb.isNotEmpty()) AlbumPicture(api, slide.thumb, Modifier.fillMaxSize(), description = "The photo on the TV")
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -1088,13 +1447,13 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
         // chosen yet they move the outline, and the television picks up from there.
         if (shown.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(modifier = Modifier.weight(1f).height(56.dp), onClick = { ShowPlayer.step(-1) }) { Text("‹ Back") }
+                OutlinedButton(modifier = Modifier.weight(1f).height(56.dp), onClick = { ShowPlayer.step(-1) }) { Text("‹ Previous") }
                 Button(modifier = Modifier.weight(1.3f).height(56.dp), onClick = { ShowPlayer.setPlaying(!(playing || elsewhere)) }) { Text(if (playing || elsewhere) "❚❚ Pause" else "▶ Play") }
                 OutlinedButton(modifier = Modifier.weight(1f).height(56.dp), onClick = { ShowPlayer.step(1) }) { Text("Next ›") }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (elsewhere && !playing) "Another phone is playing this slideshow. Pause stops it; Back and Next still work."
+                    if (elsewhere && !playing) "Another phone is playing this slideshow. Pause stops it; Previous and Next still work."
                     else if (playing && connected == null) "Will play once a TV is chosen: a new photo every $seconds seconds."
                     else if (playing) "Playing by itself: a new photo every $seconds seconds. It keeps going with the app closed." else "Play moves on by itself every $seconds seconds.",
                     style = MaterialTheme.typography.bodySmall,
@@ -1102,22 +1461,23 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                 )
                 OutlinedButton(onClick = { ShowPlayer.setSeconds(Helpers.nextPace(seconds)) }) { Text("Change speed") }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // The whole row is the switch, here and below, so TalkBack reads what it is for with "on" or "off".
+            Row(Modifier.fillMaxWidth().toggleable(value = shuffle, role = Role.Switch, onValueChange = { ShowPlayer.setShuffle(it) }), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (shuffle) "Shuffle is on: Next and Play pick photos in a mixed-up order." else "Shuffle: mix up the order.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f),
                 )
-                Switch(checked = shuffle, onCheckedChange = { ShowPlayer.setShuffle(it) })
+                Switch(checked = shuffle, onCheckedChange = null)
             }
             if (Caster.OWN_PAGE) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().toggleable(value = clips, role = Role.Switch, onValueChange = { clips = it }), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (clips) "Videos are included: each plays through, then the slideshow moves on." else "Videos: play the family's clips among the photos.",
+                        if (clips) "Videos are included: each plays through, then the slideshow moves on." else "Videos: play the family's videos among the photos.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(checked = clips, onCheckedChange = { clips = it })
+                    Switch(checked = clips, onCheckedChange = null)
                 }
             }
         }
@@ -1140,7 +1500,13 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             }
             if (days.size > 1) {
                 // Tap a day to see only that day; tap more to add them. Next and Previous then stay inside them.
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // They wrap onto more lines, so that no day is hidden off the side; a long trip's days scroll up and
+                // down within a few lines, leaving room for the photos below.
+                FlowRow(
+                    Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     DayChip("All days", picked.isEmpty()) { picked = emptySet() }
                     for (day in days) {
                         DayChip("${day.label} (${day.slides.size})", day.key in picked) {
@@ -1185,9 +1551,12 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                                     .aspectRatio(1f)
                                     .background(Color(0xFFE6E9EE))
                                     .then(if (onTv) Modifier.border(4.dp, Rust) else Modifier)
-                                    .clickable { ShowPlayer.show(line.slide) },
+                                    .clickable(onClickLabel = "Show it on the TV", role = Role.Button) { ShowPlayer.show(line.slide) },
                             ) {
-                                AlbumPicture(api, line.slide.thumb, Modifier.fillMaxSize(), ContentScale.Crop)
+                                AlbumPicture(
+                                    api, line.slide.thumb, Modifier.fillMaxSize(), ContentScale.Crop,
+                                    description = listOfNotNull(if (line.slide.video != null) "Video" else "Photo", line.slide.title ?: line.slide.caption, line.slide.day).joinToString(", "),
+                                )
                                 if (onTv) {
                                     Text(
                                         if (connected != null) "On TV" else "First",
@@ -1250,7 +1619,7 @@ private fun NarrowScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         if (canStayHere) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().toggleable(value = all, role = Role.Switch, onValueChange = { all = it }), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Search every trip and collection", fontWeight = FontWeight.Bold)
                     Text(
@@ -1259,7 +1628,7 @@ private fun NarrowScreen(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Switch(checked = all, onCheckedChange = { all = it })
+                Switch(checked = all, onCheckedChange = null)
             }
         }
         Button(modifier = Modifier.fillMaxWidth(), onClick = { onApply(draft.copy(words = draft.words.trim()), all) }) { Text("Show these photos") }
@@ -1294,7 +1663,7 @@ private fun NarrowScreen(
             }
         }
         if (choices.members.size > 1) {
-            Text("Uploaded by", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            Text("Added by", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             TripLine("Anyone", "", draft.uploaderId == null) { draft = draft.copy(uploaderId = null) }
             for (member in choices.members) {
                 TripLine(member.label, "", draft.uploaderId == member.id) { draft = draft.copy(uploaderId = member.id) }
@@ -1314,7 +1683,9 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
     var problem by remember { mutableStateOf<String?>(null) }
     var chosen by remember { mutableStateOf(playing.map { it.id }.toSet()) }
     var mix by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    var asked by remember { mutableIntStateOf(0) }
+    LaunchedEffect(asked) {
+        problem = null
         try {
             val got = withContext(Dispatchers.IO) { api.songs() }
             songs = got
@@ -1323,7 +1694,7 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            problem = if (e is AlbumException) e.message else "Could not reach the album: ${e.message ?: e.javaClass.simpleName}"
+            problem = reachProblem(e)
         }
     }
     Column(
@@ -1333,7 +1704,7 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
         OutlinedButton(onClick = onClose) { Text("‹ Back") }
         Heading("Music for the slideshow")
         Text("The TV plays these under the photos, one after another, and starts again at the end. Add songs on the album's website, under Music.", style = MaterialTheme.typography.bodySmall)
-        problem?.let { Text(it, color = Rust) }
+        problem?.let { TryAgain(it) { asked++ } }
         val all = songs
         when {
             all == null && problem == null -> Progress("Fetching the songs…")
@@ -1347,9 +1718,9 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
                 if (playing.isNotEmpty()) {
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onPlay(emptyList()) }) { Text("Stop the music") }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().toggleable(value = mix, role = Role.Switch, onValueChange = { mix = it }), verticalAlignment = Alignment.CenterVertically) {
                     Text("Mix up the order", modifier = Modifier.weight(1f))
-                    Switch(checked = mix, onCheckedChange = { mix = it })
+                    Switch(checked = mix, onCheckedChange = null)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { chosen = all.map { it.id }.toSet() }) { Text("Tick all") }
@@ -1365,27 +1736,46 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
     }
 }
 
-/** The album's small pictures already fetched, so scrolling back up a grid does not fetch them again. */
+/**
+ * The album's small pictures already fetched and drawn, so scrolling back up a grid does not draw them again. The
+ * bigger copies (one photo looked at on its own) have a budget of their own, so that looking at a few photos does not
+ * push a whole grid of small ones out. Between visits, what was fetched is kept by AlbumApi in the app's cache.
+ */
 private val pictures = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
 }
 
-/** One of the album's own pictures, fetched as this member. */
+private val largePictures = object : android.util.LruCache<String, Bitmap>(48 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+}
+
+/** Which of the two a picture is kept in: the album's small copies are the ones its addresses call "thumb". */
+private fun keptIn(path: String): android.util.LruCache<String, Bitmap> = if (path.contains("/thumb")) pictures else largePictures
+
+/**
+ * One of the album's own pictures, fetched as this member. `description` is what TalkBack says for it ("Photo, Aug 12,
+ * low tide"); left out, the picture is passed over, which is right only where words beside it say the same.
+ */
 @Composable
-internal fun AlbumPicture(api: AlbumApi, path: String, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Fit) {
-    val bitmap by produceState<Bitmap?>(initialValue = pictures.get(path), path) {
-        value = pictures.get(path) ?: withContext(Dispatchers.IO) {
+internal fun AlbumPicture(api: AlbumApi, path: String, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Fit, description: String? = null) {
+    val kept = keptIn(path)
+    val bitmap by produceState<Bitmap?>(initialValue = kept.get(path), path) {
+        value = kept.get(path) ?: withContext(Dispatchers.IO) {
             try {
                 val bytes = api.bytes(path)
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { pictures.put(path, it) }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { kept.put(path, it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 null
+            } catch (e: OutOfMemoryError) {
+                // A picture too big to draw just now is left blank; the grid and the app carry on.
+                kept.evictAll()
+                null
             }
         }
     }
-    bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = scale, modifier = modifier) }
+    bitmap?.let { Image(it.asImageBitmap(), contentDescription = description, contentScale = scale, modifier = modifier) }
 }
 
 private fun loadThumbnail(context: Context, uri: Uri): Bitmap? = try {
@@ -1490,19 +1880,19 @@ private fun ItemScreen(api: AlbumApi, baseUrl: String, member: Member?, at: Scre
                                         )
                                     }
                                     Sending.Processing(result)
-                                } catch (e: AlbumException) {
-                                    Sending.Failed(e.message ?: "The album refused it.")
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
-                                    Sending.Failed("Sending failed: ${e.message ?: e.javaClass.simpleName}")
+                                    Sending.Failed(reachProblem(e))
                                 }
                             }
                         },
-                    ) { Text("Send to the album") }
+                    ) { Text("Add to the album") }
                 }
             }
-            Sending.Uploading -> Progress("Sending…")
+            Sending.Uploading -> Progress("Adding…")
             is Sending.Processing -> {
-                Progress("Sent. The album is reading it…")
+                Progress("Added. The album is reading it…")
                 LaunchedEffect(state.result.photoId) {
                     // The album reads the location while it processes, so the answer is only real once that is done.
                     var last: PhotoStatus? = null
@@ -1512,8 +1902,10 @@ private fun ItemScreen(api: AlbumApi, baseUrl: String, member: Member?, at: Scre
                         try {
                             last = withContext(Dispatchers.IO) { api.status(state.result.photoId) }
                             problem = null
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
-                            problem = e.message
+                            problem = reachProblem(e)
                         }
                         if (last?.status == "READY" || last?.status == "FAILED") break
                         delay(2000)
@@ -1522,14 +1914,13 @@ private fun ItemScreen(api: AlbumApi, baseUrl: String, member: Member?, at: Scre
                     sending = if (settled != null && (settled.status == "READY" || settled.status == "FAILED")) {
                         Sending.Done(state.result, settled)
                     } else {
-                        Sending.Failed("It was sent, but the album had not finished reading it after three minutes. ${problem ?: ""}".trim())
+                        Sending.Failed("It was added, but the album had not finished reading it after three minutes. ${problem ?: ""}".trim())
                     }
                 }
             }
             is Sending.Done -> ResultCard(baseUrl, found, state)
             is Sending.Failed -> {
-                Text(state.message, color = Rust)
-                OutlinedButton(onClick = { sending = Sending.NotYet }) { Text("Try again") }
+                TryAgain(state.message) { sending = Sending.NotYet }
             }
         }
         Spacer(Modifier.height(24.dp))

@@ -2,6 +2,7 @@ package com.cieply.album
 
 import android.content.Context
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.work.BackoffPolicy
@@ -41,8 +42,19 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
 
         while (!isStopped) {
-            val item = queue.claimNext()
+            // What was found by "Add new photos by themselves" waits for Wi-Fi, unless the member has said mobile data
+            // may be used for it. Looked at before each file: the phone may leave the Wi-Fi part way through.
+            val everything = AutoUpload.mobileData(applicationContext) || !metered(applicationContext)
+            val item = queue.claimNext(includeAuto = everything)
             if (item == null) {
+                val held = if (everything) 0 else queue.noteHeld("Waiting for Wi-Fi. It will be added by itself then.")
+                if (held > 0) {
+                    // They go when the phone is next on Wi-Fi, without the app being opened.
+                    waitForWifi(applicationContext)
+                    // What this run could not add is still said, beside what is waiting.
+                    Notifier.waiting(applicationContext, held, true, count(queue, ItemState.FAILED) + count(queue, ItemState.TOO_BIG))
+                    return@withContext Result.success()
+                }
                 val inAlbum = count(queue, ItemState.SENT) + count(queue, ItemState.ALREADY)
                 val failed = count(queue, ItemState.FAILED)
                 val tooBig = count(queue, ItemState.TOO_BIG)
@@ -53,20 +65,32 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             worked = true
             Notifier.sending(applicationContext, count(queue, ItemState.WAITING) + 1)
             try {
-                if (limits == null) limits = api.me().limits
+                if (limits == null) {
+                    limits = api.me().limits
+                    // The album answered this phone, so any earlier "Sign in again" is out of date.
+                    Notifier.signedIn(applicationContext)
+                }
                 val outcome = send(api, item, limits!!)
                 queue.finish(item.id, outcome.state, outcome.message, outcome.photoId)
             } catch (e: AlbumException) {
                 when {
-                    // The sign-in is no longer good. Everything waits for the member to sign in again.
+                    // The sign-in is no longer good. Everything stays on the queue, and the member is asked to sign in
+                    // again: once they have, the app starts the queue off again.
                     e.status == 401 -> {
                         queue.releaseSending()
                         Notifier.clear(applicationContext)
+                        Notifier.signInAgain(applicationContext, count(queue, ItemState.WAITING))
                         return@withContext Result.failure()
                     }
                     // The album looked at this file and said no; its reason is the member's to read.
                     e.status in 400..499 -> queue.finish(item.id, ItemState.FAILED, e.message)
-                    else -> return@withContext later()
+                    // The album is in trouble (or its answer could not be read). Mostly that passes, and the file
+                    // waits. But if the album answers everything else and still not this file, time after time, the
+                    // file is set aside so that the ones behind it can go.
+                    else -> {
+                        if (isStopped || !reachable(api) || queue.stumbled(item.id) < TRIES) return@withContext later()
+                        queue.finish(item.id, ItemState.FAILED, "Not added: the album could not take this file after $TRIES tries. You can try it again.")
+                    }
                 }
             } catch (e: TooBig) {
                 queue.finish(item.id, ItemState.TOO_BIG, e.message)
@@ -74,11 +98,16 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 queue.finish(item.id, ItemState.FAILED, e.message)
             } catch (e: IOException) {
                 // No signal, or it dropped part way. Nothing is wrong with the file: it waits.
-                return@withContext later()
+                if (isStopped || !reachable(api)) return@withContext later()
+                // But one that breaks off time after time while the album can be reached is set aside in the
+                // end, so the files behind it can go. A long video on a weak signal can break off several times and be
+                // nothing but unlucky, so it gets a good many tries and is not called damaged.
+                if (queue.stumbled(item.id) < TRIES) return@withContext later()
+                queue.finish(item.id, ItemState.FAILED, "Not added: sending this file broke off $TRIES times, though the album could be reached. You can try it again, best on Wi-Fi.")
             } catch (e: SecurityException) {
-                queue.finish(item.id, ItemState.FAILED, "Android no longer lets the app read this file. Allow access to photos and send it again.")
+                queue.finish(item.id, ItemState.FAILED, "Android no longer lets the app read this file. Allow access to photos and add it again.")
             } catch (e: Exception) {
-                queue.finish(item.id, ItemState.FAILED, "Could not send this file: ${e.message ?: e.javaClass.simpleName}")
+                queue.finish(item.id, ItemState.FAILED, "Something went wrong on the phone while adding this file. Please try it again.")
             }
         }
         // Stopped by Android (time is up, or the connection went). What is left waits for the next run.
@@ -86,6 +115,17 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     }
 
     private fun count(queue: UploadQueue, state: ItemState): Int = queue.state.value.items.count { it.state == state }
+
+    /** Whether the album answers at all just now: tells a file's own trouble from having no signal. */
+    private fun reachable(api: AlbumApi): Boolean = try {
+        api.me()
+        true
+    } catch (e: AlbumException) {
+        // It answered, if only to say no. An album that is unwell for everything (a 5xx) does not count as answering.
+        e.status in 1..499
+    } catch (e: IOException) {
+        false
+    }
 
     /** A video the album takes the kind of, only too big or too long: the member is shown the way round by YouTube. */
     private class TooBig(message: String) : Exception(message)
@@ -99,7 +139,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val context = applicationContext
         val uri = Uri.parse(item.uri)
         if (!Media.mediaLocationGranted(context)) {
-            throw Refused("Not sent: Android is not letting the app read the location inside photos, so the album would get it without its place. Allow it in the app's permissions, then send again.")
+            throw Refused("Not added: Android is not letting the app read the location inside photos, so the album would get it without its place. Allow it in the app's permissions, then add it again.")
         }
         // The file as it is on disk. Without this Android hands over a copy with the location blanked out.
         val original = MediaStore.setRequireOriginal(uri)
@@ -108,7 +148,22 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         } catch (e: java.io.FileNotFoundException) {
             throw Refused("The phone could not open this file. It may have been deleted.")
         } catch (e: UnsupportedOperationException) {
-            throw Refused("Not sent: Android would not hand over the original, so its location would be lost.")
+            throw Refused("Not added: Android would not hand over the original, so its location would be lost.")
+        }
+
+        // The file as it is now, not as it was when it was queued: one edited since is another size, and the album is
+        // told the size before the file is sent.
+        var bytes = item.bytes
+        var lastModifiedMs = item.lastModifiedMs
+        try {
+            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    if (!cursor.isNull(0)) cursor.getLong(0).takeIf { it > 0 }?.let { bytes = it }
+                    if (!cursor.isNull(1)) cursor.getLong(1).takeIf { it > 0 }?.let { lastModifiedMs = it * 1000 }
+                }
+            }
+        } catch (e: RuntimeException) {
+            // Not a file the library can describe (one from the file chooser, say): what was noted when it was queued stands.
         }
 
         val mime = context.contentResolver.getType(uri)
@@ -126,12 +181,14 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 // A length the phone cannot read is left for the album to judge.
             }
         }
-        Helpers.refusal(mime, item.bytes, durationMs, limits)?.let {
-            if (Helpers.needsYouTube(mime, item.bytes, durationMs, limits)) throw TooBig(it) else throw Refused(it)
+        Helpers.refusal(mime, bytes, durationMs, limits)?.let {
+            if (Helpers.needsYouTube(mime, bytes, durationMs, limits)) throw TooBig(it) else throw Refused(it)
         }
 
         // Ask before sending: a photo the album has need not cross the mobile network again to be recognised.
         val digest = MessageDigest.getInstance("SHA-256")
+        // Counted as it is read: this is the size the file really is, whatever the library last heard.
+        var counted = 0L
         Media.open(context, original).use { input ->
             val buffer = ByteArray(1 shl 16)
             while (true) {
@@ -139,6 +196,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 val read = input.read(buffer)
                 if (read < 0) break
                 digest.update(buffer, 0, read)
+                counted += read
             }
         }
         val have = api.have(Helpers.hex(digest.digest()))
@@ -162,8 +220,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             open = { Media.open(context, original) },
             fileName = item.name,
             mime = mime ?: "application/octet-stream",
-            bytes = item.bytes,
-            lastModifiedMs = item.lastModifiedMs,
+            bytes = counted,
+            lastModifiedMs = lastModifiedMs,
             attempt = item.attempts,
             tripId = item.tripId,
             outingId = item.outingId,
@@ -173,7 +231,30 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     }
 
     companion object {
+        /** How many times sending one file may break off, with the album in reach, before it is set aside. */
+        private const val TRIES = 6
         private const val NAME = "uploads"
+        private const val WIFI = "uploads-wifi"
+
+        /** Whether the connection in use is one that may cost by the amount sent (mobile data, mostly). */
+        private fun metered(context: Context): Boolean = try {
+            context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
+        } catch (e: RuntimeException) {
+            true
+        }
+
+        /**
+         * Asks Android to start the queue again once the phone is on Wi-Fi, for what is waiting for that. The short
+         * wait first keeps it from going round and round should Android and the sender ever disagree about what
+         * Wi-Fi is.
+         */
+        private fun waitForWifi(context: Context) {
+            val request = OneTimeWorkRequestBuilder<WifiKick>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+                .setInitialDelay(2, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(WIFI, ExistingWorkPolicy.REPLACE, request)
+        }
 
         /**
          * Says there is something to send. Appended rather than kept: a run that is just finishing may already have
@@ -198,7 +279,19 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
         fun cancel(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork(NAME)
+            WorkManager.getInstance(context).cancelUniqueWork(WIFI)
             Notifier.clear(context)
         }
+    }
+}
+
+/**
+ * Run by Android when the phone is on Wi-Fi, for the photos found by "Add new photos by themselves" that were waiting
+ * for it: it only starts the queue off again, so there is still one sender working through the queue at a time.
+ */
+class WifiKick(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        UploadWorker.kick(applicationContext)
+        return Result.success()
     }
 }

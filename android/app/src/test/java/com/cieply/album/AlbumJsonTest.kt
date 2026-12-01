@@ -64,6 +64,12 @@ class AlbumJsonTest {
     }
 
     @Test
+    fun `a trip says whether this member may add a route to it, and may when the album does not say`() {
+        val body = """{"trips":[{"id":"t1","title":"Acadia","startDate":"2024-08-10","endDate":"2024-08-16","canAddRoute":false},{"id":"t2","title":"The shore","startDate":"2025-07-01","endDate":"2025-07-04","canAddRoute":true},{"id":"t3","title":"Older album","startDate":"2025-07-01","endDate":"2025-07-04"}]}"""
+        assertEquals(listOf(false, true, true), AlbumJson.trips(body).map { it.canAddRoute })
+    }
+
+    @Test
     fun `a YouTube link is sent with its day and its trip, and the answer read`() {
         val sent = org.json.JSONObject(AlbumJson.videoRequest("  https://youtu.be/dQw4w9WgXcQ ", "2025-08-12", "t1"))
         assertEquals("https://youtu.be/dQw4w9WgXcQ", sent.getString("url"))
@@ -76,7 +82,7 @@ class AlbumJsonTest {
     @Test
     fun `the album's trips and collections are read as things to show, a page at a time`() {
         val trips = AlbumJson.shows("""{"trips":[{"id":"t1","slug":"coast","title":"Coast","startDate":"2025-08-10","endDate":"2025-08-16","items":42}],"total":101,"next":100}""", "trip")
-        assertEquals(ShowPage(listOf(Show("trip", "coast", "Coast", "10 to 16 August 2025", 42, id = "t1", startDate = "2025-08-10", endDate = "2025-08-16")), 100), trips)
+        assertEquals(ShowPage(listOf(Show("trip", "coast", "Coast", "Aug 10 to 16, 2025", 42, id = "t1", startDate = "2025-08-10", endDate = "2025-08-16")), 100), trips)
         val collections = AlbumJson.shows("""{"collections":[{"id":"c1","slug":"best","title":"Best","items":1}],"total":1,"next":null}""", "collection")
         assertEquals(ShowPage(listOf(Show("collection", "best", "Best", "", 1, id = "c1")), null), collections)
     }
@@ -174,7 +180,7 @@ class AlbumJsonTest {
             """{"items":[{"id":"p1","kind":"PHOTO","day":"2025-08-11","thumb":"/t1","medium":"/m1","caption":"Low tide","place":"Coast","page":"/photos/p1","mine":true},
                {"id":"p2","kind":"VIDEO","day":null,"thumb":"/t2","medium":"/m2","title":"Clip","page":"/photos/p2"}],"next":"abc"}""",
         )
-        assertEquals(AlbumItem("p1", "/t1", "2025-08-11", false, true, "/m1", null, "Low tide", "Coast", "/photos/p1"), page.items[0])
+        assertEquals(AlbumItem("p1", "/t1", "2025-08-11", false, true, "/m1", null, "Low tide", "Coast", "/photos/p1", send = "/m1"), page.items[0])
         assertEquals(AlbumItem("p2", "/t2", null, true, false, "/m2", "Clip", null, null, "/photos/p2"), page.items[1])
         assertEquals("abc", page.next)
         assertEquals("100", AlbumJson.items("""{"items":[],"next":100}""").next)
@@ -189,5 +195,14 @@ class AlbumJsonTest {
         assertEquals("A week", page.shows[0].description)
         assertEquals("2025-08-10", page.shows[0].startDate)
         assertNull(page.shows[1].cover)
+    }
+
+    @Test
+    fun `a trip's time zone is read where the album gives one`() {
+        val body = """{"trips":[{"id":"t2","title":"The shore","startDate":"2025-07-01","endDate":"2025-07-04","timezone":"America/New_York"},{"id":"t1","title":"Acadia","startDate":"2024-08-10","endDate":"2024-08-16","timezone":null},{"id":"t0","title":"Older","startDate":"","endDate":""}]}"""
+        assertEquals(listOf("America/New_York", "", ""), AlbumJson.trips(body).map { it.timezone })
+        assertEquals("Europe/Lisbon", AlbumJson.trip("""{"trip":{"id":"t3","title":"Porto","startDate":"2026-05-01","endDate":"2026-05-05","timezone":"Europe/Lisbon"}}""").timezone)
+        val shows = AlbumJson.shows("""{"trips":[{"id":"t1","slug":"coast","title":"Coast","startDate":"2025-08-10","endDate":"2025-08-16","timezone":"America/Halifax","items":1}],"next":null}""", "trip").shows
+        assertEquals("America/Halifax", shows[0].timezone)
     }
 }

@@ -22,9 +22,11 @@ const OWNS_ARROWS = "input, textarea, select, [contenteditable]:not([contentedit
 /** What a key pressed while the lightbox is open should do to it, if anything. */
 export function lightboxKeyAction(e: { key: string; defaultPrevented: boolean; target: EventTarget | null }): "close" | "prev" | "next" | null {
   if (e.defaultPrevented) return null;
-  if (e.key === "Escape") return "close";
+  const el = e.target as { isContentEditable?: boolean; closest?: (selector: string) => unknown; tagName?: string; value?: unknown } | null;
+  // Escape closes the viewer, except from a box somebody has written in: closing would throw a half-written
+  // comment away with no way back. Emptying the box, or moving out of it, lets Escape close as usual.
+  if (e.key === "Escape") return el?.tagName === "TEXTAREA" && typeof el.value === "string" && el.value.trim() !== "" ? null : "close";
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return null;
-  const el = e.target as { isContentEditable?: boolean; closest?: (selector: string) => unknown } | null;
   if (el?.isContentEditable || (typeof el?.closest === "function" && el.closest(OWNS_ARROWS))) return null;
   return e.key === "ArrowLeft" ? "prev" : "next";
 }

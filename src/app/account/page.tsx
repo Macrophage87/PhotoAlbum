@@ -2,7 +2,8 @@ import { getViewer, requireUser } from "@/lib/auth/viewer";
 import { AppShell, Container } from "@/components/layout/AppShell";
 import { Button, Card, ConfirmSubmitButton, Input, Label } from "@/components/ui";
 import { db } from "@/lib/db";
-import { disconnectPhone, updateMyName } from "./actions";
+import { listPhones } from "@/lib/auth/phones";
+import { changeWeeklyDigest, disconnectPhone, updateMyName } from "./actions";
 import { LargeTextToggle } from "@/components/layout/LargeTextToggle";
 
 export const metadata = { title: "Your account" };
@@ -11,7 +12,8 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
   const me = await requireUser("/account");
   const viewer = await getViewer();
   const sp = await searchParams;
-  const phones = await db.deviceToken.findMany({ where: { userId: me.id }, orderBy: { createdAt: "desc" }, select: { id: true, name: true, createdAt: true, lastUsedAt: true } });
+  const digest = Boolean((await db.user.findUnique({ where: { id: me.id }, select: { weeklyDigest: true } }))?.weeklyDigest);
+  const phones = await listPhones(db, me.id);
   const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
   return (
     <AppShell viewer={viewer}>
@@ -37,6 +39,17 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
             <p className="text-sm text-muted mt-1">Bigger text and darker grey words on every page, on every computer and phone you sign in on. The same switch is at the foot of every page.</p>
           </div>
           <LargeTextToggle on={Boolean(viewer.user?.largeText)} />
+        </Card>
+        <Card className="p-5 space-y-3">
+          <div>
+            <h2 className="font-display text-xl font-semibold">A weekly email of what&rsquo;s new</h2>
+            <p className="text-sm text-muted mt-1">Once a week, a short email to {me.email} with what the family added: new trips, collections and photos, a few pictures, and a link to the album. Nothing is sent in a week with nothing new.</p>
+            <p className="text-sm mt-2" role="status">{digest ? "On: you get the weekly email." : "Off: you do not get the weekly email."}</p>
+          </div>
+          <form action={changeWeeklyDigest}>
+            <input type="hidden" name="on" value={digest ? "0" : "1"} />
+            <Button type="submit" size="sm" variant={digest ? "secondary" : undefined}>{digest ? "Stop the weekly email" : "Send me the weekly email"}</Button>
+          </form>
         </Card>
         <Card className="p-5 space-y-3">
           <div>

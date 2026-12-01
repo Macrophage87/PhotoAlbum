@@ -62,8 +62,25 @@ class TokenStore(context: Context) {
         prefs.edit().remove(KEY_PENDING_URL).remove(KEY_PENDING_VERIFIER).apply()
     }
 
+    /** Forgets the sign-in. Who it was is kept (see [member]) until [forgetMember]. */
     fun clear() {
         prefs.edit().remove(KEY_URL).remove(KEY_TOKEN).apply()
+    }
+
+    /**
+     * Who last signed in on this phone, and to which album: kept so that the same member signing in again (after the
+     * album signed this phone out, say) finds what was waiting to be added still waiting. It is not a sign-in.
+     */
+    fun member(): String? = prefs.getString(KEY_MEMBER, null)
+
+    fun saveMember(baseUrl: String, email: String) {
+        val who = memberKey(baseUrl, email)
+        if (who != member()) prefs.edit().putString(KEY_MEMBER, who).apply()
+    }
+
+    /** Signing out of this phone on purpose: the next sign-in starts with nothing of this member's. */
+    fun forgetMember() {
+        prefs.edit().remove(KEY_MEMBER).apply()
     }
 
     private fun key(): SecretKey {
@@ -79,13 +96,17 @@ class TokenStore(context: Context) {
         return generator.generateKey()
     }
 
-    private companion object {
-        const val KEYSTORE = "AndroidKeyStore"
-        const val ALIAS = "album-token"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val KEY_URL = "baseUrl"
-        const val KEY_TOKEN = "token"
-        const val KEY_PENDING_URL = "pendingBaseUrl"
-        const val KEY_PENDING_VERIFIER = "pendingVerifier"
+    companion object {
+        /** One member of one album, as [member] keeps it. */
+        fun memberKey(baseUrl: String, email: String): String = "$baseUrl|${email.trim().lowercase(java.util.Locale.US)}"
+
+        private const val KEY_MEMBER = "member"
+        private const val KEYSTORE = "AndroidKeyStore"
+        private const val ALIAS = "album-token"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val KEY_URL = "baseUrl"
+        private const val KEY_TOKEN = "token"
+        private const val KEY_PENDING_URL = "pendingBaseUrl"
+        private const val KEY_PENDING_VERIFIER = "pendingVerifier"
     }
 }

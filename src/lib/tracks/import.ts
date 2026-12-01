@@ -112,13 +112,13 @@ export async function importTrackFile(args: ImportArgs, signal?: AbortSignal): P
   }
   let parsedTracks: ParsedTrack[];
   if (kind === "gpx") {
-    parsedTracks = parseGpx(await readFile(filePath, "utf8"));
+    parsedTracks = parseGpx(decodeXml(await readFile(filePath)));
   } else {
     parsedTracks = await parseFit(await readFile(filePath));
   }
   summary.pointsRead = parsedTracks.reduce((n, t) => n + t.points.length, 0);
   if (!parsedTracks.length) {
-    summary.skipped.push("No track points with coordinates and timestamps were found.");
+    summary.skipped.push("No route points with a place and a time were found.");
     return summary;
   }
   for (const parsed of parsedTracks) {
@@ -132,7 +132,7 @@ export async function importTrackFile(args: ImportArgs, signal?: AbortSignal): P
         select: { id: true },
       });
       if (copy) {
-        summary.skipped.push(`${parsed.name}: already on this trip (the same track was imported before), so it was not added again`);
+        summary.skipped.push(`${parsed.name}: already on this trip (the same route was imported before), so it was not added again`);
         continue;
       }
     }
@@ -141,4 +141,23 @@ export async function importTrackFile(args: ImportArgs, signal?: AbortSignal): P
     else summary.skipped.push(`${parsed.name}: fewer than two usable points`);
   }
   return summary;
+}
+
+/**
+ * A GPX file's text. Most are UTF-8, but older programs write ISO-8859-1 or Windows-1252 and some Windows ones UTF-16,
+ * and the place names in them should come through as they were written. The file's own word for it is believed.
+ */
+export function decodeXml(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  const declared = /^\s*<\?xml[^>]*encoding\s*=\s*["']([\w.-]+)["']/i.exec(bytes.subarray(0, 200).toString("latin1"))?.[1]?.toLowerCase();
+  // A file that says UTF-16 but has no byte-order mark is nearly always UTF-8 really, so that word is not believed.
+  if (declared && !/^(utf-?8|utf-?16.*|ucs-?2|unicode)$/.test(declared)) {
+    try {
+      return new TextDecoder(declared).decode(bytes);
+    } catch {
+      // A name this server does not know: read as UTF-8, as before.
+    }
+  }
+  return new TextDecoder("utf-8").decode(bytes);
 }

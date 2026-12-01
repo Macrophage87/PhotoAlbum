@@ -138,6 +138,8 @@ export async function searchMedia(viewer: Viewer, params: SearchParams, limit = 
     LEFT JOIN "User" u ON u.id = p."uploaderId",
     LATERAL (SELECT websearch_to_tsquery('english', ${q}) || websearch_to_tsquery('simple', ${q}) AS query) qq
     WHERE p.status = 'READY' AND ${match} AND ${visibilitySql(viewer)} AND ${where}
+      -- A trip that is being deleted is gone from every page already; its photos are found again once they are off it.
+      AND (p."tripId" IS NULL OR t."deletingAt" IS NULL)
     ORDER BY rank DESC, p."takenAt" DESC NULLS LAST
     LIMIT ${limit * 2}
   `;

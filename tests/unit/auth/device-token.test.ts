@@ -133,8 +133,8 @@ describe("a phone's token", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       trips: [
-        { id: recent.id, slug: "shore", title: "SHORE", startDate: "2025-07-01", endDate: "2025-07-04" },
-        { id: old.id, slug: "acadia", title: "ACADIA", startDate: "2024-08-10", endDate: "2024-08-16" },
+        { id: recent.id, slug: "shore", title: "SHORE", startDate: "2025-07-01", endDate: "2025-07-04", timezone: "UTC", canAddRoute: true },
+        { id: old.id, slug: "acadia", title: "ACADIA", startDate: "2024-08-10", endDate: "2024-08-16", timezone: "UTC", canAddRoute: true },
       ],
     });
   });
