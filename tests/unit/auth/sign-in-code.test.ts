@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { MAX_OUTSTANDING_LINKS, requestMagicLink, verifyMagicLink } from "@/lib/auth/magic-link";
-import { MAX_CODE_ATTEMPTS, MAX_DAILY_CODE_FAILURES, formatSignInCode, generateSignInCode, normalizeSignInCode } from "@/lib/auth/sign-in-code";
+import { MAX_CODE_ATTEMPTS, MAX_DAILY_CODE_FAILURES, formatSignInCode, generateSignInCode, normalizeSignInCode, signInRequestCookieOptions } from "@/lib/auth/sign-in-code";
 import { verifySignInCode } from "@/lib/auth/sign-in-code-check";
 import { generateToken } from "@/lib/auth/tokens";
 import { RateLimiter, allowSignInCode } from "@/lib/auth/rate-limit";
@@ -32,6 +32,11 @@ describe("the sign-in code", () => {
     expect(normalizeSignInCode("12345a")).toBeNull();
     expect(normalizeSignInCode(null)).toBeNull();
     expect(formatSignInCode("012345")).toBe("012 345");
+  });
+
+  it("keeps the asking browser's cookie for every page, so the invitation page's code box gets it too", () => {
+    // The invite page's form posts to /invite/<token>: a cookie kept to /auth was never sent there.
+    expect(signInRequestCookieOptions()).toMatchObject({ path: "/", httpOnly: true, sameSite: "lax" });
   });
 
   it("signs in the browser that asked, and is kept only as hashes", async () => {
