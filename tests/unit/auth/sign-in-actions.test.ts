@@ -204,7 +204,10 @@ describe("sign-in links and the Admin page", () => {
     const own = new Request("https://album.example/auth/signout", { method: "POST", headers: { "sec-fetch-site": "same-origin" } });
     const res = await signOut(own);
     expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toMatch(/\/\?notice=signed-out$/);
     expect(who.destroyed).toBe(1);
+    // The refusal is a page with words and a way back, not a bare "Forbidden".
+    expect(await (await signOut(evil)).text()).toContain("still signed in");
   });
 
   it("inviting somebody clears the placeholders their earlier requests left, so their first real ask is sent", async () => {

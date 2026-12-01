@@ -96,11 +96,17 @@ export function hitTextSql(member: boolean): { title: Prisma.Sql; snippetSource:
  * The semantic half is members-only too: an item's text embedding is built from everything members may read about
  * it, notes and names included, so a stranger's query compared against it would be ranked by what they may not see.
  */
+/** Whether anything beyond the words narrows a search: then it runs without words, as the timeline's filters do. */
+export function hasSearchFilter(params: Pick<SearchParams, "tripId" | "collectionId" | "uploaderId" | "personIds" | "year" | "kind">, member: boolean): boolean {
+  return Boolean(params.tripId || params.collectionId || (member && (params.uploaderId || params.personIds?.length)) || params.year || params.kind);
+}
+
 export async function searchMedia(viewer: Viewer, params: SearchParams, limit = 120, embed: ((q: string) => Promise<number[] | null>) | null = defaultEmbed): Promise<SearchHit[]> {
   const q = normalizeQuery(params.q);
-  if (!q) return [];
   const member = viewer.kind === "user";
-  const queryVec = member && embed ? await embed(q) : null;
+  // A filter alone ("Who is in it: Grandma", "Year: 2019") is a search too, newest first; only nothing at all is not.
+  if (!q && !hasSearchFilter(params, member)) return [];
+  const queryVec = q && member && embed ? await embed(q) : null;
   const column = member ? Prisma.sql`p."searchVectorMembers"` : Prisma.sql`p."searchVector"`;
   const filters: Prisma.Sql[] = [];
   if (params.tripId) filters.push(Prisma.sql`p."tripId" = ${params.tripId}`);
@@ -125,14 +131,20 @@ export async function searchMedia(viewer: Viewer, params: SearchParams, limit = 
   const tripVisible = member ? Prisma.sql`TRUE` : shareTokens.length ? Prisma.sql`(t.visibility = 'PUBLIC' OR (t.visibility = 'LINK' AND t."shareToken" IN (${Prisma.join(shareTokens)})))` : Prisma.sql`t.visibility = 'PUBLIC'`;
   // Semantic half: cosine similarity of the query embedding to the item's description embedding, when both exist.
   const similarity = queryVec ? Prisma.sql`CASE WHEN p."textEmbedding" IS NULL THEN NULL ELSE 1 - (p."textEmbedding" <=> ${vectorLiteral(queryVec)}::vector) END` : Prisma.sql`NULL::float`;
-  const match = queryVec ? Prisma.sql`(${column} @@ query OR (p."textEmbedding" IS NOT NULL AND 1 - (p."textEmbedding" <=> ${vectorLiteral(queryVec)}::vector) >= ${SEMANTIC_FLOOR}))` : Prisma.sql`${column} @@ query`;
+  const match = !q
+    ? Prisma.sql`TRUE`
+    : queryVec
+      ? Prisma.sql`(${column} @@ query OR (p."textEmbedding" IS NOT NULL AND 1 - (p."textEmbedding" <=> ${vectorLiteral(queryVec)}::vector) >= ${SEMANTIC_FLOOR}))`
+      : Prisma.sql`${column} @@ query`;
+  const rank = q ? Prisma.sql`ts_rank_cd(${column}, query)` : Prisma.sql`0::float4`;
+  const snippet = q ? Prisma.sql`ts_headline('english', ${text.snippetSource}, query, 'MaxWords=18, MinWords=6, StartSel=[[, StopSel=]], MaxFragments=1')` : Prisma.sql`NULL::text`;
   const rows = await db.$queryRaw<(SearchHit & { similarity: number | null })[]>`
     SELECT p.id, p.kind, p.status, p.caption, ${text.title} AS title, p."originalName", p."externalId", p."externalStatus", p."durationS", p.width, p.height,
            p."takenAt", p."tzOffsetMin", p."updatedAt", p."imageVersion", p."gpsSource",
            CASE WHEN ${tripVisible} THEN t.slug END AS "tripSlug", CASE WHEN ${tripVisible} THEN t.title END AS "tripTitle", t.timezone AS "tripTimezone", ${uploader} AS "uploaderName",
-           ts_rank_cd(${column}, query) AS rank,
+           ${rank} AS rank,
            ${similarity} AS similarity,
-           ts_headline('english', ${text.snippetSource}, query, 'MaxWords=18, MinWords=6, StartSel=[[, StopSel=]], MaxFragments=1') AS snippet
+           ${snippet} AS snippet
     FROM "Photo" p
     LEFT JOIN "Trip" t ON t.id = p."tripId"
     LEFT JOIN "User" u ON u.id = p."uploaderId",

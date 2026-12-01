@@ -143,7 +143,7 @@ test("the pickers search rather than listing every trip and collection", async (
 
   // The front page finds a trip by name rather than asking anyone to scroll for it.
   await page.goto("/");
-  await page.getByLabel("Find a trip or collection by name").fill("Acadia");
+  await page.getByLabel("Find a trip or collection by its name").fill("Acadia");
   await page.getByRole("button", { name: "Find" }).click();
   await expect(page.getByRole("link", { name: /Acadia/ }).first()).toBeVisible();
   await expect(page.getByText(/1 trip matching/)).toBeVisible();
@@ -3361,12 +3361,13 @@ test("the map's rings can be colored by day, by activity, or by who uploaded, an
   await blankTiles(page);
   await page.goto("/trips/acadia/map");
   await expect(page.getByTestId("map-count")).toBeVisible();
-  // The bar across the top fits a laptop for an admin, who has the most places to go: nothing scrolls sideways, Sign
-  // out is on screen, and the rest is one press away behind "More", from the keyboard too.
-  for (const width of [1280, 1366, 1440]) {
+  // The bar across the top fits a laptop for an admin, who has the most places to go: nothing scrolls sideways, the
+  // search box and More are on screen, and the rest is one press away behind "More", from the keyboard too.
+  for (const width of [1024, 1263, 1280, 1366, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-    await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport();
+    await expect(page.getByRole("searchbox", { name: "Search photos" }).first()).toBeInViewport();
+    await expect(page.getByTestId("nav-more")).toBeInViewport();
   }
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByTestId("nav-more").focus();
@@ -3653,7 +3654,7 @@ test("the phone menu reaches the account page, and scrolls to Sign out on a shor
   // A phone on its side: far shorter than an admin's list of places to go.
   await page.setViewportSize({ width: 740, height: 340 });
   await page.goto("/");
-  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByTestId("nav-menu").click();
   const panel = page.locator("#mobile-nav-panel");
   // The panel scrolls itself (#110), since the sticky header stays put however the page is scrolled.
   const signOut = panel.getByRole("button", { name: "Sign out" });
@@ -3665,11 +3666,17 @@ test("the phone menu reaches the account page, and scrolls to Sign out on a shor
   // Escape closes it, as it does the laptop's More menu.
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
-  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByTestId("nav-menu").click();
   // And the account page is a press away on a phone too (#109).
   await panel.getByTestId("mobile-account").click();
   await expect(page).toHaveURL(/\/account$/);
   await expect(panel).toHaveCount(0);
+  // On a small phone Search, Help and the Menu button are all in the bar, in words, and nothing scrolls sideways.
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(page.getByTestId("nav-search")).toBeInViewport();
+  await expect(page.getByTestId("nav-help")).toBeInViewport();
+  await expect(page.getByTestId("nav-menu")).toHaveText(/Menu/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   await page.setViewportSize({ width: 1280, height: 720 });
 });
 
