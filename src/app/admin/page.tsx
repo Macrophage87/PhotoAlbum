@@ -1,3 +1,4 @@
+import { setMemberWeeklyEmail } from "./digest-actions";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { duplicateGroups } from "@/lib/photos/duplicates";
@@ -343,9 +344,16 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
                     {m.removingAt && <Badge tone="neutral">Being removed</Badge>}
                   </div>
                   <div className="text-muted truncate">
-                    {m.email} · {m._count.photos} photo{m._count.photos === 1 ? "" : "s"} · {m._count.trips} trip{m._count.trips === 1 ? "" : "s"}
+                    {m.email} · {m._count.photos} photo{m._count.photos === 1 ? "" : "s"} · {m._count.trips} trip{m._count.trips === 1 ? "" : "s"} · weekly email {m.weeklyDigest ? "on" : "off"}
                   </div>
                 </div>
+                {!m.removingAt && (
+                  <form action={setMemberWeeklyEmail.bind(null, m.id, !m.weeklyDigest)}>
+                    <Button type="submit" variant="secondary" size="sm" aria-label={`${m.weeklyDigest ? "Turn off" : "Turn on"} the weekly email for ${m.name ?? m.email}`}>
+                      {m.weeklyDigest ? "Turn off weekly email" : "Turn on weekly email"}
+                    </Button>
+                  </form>
+                )}
                 <form action={setMemberName.bind(null, m.id)} className="flex items-center gap-1">
                   <input name="name" defaultValue={m.name ?? ""} placeholder="Name" aria-label={`Name for ${m.email}`} maxLength={80} className="h-8 w-36 rounded-theme border border-border px-2 text-sm" />
                   <Button type="submit" variant="secondary" size="sm">Save</Button>

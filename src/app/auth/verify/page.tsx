@@ -20,7 +20,7 @@ export default async function VerifyPage({ searchParams }: PageProps<"/auth/veri
   if (!check.ok) redirect(`/auth/signin?error=${check.reason}`);
 
   return (
-    <div className="flex-1 flex items-center justify-center p-6">
+    <main id="main" tabIndex={-1} className="flex-1 flex items-center justify-center p-6 focus:outline-none">
       <Card className="w-full max-w-md p-8 space-y-6 text-center">
         <div>
           <h1 className="font-display text-2xl font-semibold">Family Album</h1>
@@ -35,6 +35,6 @@ export default async function VerifyPage({ searchParams }: PageProps<"/auth/veri
           <SignInButton />
         </form>
       </Card>
-    </div>
+    </main>
   );
 }

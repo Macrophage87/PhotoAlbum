@@ -29,7 +29,9 @@ export async function generateMetadata({ params }: LayoutProps<"/trips/[slug]">)
   // Only public trips get a preview card: a private URL would leak the cover photo to link scrapers.
   const card = isPublic ? await tripCard(trip, new URL(`/trips/${slug}`, env().APP_URL).toString()) : null;
   return {
-    title: trip.title,
+    // Each tab adds its own name in front ("Map · Scotland 2019"), so a screen reader, the history and a bookmark
+    // can tell the trip's pages apart.
+    title: { default: trip.title, template: `%s · ${trip.title} · Family Album` },
     robots: isPublic ? undefined : { index: false, follow: false },
     openGraph: card?.openGraph,
     twitter: card?.twitter,
@@ -64,7 +66,7 @@ export default async function TripLayout({ params, children }: LayoutProps<"/tri
     // A member's own, and the family's shortlist: nothing for somebody holding a share link.
     ...(viewer.kind === "user" ? [{ href: `${base}/favorites`, label: "Favorites" }] : []),
     // What the album thinks looks alike is for the family, not for whoever holds a share link.
-    ...(viewer.kind === "user" && mlConfigured() ? [{ href: `${base}/graph`, label: "Graph" }] : []),
+    ...(viewer.kind === "user" && mlConfigured() ? [{ href: `${base}/graph`, label: "Look-alikes" }] : []),
     { href: `${base}/photos`, label: "Photos" },
     { href: `${base}/overview`, label: "Overview" },
     ...(owns ? [{ href: `${base}/import`, label: "Import tracks" }, { href: `${base}/settings`, label: "Settings" }] : []),

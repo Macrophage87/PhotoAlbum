@@ -143,7 +143,7 @@ test("the pickers search rather than listing every trip and collection", async (
 
   // The front page finds a trip by name rather than asking anyone to scroll for it.
   await page.goto("/");
-  await page.getByLabel("Find a trip or collection by name").fill("Acadia");
+  await page.getByLabel("Find a trip or collection by its name").fill("Acadia");
   await page.getByRole("button", { name: "Find" }).click();
   await expect(page.getByRole("link", { name: /Acadia/ }).first()).toBeVisible();
   await expect(page.getByText(/1 trip matching/)).toBeVisible();
@@ -391,17 +391,26 @@ test("one activity can be sent on its own link, which opens it and nothing else 
 
   // A new link retires the old one.
   await page.goto(`/trips/acadia/activities/${activityId}`);
+  // Replacing a link that was sent out is asked about first; saying no changes nothing.
+  page.once("dialog", (d) => d.dismiss());
+  await page.getByTestId("activity-share-rotate").click();
+  await expect(page.getByTestId("activity-shared")).toBeVisible();
+  expect((await withDb((c) => c.query(`SELECT "shareToken" FROM "Activity" WHERE id = $1`, [activityId]))).rows[0].shareToken).toBe(token);
+  page.once("dialog", (d) => d.accept());
   await page.getByTestId("activity-share-rotate").click();
   await expect(page.getByTestId("activity-shared")).toBeVisible();
   const stale = await anon.newPage();
   // A real 404, not a "Not found" page sent as 200: nothing streams before the link is found to be dead.
   expect((await stale.goto(`/share/a/${token}`))?.status()).toBe(404);
   await expect(stale.getByRole("heading", { name: "Ocean Path loop" })).toHaveCount(0);
+  // The friend holding the old link is told what happened and what to do.
+  await expect(stale.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
   expect((await stale.goto("/share/not-a-real-token"))?.status()).toBe(404);
   expect((await stale.goto("/trips/no-such-trip"))?.status()).toBe(404);
 
   // And stopping sharing closes it altogether.
   const fresh = (await withDb((c) => c.query(`SELECT "shareToken" FROM "Activity" WHERE id = $1`, [activityId]))).rows[0].shareToken as string;
+  page.once("dialog", (d) => d.accept());
   await page.getByTestId("activity-share-off").click();
   await expect(page.getByTestId("activity-share-on")).toBeVisible();
   const gone = await anon.newPage();
@@ -1097,7 +1106,7 @@ test("faces are found once an admin opts in, named with consent recorded, shown 
   await form.getByRole("checkbox", { name: /Recognize this person/ }).check();
   await form.getByRole("button", { name: "Name these faces" }).click();
   await expect(page.getByRole("link", { name: /Grandma Jo/ })).toBeVisible();
-  await expect(page.getByText("recognized · by birthday")).toBeVisible();
+  await expect(page.getByText("found in new photos · by birthday")).toBeVisible();
   const person = await withDb((c) => c.query('SELECT id, "faceIndexing", "faceIndexingSetById" FROM "Person" WHERE name = $1', ["Grandma Jo"]));
   expect(person.rows[0].faceIndexing).toBe(true);
   expect(person.rows[0].faceIndexingSetById).toBeTruthy();
@@ -1257,7 +1266,7 @@ test("a trip and a collection each draw their own photographs by what they look 
 
   await page.goto("/trips/acadia");
   // Scoped to the trip's own tabs: "Graph" is also the album-wide one up in the site's nav.
-  await page.getByTestId("trip-tabs").getByRole("link", { name: "Graph", exact: true }).click();
+  await page.getByTestId("trip-tabs").getByRole("link", { name: "Look-alikes", exact: true }).click();
   await expect(page).toHaveURL(/\/trips\/acadia\/graph$/);
   await expect(page.getByRole("status")).toContainText(/\d+ items/);
   await expect(page.getByTestId("graph-canvas").locator("canvas").first()).toBeVisible();
@@ -1272,7 +1281,7 @@ test("a trip and a collection each draw their own photographs by what they look 
     .poll(async () => (await withDb((c) => c.query(`SELECT count(*)::int AS n FROM "CollectionItem" ci JOIN "Collection" c ON c.id = ci."collectionId" JOIN "Photo" p ON p.id = ci."photoId" WHERE c.slug = 'best-of-2025' AND p."embeddedAt" IS NOT NULL AND p.status = 'READY' AND p."trashedAt" IS NULL`))).rows[0].n, { timeout: 30_000, intervals: [500] })
     .toBeGreaterThan(1);
   await page.goto("/collections/best-of-2025");
-  await page.getByTestId("trip-tabs").getByRole("link", { name: "Graph", exact: true }).click();
+  await page.getByTestId("trip-tabs").getByRole("link", { name: "Look-alikes", exact: true }).click();
   await expect(page).toHaveURL(/\/collections\/best-of-2025\/graph$/);
   await expect(page.getByTestId("graph-canvas").locator("canvas").first()).toBeVisible();
 });
@@ -2319,7 +2328,7 @@ test("the uploader reaches the phone's own storage, and names what it will not t
   await expect(page.getByRole("button", { name: "Browse files" })).toBeVisible();
   // And the short way round is still there for the usual case.
   await expect(page.locator("#photo-library-input")).toHaveAttribute("accept", "image/*,video/*");
-  await expect(page.getByRole("button", { name: "Photos and videos" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Choose photos" })).toBeVisible();
 
   // Because nothing narrows the chooser, a member can now pick anything — so anything unwanted is said out loud.
   await page.setInputFiles("#photo-file-input", { name: "tickets.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n") });
@@ -3175,6 +3184,13 @@ test("a trip opens on its timeline, which can be asked for one photograph and st
   expect(labels.indexOf("Photos")).toBeGreaterThan(labels.indexOf("Map"));
   expect(labels.indexOf("Overview")).toBeGreaterThan(labels.indexOf("Photos"));
   expect(labels[labels.length - 1]).toBe("Settings");
+  // Each tab has its own page title, and on a phone the tabs wrap rather than running off the side.
+  await page.goto("/trips/acadia/map");
+  await expect(page).toHaveTitle(/^Map · .*Acadia/);
+  await page.setViewportSize({ width: 360, height: 740 });
+  const box = await page.getByTestId("trip-tabs").getByRole("link", { name: "Overview" }).boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // The address it used to live at still works, so a link somebody kept goes on working.
   await page.goto("/trips/acadia/timeline");
@@ -3365,12 +3381,13 @@ test("the map's rings can be colored by day, by activity, or by who uploaded, an
   await blankTiles(page);
   await page.goto("/trips/acadia/map");
   await expect(page.getByTestId("map-count")).toBeVisible();
-  // The bar across the top fits a laptop for an admin, who has the most places to go: nothing scrolls sideways, Sign
-  // out is on screen, and the rest is one press away behind "More", from the keyboard too.
-  for (const width of [1280, 1366, 1440]) {
+  // The bar across the top fits a laptop for an admin, who has the most places to go: nothing scrolls sideways, the
+  // search box and More are on screen, and the rest is one press away behind "More", from the keyboard too.
+  for (const width of [1024, 1263, 1280, 1366, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-    await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport();
+    await expect(page.getByRole("searchbox", { name: "Search photos" }).first()).toBeInViewport();
+    await expect(page.getByTestId("nav-more")).toBeInViewport();
   }
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByTestId("nav-more").focus();
@@ -3657,7 +3674,7 @@ test("the phone menu reaches the account page, and scrolls to Sign out on a shor
   // A phone on its side: far shorter than an admin's list of places to go.
   await page.setViewportSize({ width: 740, height: 340 });
   await page.goto("/");
-  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByTestId("nav-menu").click();
   const panel = page.locator("#mobile-nav-panel");
   // The panel scrolls itself (#110), since the sticky header stays put however the page is scrolled.
   const signOut = panel.getByRole("button", { name: "Sign out" });
@@ -3669,11 +3686,17 @@ test("the phone menu reaches the account page, and scrolls to Sign out on a shor
   // Escape closes it, as it does the laptop's More menu.
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
-  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByTestId("nav-menu").click();
   // And the account page is a press away on a phone too (#109).
   await panel.getByTestId("mobile-account").click();
   await expect(page).toHaveURL(/\/account$/);
   await expect(panel).toHaveCount(0);
+  // On a small phone Search, Help and the Menu button are all in the bar, in words, and nothing scrolls sideways.
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(page.getByTestId("nav-search")).toBeInViewport();
+  await expect(page.getByTestId("nav-help")).toBeInViewport();
+  await expect(page.getByTestId("nav-menu")).toHaveText(/Menu/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   await page.setViewportSize({ width: 1280, height: 720 });
 });
 

@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: LayoutProps<"/share/[token]">
   if (!trip) return { title: "Shared trip", robots: { index: false, follow: false } };
   // The cover image URL carries the share token so link previews can fetch it without the cookie.
   const card = await tripCard(trip, new URL(`/share/${token}`, env().APP_URL).toString(), token);
-  return { title: trip.title, robots: { index: false, follow: false }, openGraph: card.openGraph, twitter: card.twitter };
+  return { title: { default: trip.title, template: `%s · ${trip.title} · Family Album` }, robots: { index: false, follow: false }, openGraph: card.openGraph, twitter: card.twitter };
 }
 
 

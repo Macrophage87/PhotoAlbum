@@ -4,6 +4,8 @@ import { getTheme } from "@/themes";
 import { mapThemeOf } from "@/lib/map/theme";
 import { TripMap } from "@/components/map/TripMap";
 
+export const metadata = { title: "Map" };
+
 export default async function SharedCollectionMapPage({ params }: PageProps<"/share/c/[token]/map">) {
   const { token } = await params;
   const collection = await getSharedCollection(token);

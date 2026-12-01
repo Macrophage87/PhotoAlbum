@@ -1,3 +1,4 @@
+import { GetTheApp } from "@/components/pwa/GetTheApp";
 import { getViewer, requireUser } from "@/lib/auth/viewer";
 import { AppShell, Container } from "@/components/layout/AppShell";
 import { Button, Card, Input, Label } from "@/components/ui";
@@ -49,6 +50,7 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
             <Button type="submit" size="sm" variant={digest ? "secondary" : undefined}>{digest ? "Stop the weekly email" : "Send me the weekly email"}</Button>
           </form>
         </Card>
+        <GetTheApp member />
         <SignInsCard userId={me.id} signedOut={Boolean(sp.signedOut)} />
       </Container>
     </AppShell>

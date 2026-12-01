@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { RetryButton } from "./RetryButton";
 
 export const metadata = { title: "Offline" };
 
@@ -9,9 +9,7 @@ export default function OfflinePage() {
       <div className="max-w-sm space-y-3">
         <h1 className="font-display text-2xl font-semibold">You are offline</h1>
         <p className="text-muted">Family Album needs a connection to load photos and trips. Reconnect and try again.</p>
-        <Link href="/" className="inline-block mt-2 px-4 py-2 rounded-theme bg-primary text-primary-fg">
-          Retry
-        </Link>
+        <RetryButton />
       </div>
     </main>
   );

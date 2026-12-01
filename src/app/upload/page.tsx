@@ -30,9 +30,9 @@ export default async function UploadPage({ searchParams }: PageProps<"/upload">)
     <AppShell viewer={viewer}>
       <Container className="py-10 max-w-3xl space-y-6">
         <div>
-          <h1 className="font-display text-3xl font-semibold">Upload photos and clips</h1>
+          <h1 className="font-display text-3xl font-semibold">Add photos</h1>
           <p className="text-muted mt-1">
-            Photos are matched to a trip by the date they were taken unless you pick one; the rest wait under <Link href="/photos" className="text-primary underline underline-offset-2">photos without a trip</Link>. {selected && <>Uploading to <Link href={`/trips/${selected.slug}`} className="text-primary underline underline-offset-2">{selected.title}</Link>.</>}{" "}
+            Each photo goes on the trip whose dates it was taken in. Any that match no trip wait in <Link href="/photos" className="text-primary underline underline-offset-2">Photos without a trip</Link>. {selected && <>Uploading to <Link href={`/trips/${selected.slug}`} className="text-primary underline underline-offset-2">{selected.title}</Link>.</>}{" "}
             {collection && <>Adding to the collection <Link href={`/collections/${collection.slug}`} className="text-primary underline underline-offset-2">{collection.title}</Link>.</>}{" "}
             Anything the album already has is put where you choose rather than copied.
           </p>

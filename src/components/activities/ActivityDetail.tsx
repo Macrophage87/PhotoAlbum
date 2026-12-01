@@ -21,6 +21,7 @@ import { ShareBar } from "@/components/share/ShareBar";
 import { TakeWindow } from "@/components/photos/TakeWindow";
 import { readableContainerDescription } from "@/lib/photos/readable-text";
 import type { UploadByteLimits } from "@/lib/media/limits";
+import { REPLACE_LINK_CONFIRM, STOP_SHARING_CONFIRM } from "@/lib/share/confirm-words";
 
 export type ActivityDetailData = {
   id: string;
@@ -76,11 +77,12 @@ export function ActivityDetail({ trip, activity, photos, upload, share, save, de
             (share.url ? (
               <div className="flex items-center gap-2" data-testid="activity-shared">
                 <ShareBar url={share.url} what="activity" />
+                {/* Both end the link already sent out, for good: asked about first. */}
                 <form action={share.enable}>
-                  <button type="submit" className="text-sm text-muted underline-offset-2 hover:underline" data-testid="activity-share-rotate">New link</button>
+                  <ConfirmSubmitButton variant="ghost" size="sm" confirmMessage={REPLACE_LINK_CONFIRM} data-testid="activity-share-rotate">Replace the link</ConfirmSubmitButton>
                 </form>
                 <form action={share.disable}>
-                  <button type="submit" className="text-sm text-muted underline-offset-2 hover:underline" data-testid="activity-share-off">Stop sharing</button>
+                  <ConfirmSubmitButton variant="ghost" size="sm" confirmMessage={STOP_SHARING_CONFIRM} data-testid="activity-share-off">Stop sharing</ConfirmSubmitButton>
                 </form>
               </div>
             ) : (

@@ -15,6 +15,8 @@ import { peopleInPhotos } from "@/lib/people/in-photos";
 import { photoSortChoice, SORT_COOKIES } from "@/lib/sort-choice";
 import { SortToggle } from "@/components/ui/SortToggle";
 
+export const metadata = { title: "Photos" };
+
 export default async function TripPhotosPage({ params, searchParams }: PageProps<"/trips/[slug]/photos">) {
   const { slug } = await params;
   const sp = await searchParams;

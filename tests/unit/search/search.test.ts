@@ -67,4 +67,14 @@ describe("keyword search", () => {
     expect(f.years).toEqual([2025]);
     expect((await searchFacets(member)).uploaders.map((u) => u.name)).toEqual(["Dana"]);
   });
+
+  it("a filter chosen without words searches too, newest first, and only within what the viewer may see", async () => {
+    expect((await searchMedia(member, { q: "", year: 2019 })).map((h) => h.caption)).toEqual(["Kate with a lobster roll"]);
+    expect((await searchMedia(member, { q: "", tripId: privateTrip })).map((h) => h.caption)).toEqual(["Kate with a lobster roll"]);
+    expect(await searchMedia(anon, { q: "", tripId: privateTrip })).toEqual([]);
+    expect((await searchMedia(member, { q: "", uploaderId: dana })).map((h) => h.caption)).toEqual(["Lunch on the Ranger", "Kate with a lobster roll", null]);
+    // The member-only choice is ignored for a visitor, so it is no search at all for them.
+    expect(await searchMedia(anon, { q: "", uploaderId: dana })).toEqual([]);
+    expect(await searchMedia(member, { q: "" })).toEqual([]);
+  });
 });

@@ -18,7 +18,14 @@ export function UploadPanel({ initialTrip, initialCollection, maxClipSeconds, ma
   };
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-4">
+      {/* The one thing everybody comes here to do is the big button below. Choosing a particular place is the rarer
+          job, one step back; it opens by itself when the page was reached from a trip or a collection. */}
+      <details open={Boolean(initialTrip || initialCollection)} className="rounded-theme border border-border p-3" data-testid="upload-more-choices">
+        <summary className="cursor-pointer select-none font-medium">
+          {trip || collection ? `Going to ${[trip?.title, activity?.title, collection?.title].filter(Boolean).join(", ")}` : "More choices: put them on a particular trip or collection"}
+        </summary>
+        <p className="text-sm text-muted mt-2">Choose before adding the photos. Left alone, each photo goes on the trip whose dates it was taken in.</p>
+      <div className="flex flex-wrap gap-4 mt-3">
         <div className="w-full sm:w-64">
           <Label htmlFor="trip">Trip</Label>
           <ContainerPicker kind="trip" value={trip} onChange={chooseTrip} allowNone noneLabel="Match by date taken" placeholder="Match by date taken" />
@@ -36,6 +43,7 @@ export function UploadPanel({ initialTrip, initialCollection, maxClipSeconds, ma
           <ContainerPicker kind="collection" value={collection} onChange={setCollection} allowNone noneLabel="None" placeholder="None" />
         </div>
       </div>
+      </details>
       {/* Not started afresh when the choice above changes: a batch already going keeps the place it was sent to, and
           only files added after the change go to the new one. */}
       <Uploader scope="upload" tripId={trip?.id} activityId={activity?.id} collectionId={collection?.id} maxClipSeconds={maxClipSeconds} maxBytes={maxBytes} annotationActive={annotationActive} />

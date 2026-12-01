@@ -8,7 +8,7 @@ const MAIL_PER_HOUR = vi.hoisted(() => {
   process.env.SIGN_IN_MAIL_PER_HOUR = "20";
   return 20;
 });
-const who = vi.hoisted(() => ({ id: "", sessions: [] as string[], destroyed: 0, signedIn: false, headers: new Headers(), mail: [] as { to: string; text: string }[] }));
+const who = vi.hoisted(() => ({ id: "", sessions: [] as string[], destroyed: 0, signedIn: false, headers: new Headers(), mail: [] as { to: string; text: string; code?: string }[] }));
 vi.mock("@/lib/auth/viewer", () => ({
   requireUserOrThrow: async () => ({ id: who.id, email: "owner@example.com", name: null, role: "ADMIN" }),
   getViewer: async () => (who.signedIn ? { kind: "user", user: { id: who.id } } : { kind: "anonymous", user: null }),
@@ -19,9 +19,9 @@ vi.mock("@/lib/auth/session", () => ({
 }));
 const mailer = vi.hoisted(() => ({ fail: false, hang: false, pending: [] as Promise<unknown>[] }));
 vi.mock("@/lib/auth/email", () => ({
-  magicLinkEmail: (to: string, link: string) => ({ to, text: link }),
+  magicLinkEmail: (to: string, link: string, code?: string) => ({ to, text: link, code }),
   inviteEmail: (to: string, link: string) => ({ to, text: link }),
-  sendMail: async (m: { to: string; text: string }) => {
+  sendMail: async (m: { to: string; text: string; code?: string }) => {
     if (mailer.hang) return new Promise(() => {});
     if (mailer.fail) throw new Error("SMTP is down");
     who.mail.push(m);
@@ -40,10 +40,15 @@ vi.mock("@/lib/google/account", () => ({
     return token ? "revoked" : "none";
   },
 }));
+// The browser's cookie jar: only the sign-in request id is ever set by these actions.
 const jar = vi.hoisted(() => new Map<string, string>());
 vi.mock("next/headers", () => ({
   headers: async () => who.headers,
-  cookies: async () => ({ get: (name: string) => (jar.has(name) ? { name, value: jar.get(name) } : undefined), set: (name: string, value: string) => void jar.set(name, value), delete: (name: string) => void jar.delete(name) }),
+  cookies: async () => ({
+    get: (name: string) => (jar.has(name) ? { name, value: jar.get(name)! } : undefined),
+    set: (name: string, value: string) => void jar.set(name, value),
+    delete: (opts: string | { name: string }) => void jar.delete(typeof opts === "string" ? opts : opts.name),
+  }),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 vi.mock("next/navigation", () => ({ redirect: (to: string) => { throw new Error(`REDIRECT:${to}`); } }));
@@ -51,7 +56,7 @@ vi.mock("@/lib/jobs/boss", () => ({ enqueue: async () => {} }));
 
 import { inviteMember, removeMember, revokeInvite } from "@/app/admin/actions";
 import { confirmSignIn } from "@/app/auth/verify/actions";
-import { requestSignIn } from "@/app/auth/signin/actions";
+import { requestSignIn, signInWithCode } from "@/app/auth/signin/actions";
 import { POST as signOut } from "@/app/auth/signout/route";
 
 const form = (fields: Record<string, string>) => {
@@ -68,6 +73,7 @@ describe("sign-in links and the Admin page", () => {
     who.signedIn = false;
     who.mail = [];
     who.headers = new Headers();
+    jar.clear();
     mailer.fail = false;
     mailer.hang = false;
     who.id = (await db.user.create({ data: { email: "owner@example.com", role: "ADMIN" } })).id;
@@ -177,7 +183,7 @@ describe("sign-in links and the Admin page", () => {
   it("the sign-in form keys its per-client limit on the proxy's own X-Forwarded-For entry", async () => {
     // The requester varies the entries it writes itself; the last one, which the proxy appended, stays the same.
     for (let i = 0; i < 20; i++) expect(await ask(`nobody${i}@example.com`, `10.0.0.${i}, 203.0.113.50`)).toEqual({ status: "sent", email: `nobody${i}@example.com` });
-    expect(await ask("nobody99@example.com", "10.0.0.99, 203.0.113.50")).toEqual(TOO_MANY);
+    expect(await ask("nobody99@example.com", "10.0.0.99, 203.0.113.50")).toMatchObject(TOO_MANY);
     // Another client is untouched.
     expect(await ask("nobody99@example.com", "203.0.113.50, 198.51.100.7")).toEqual({ status: "sent", email: "nobody99@example.com" });
     expect(who.mail).toHaveLength(0);
@@ -190,7 +196,7 @@ describe("sign-in links and the Admin page", () => {
     expect(who.mail).toHaveLength(3);
     expect(who.mail.every((m) => m.to === "grandma@example.com")).toBe(true);
     // Her own request is told to use the links she has, which work.
-    expect(await ask("grandma@example.com", "198.51.100.7")).toEqual(RECENT);
+    expect(await ask("grandma@example.com", "198.51.100.7")).toMatchObject(RECENT);
     const token = new URL(who.mail[2]!.text).searchParams.get("token")!;
     expect(await checkMagicLink(token, { db })).toMatchObject({ ok: true });
     // A stranger's address is answered exactly the same way, request for request.
@@ -205,7 +211,7 @@ describe("sign-in links and the Admin page", () => {
     const answers = [];
     for (let i = 0; i < 10; i++) answers.push(await ask("grandma@example.com"));
     expect(answers.slice(0, 3)).toEqual(Array(3).fill({ status: "sent", email: "grandma@example.com" }));
-    expect(answers.slice(3)).toEqual(Array(7).fill(RECENT));
+    expect(answers.slice(3)).toEqual(Array(7).fill(expect.objectContaining(RECENT)));
     expect(who.mail).toHaveLength(3);
   });
 
@@ -218,12 +224,15 @@ describe("sign-in links and the Admin page", () => {
     const own = new Request("https://album.example/auth/signout", { method: "POST", headers: { "sec-fetch-site": "same-origin" } });
     const res = await signOut(own);
     expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toMatch(/\/\?notice=signed-out$/);
     expect(who.destroyed).toBe(1);
+    // The refusal is a page with words and a way back, not a bare "Forbidden".
+    expect(await (await signOut(evil)).text()).toContain("still signed in");
   });
 
   it("inviting somebody clears the placeholders their earlier requests left, so their first real ask is sent", async () => {
     for (let i = 0; i < 3; i++) await ask("cousin@example.com");
-    expect(await ask("cousin@example.com")).toEqual(RECENT);
+    expect(await ask("cousin@example.com")).toMatchObject(RECENT);
     expect(await inviteMember({ status: "idle" }, form({ email: "cousin@example.com", role: "MEMBER" }))).toEqual({ status: "sent", email: "cousin@example.com" });
     who.mail = [];
     expect(await ask("cousin@example.com")).toEqual({ status: "sent", email: "cousin@example.com" });
@@ -249,6 +258,29 @@ describe("sign-in links and the Admin page", () => {
     expect(who.mail).toHaveLength(1);
   });
 
+  it("the code from the email signs in the browser that asked, once, and keeps the address typed after an error", async () => {
+    await db.user.create({ data: { email: "gran@example.com", role: "MEMBER" } });
+    const gran = await db.user.findUniqueOrThrow({ where: { email: "gran@example.com" } });
+    expect(await requestSignIn({ status: "idle" }, form({ email: "gran@example.com", next: "/new" }))).toEqual({ status: "sent", email: "gran@example.com" });
+    await Promise.all(mailer.pending);
+    const code = who.mail.at(-1)?.code;
+    expect(code).toMatch(/^\d{6}$/);
+    expect(jar.get("signin_request")).toBeTruthy();
+
+    const wrongCode = String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+    expect(await signInWithCode({ status: "idle" }, form({ code: wrongCode }))).toMatchObject({ status: "error", message: expect.stringContaining("not right") });
+    // Another browser (no cookie) cannot use it.
+    const held = jar.get("signin_request")!;
+    jar.clear();
+    expect(await signInWithCode({ status: "idle" }, form({ code: code! }))).toMatchObject({ status: "error", message: expect.stringContaining("no longer works") });
+    jar.set("signin_request", held);
+    await expect(signInWithCode({ status: "idle" }, form({ code: code!, next: "/new" }))).rejects.toThrow("REDIRECT:/new");
+    expect(who.sessions).toEqual([gran.id]);
+    expect(jar.has("signin_request")).toBe(false);
+
+    expect(await requestSignIn({ status: "idle" }, form({ email: "not an address" }))).toMatchObject({ status: "error", email: "not an address" });
+  });
+
   // Last: it uses up the hourly allowance the whole file shares.
   it("past the hourly ceiling a first link still goes out; a repeat is told to wait, member or stranger", async () => {
     const BUSY = { status: "error", message: "The album has sent a lot of sign-in email in the last hour. Please try again a little later." };
@@ -259,19 +291,20 @@ describe("sign-in links and the Admin page", () => {
       const email = `member${i}@example.com`;
       await db.user.create({ data: { email, role: "MEMBER" } });
       expect(await ask(email, `198.18.${i}.1`)).toEqual(sent(email));
-      if (JSON.stringify(await ask(email, `198.18.${i}.1`)) === JSON.stringify(BUSY)) break;
+      if ((await ask(email, `198.18.${i}.1`)).status === "error") break;
     }
     expect(i).toBeLessThan(MAIL_PER_HOUR);
     // Somebody with no live link is still sent one.
     await db.user.create({ data: { email: "late@example.com", role: "MEMBER" } });
     expect(await ask("late@example.com", "198.19.0.1")).toEqual(sent("late@example.com"));
     // A repeat is told to wait, and a stranger's repeat is answered the same way.
-    expect(await ask("late@example.com", "198.19.0.1")).toEqual(BUSY);
+    expect(await ask("late@example.com", "198.19.0.1")).toMatchObject(BUSY);
     expect(await ask("stranger@example.com", "198.19.0.2")).toEqual(sent("stranger@example.com"));
-    expect(await ask("stranger@example.com", "198.19.0.2")).toEqual(BUSY);
+    expect(await ask("stranger@example.com", "198.19.0.2")).toMatchObject(BUSY);
     // An address that already holds three live links hears that first.
     await db.user.create({ data: { email: "full@example.com", role: "MEMBER" } });
     for (let n = 0; n < 3; n++) await requestMagicLink("full@example.com", { db });
-    expect(await ask("full@example.com", "198.19.0.3")).toEqual({ status: "error", message: "If this address belongs to a family member, sign-in links have already gone to it in the last few minutes. Please use the newest one in that inbox." });
+    expect(await ask("full@example.com", "198.19.0.3")).toMatchObject({ status: "error", message: "If this address belongs to a family member, sign-in links have already gone to it in the last few minutes. Please use the newest one in that inbox." });
   });
+
 });

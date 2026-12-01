@@ -32,7 +32,8 @@ export function Label({ children, htmlFor, className = "" }: { children: React.R
   );
 }
 
-export function FieldError({ children }: { children?: string | null }) {
+/** Announced as it appears; give it an `id` and point the field's `aria-describedby` at it. */
+export function FieldError({ children, id }: { children?: string | null; id?: string }) {
   if (!children) return null;
-  return <p className="text-sm text-red-700 mt-1">{children}</p>;
+  return <p id={id} role="alert" className="text-sm text-red-700 mt-1">{children}</p>;
 }

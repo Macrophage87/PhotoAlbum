@@ -13,7 +13,7 @@ export function ContainerSearch({ initial }: { initial: string }) {
       className="flex gap-2 max-w-md"
       onSubmit={(e) => { e.preventDefault(); router.push(q.trim() ? `/?q=${encodeURIComponent(q.trim())}` : "/"); }}
     >
-      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a trip or collection by name" aria-label="Find a trip or collection by name" className="h-9" />
+      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a trip by its name" aria-label="Find a trip or collection by its name" className="h-9" />
       <Button type="submit" size="sm" variant="secondary">Find</Button>
       {initial && <Button type="button" size="sm" variant="ghost" onClick={() => { setQ(""); router.push("/"); }}>Clear</Button>}
     </form>
