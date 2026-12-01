@@ -1,5 +1,6 @@
 package com.cieply.album
 
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -431,13 +432,13 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
     val tile = tileSize()
 
     val page: @Composable () -> Unit = {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().semantics { paneTitle = if (frame != null) "Photos" else kind.title }) {
             TopBar(if (frame != null) "Photos" else kind.title, if (frame != null) null else onBack)
             if (canNarrow && !selecting) {
                 // Stays put above the photos, so looking for something is always one tap away.
                 Row(Modifier.padding(start = ScreenEdge, end = ScreenEdge, bottom = 8.dp).widthIn(max = ReadingWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SearchField(typed, { typed = it }, if (kind == ExploreKind.SEARCH) "What to look for" else "Find a photo", Modifier.weight(1f), onSearch = search)
-                    Button(modifier = Modifier.height(56.dp), onClick = search) { Text("Find") }
+                    Button(modifier = Modifier.heightIn(min = 56.dp), onClick = search) { Text("Find") }
                 }
             }
             LazyVerticalGrid(

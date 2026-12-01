@@ -260,6 +260,7 @@ fun bigText(): Boolean = LocalDensity.current.fontScale > 1.3f
  */
 @Composable
 fun ButtonRow(modifier: Modifier = Modifier, vararg buttons: Pair<Float, @Composable (Modifier) -> Unit>) {
+    if (buttons.isEmpty()) return
     if (bigText()) {
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) { for ((_, button) in buttons) button(Modifier.fillMaxWidth()) }
     } else {
@@ -464,8 +465,8 @@ fun SearchField(value: String, onChange: (String) -> Unit, label: String, modifi
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-        // The words in the empty box are its name; said still once something has been typed over them.
-        modifier = modifier.semantics { contentDescription = label },
+        // The words in the empty box are its name; once something is typed over them it is named for a screen reader.
+        modifier = if (value.isEmpty()) modifier else modifier.semantics { contentDescription = label },
     )
 }
 
@@ -533,11 +534,11 @@ fun TabFrame(at: Tab, onGo: (Tab) -> Unit, content: @Composable () -> Unit) {
                     )
                 }
             }
-            Box(Modifier.weight(1f).fillMaxSize().semantics { paneTitle = at.label }) { content() }
+            Box(Modifier.weight(1f).fillMaxSize()) { content() }
         }
     } else {
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth().semantics { paneTitle = at.label }) { content() }
+            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
             TabBar(at, onGo)
         }
     }

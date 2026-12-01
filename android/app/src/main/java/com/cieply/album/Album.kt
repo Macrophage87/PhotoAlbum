@@ -466,7 +466,6 @@ internal fun PlaceCard(api: AlbumApi, show: Show, onClick: () -> Unit) {
 internal fun BrowseScreen(api: AlbumApi, onOpen: (Show) -> Unit, frame: @Composable (@Composable () -> Unit) -> Unit = { it() }) {
     // Which of the two lists is in view. Collections had to be scrolled to past every trip; now they are one tap away.
     var collections by remember { mutableStateOf(false) }
-    val wide = isWide()
     var problem by remember { mutableStateOf<String?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     var again by remember { mutableIntStateOf(0) }
@@ -598,8 +597,10 @@ internal fun Viewer(
             }
         }
         // Swiping is not something every hand can do: an arrow at each side goes a photo at a time.
-        if (pager.currentPage > 0) ViewerArrow(AlbumIcons.ChevronLeft, "Previous photo", Modifier.align(Alignment.CenterStart)) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
-        if (pager.currentPage < items.size - 1) ViewerArrow(AlbumIcons.ChevronRight, "Next photo", Modifier.align(Alignment.CenterEnd)) { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }
+        // Beside a video they sit at the top, clear of its own Play button and slider along the bottom.
+        val onVideo = items.getOrNull(pager.currentPage)?.video == true
+        if (pager.currentPage > 0) ViewerArrow(AlbumIcons.ChevronLeft, "Previous photo", Modifier.align(if (onVideo) Alignment.TopStart else Alignment.CenterStart)) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
+        if (pager.currentPage < items.size - 1) ViewerArrow(AlbumIcons.ChevronRight, "Next photo", Modifier.align(if (onVideo) Alignment.TopEnd else Alignment.CenterEnd)) { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }
         }
         val item = items.getOrNull(pager.currentPage)?.let { withDetails(it, changed[it.id]) }
         if (item != null) {

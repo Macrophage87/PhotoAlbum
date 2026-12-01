@@ -1,5 +1,6 @@
 package com.cieply.album
 
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
 import android.content.Context
@@ -704,7 +705,7 @@ internal fun HomeScreen(
     }
 
     frame {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxSize().semantics { paneTitle = "Home" }.verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Family Album", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.semantics { heading() })
                 Text(
@@ -718,7 +719,7 @@ internal fun HomeScreen(
             Row(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SearchField(words, { words = it }, "Find a photo", Modifier.weight(1f)) { if (words.isNotBlank()) onSearch(words.trim()) }
                 // With nothing typed it opens the search page, where the words can be typed: never a button that does nothing.
-                Button(modifier = Modifier.height(56.dp), onClick = { onSearch(words.trim()) }) { Text("Find") }
+                Button(modifier = Modifier.heightIn(min = 56.dp), onClick = { onSearch(words.trim()) }) { Text("Find") }
             }
 
             // Adding comes straight after: one big button, and what is still on its way to the album under it.
@@ -785,7 +786,7 @@ internal fun MenuScreen(
     frame {
       Page("More", onBack = null) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = ScreenEdge, end = ScreenEdge, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            SectionTitle("Find photos", Modifier.padding(bottom = 4.dp))
+            SectionTitle("Look through the album", Modifier.padding(bottom = 4.dp))
             Line("Find photos", "Look for a place, a food, a year or somebody's name.", icon = AlbumIcons.Search) { onExplore(ExploreKind.SEARCH) }
             Line("Favorites", "Photos you or the family marked with a heart.", icon = AlbumIcons.Heart) { onExplore(ExploreKind.FAVOURITES) }
             Line("On this day", "Photos taken on this day in earlier years.", icon = AlbumIcons.Today) { onExplore(ExploreKind.ON_THIS_DAY) }
