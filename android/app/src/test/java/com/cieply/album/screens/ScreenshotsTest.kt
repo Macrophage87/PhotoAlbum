@@ -3,6 +3,7 @@ package com.cieply.album.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,7 +108,6 @@ class ScreenshotsTest {
 
     @After
     fun stop() {
-        initialFocus?.setBoolean(null, true)
         album.close()
     }
 
@@ -123,28 +123,25 @@ class ScreenshotsTest {
     }
 
     /**
-     * A dialog that asks for something, as a phone shows it. A phone is in touch mode; the build machine is not, and
-     * there Android gives a new window's first box the keyboard's focus, whose blinking cursor keeps the test from
-     * ever seeing the screen settle. So the dialog is shown in touch mode, as a finger would have opened it.
+     * A dialog with a box to type in. On the build machine (not on a phone) Compose never reports such a window as
+     * settled, whatever is in the box and whether or not it has the keyboard: a plain dialog holding a plain box does
+     * the same. So the dialog is put up without waiting for that report, given time to draw, and photographed; what a
+     * screen reader is told cannot be read here, because reading it waits for the same report.
      */
     private fun showDialog(fontScale: Float = 1f, content: @Composable () -> Unit) {
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
-        // And Compose's own "focus the first box of a new window" is turned off for the shot, where this version has it;
-        // it is put back after the test.
-        try {
-            val flag = Class.forName("androidx.compose.ui.ComposeUiFlags").getDeclaredField("isInitialFocusOnFocusableAvailable")
-            flag.isAccessible = true
-            if (flag.getBoolean(null)) {
-                flag.setBoolean(null, false)
-                initialFocus = flag
+        neverSettles = true
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                    AlbumTheme(dark = false) { Surface(Modifier.fillMaxSize()) { content() } }
+                }
             }
-        } catch (e: Exception) {
-            // Not in this version of Compose: touch mode alone keeps the focus away.
         }
-        show(fontScale) { content() }
+        settle()
     }
 
-    private var initialFocus: java.lang.reflect.Field? = null
+    private var neverSettles = false
 
     /** Lets the pretend album answer and the screen draw what it said. */
     private fun settle() {
@@ -168,8 +165,10 @@ class ScreenshotsTest {
         BitmapFactory.decodeFile(png.path)?.let { bitmap ->
             File(folder, "$name.jpg").outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
         }
-        val roots = rule.onAllNodes(isRoot())
-        val said = (0 until roots.fetchSemanticsNodes().size).joinToString("\n----\n") { roots[it].printToString(maxDepth = Int.MAX_VALUE) }
+        val said = if (neverSettles) "(A dialog with a box to type in: what a screen reader is told cannot be read on the build machine.)" else {
+            val roots = rule.onAllNodes(isRoot())
+            (0 until roots.fetchSemanticsNodes().size).joinToString("\n----\n") { roots[it].printToString(maxDepth = Int.MAX_VALUE) }
+        }
         File(folder, "$name.txt").writeText(said)
     }
 
