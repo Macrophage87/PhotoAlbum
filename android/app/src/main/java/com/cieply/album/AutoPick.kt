@@ -91,8 +91,11 @@ object AutoPick {
 
     /**
      * Whether a file in this folder of the library (MediaStore's relative path, such as "DCIM/Camera/") is one the
-     * member took. Only the camera's folders count: screenshots, screen recordings, downloads and pictures that came
-     * in by WhatsApp or Messages are not what anybody means by "my new photos".
+     * member took with the phone's camera. Only the camera's own folders count: "DCIM/Camera" (and what the camera keeps
+     * inside it), and the numbered folders of the cameras that follow the old standard ("DCIM/100ANDRO", "DCIM/100MEDIA").
+     * Every other folder under DCIM, and DCIM itself, belongs to another app
+     * (Facebook, Snapchat, Google Photos' "Restored", an editor's or a scanner's), and so do screenshots, screen
+     * recordings, downloads and pictures that came in by WhatsApp or Messages: not what anybody means by "my new photos".
      */
     fun isCameraFolder(relativePath: String?): Boolean {
         val path = relativePath?.trim()?.trimStart('/') ?: return false
@@ -100,9 +103,16 @@ object AutoPick {
         val parts = path.split('/').filter { it.isNotEmpty() }
         // Hidden folders hold what a gallery has thrown away (Samsung's ".Trash") or hidden on purpose.
         if (parts.any { it.startsWith(".") }) return false
-        return parts.none { part ->
-            val p = part.lowercase()
-            p.contains("screenshot") || p.contains("screen recording") || p.contains("screenrecord") || p.contains("screen_record")
-        }
+        if (parts.any { part ->
+                val p = part.lowercase()
+                p.contains("screenshot") || p.contains("screen recording") || p.contains("screenrecord") || p.contains("screen_record")
+            }
+        ) return false
+        if (parts.size < 2) return false
+        val folder = parts[1]
+        return folder.equals("Camera", ignoreCase = true) || CAMERA_NUMBERED.matches(folder)
     }
+
+    /** The standard's camera folders: three digits, then five letters, digits or underscores ("100ANDRO", "101MSDCF"). */
+    private val CAMERA_NUMBERED = Regex("^[1-9][0-9]{2}[A-Za-z0-9_]{5}$")
 }

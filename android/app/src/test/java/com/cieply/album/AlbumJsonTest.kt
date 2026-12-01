@@ -45,8 +45,8 @@ class AlbumJsonTest {
     @Test
     fun `the album says whether it already holds a file`() {
         assertNull(AlbumJson.have("""{"have":null}"""))
-        assertEquals(Have("p7", false), AlbumJson.have("""{"have":{"id":"p7","status":"READY","mine":false}}"""))
-        assertEquals(Have("p8", true), AlbumJson.have("""{"have":{"id":"p8","status":"PENDING","mine":true}}"""))
+        assertEquals(Have("p7", false, "READY"), AlbumJson.have("""{"have":{"id":"p7","status":"READY","mine":false}}"""))
+        assertEquals(Have("p8", true, "PENDING"), AlbumJson.have("""{"have":{"id":"p8","status":"PENDING","mine":true}}"""))
     }
 
     @Test

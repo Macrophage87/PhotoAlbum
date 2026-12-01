@@ -82,6 +82,19 @@ class AutoPickTest {
     }
 
     @Test
+    fun leavesOutOtherAppsFoldersUnderDcim() {
+        assertTrue(AutoPick.isCameraFolder("DCIM/Camera/Burst/"))
+        assertTrue(AutoPick.isCameraFolder("DCIM/100MEDIA/"))
+        assertTrue(AutoPick.isCameraFolder("DCIM/101MSDCF/"))
+        assertFalse(AutoPick.isCameraFolder("DCIM/Facebook/"))
+        assertFalse(AutoPick.isCameraFolder("DCIM/Snapchat/"))
+        assertFalse(AutoPick.isCameraFolder("DCIM/Restored/"))
+        assertFalse(AutoPick.isCameraFolder("DCIM/CamScanner/"))
+        assertFalse(AutoPick.isCameraFolder("DCIM/"))
+        assertFalse(AutoPick.isCameraFolder("DCIM/Camera/.hidden/"))
+    }
+
+    @Test
     fun theSameFileFoundTwiceInOneLookIsQueuedOnce() {
         val (fresh, next) = AutoPick.plan(AutoPick.start(1000), listOf(Found("a", 1100), Found("a", 1100), Found("b", 1050)), emptySet(), emptySet())
         assertEquals(listOf("b", "a"), fresh.map { it.key })
