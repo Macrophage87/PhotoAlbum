@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { getApiViewer } from "@/lib/auth/viewer";
-import { albumSlides, collectionSlides, slideChoices, slideExtras, tripSlides, type Slide, type SlideChoices } from "@/lib/photos/slideshow";
+import { albumSlides, collectionSlides, photoSlides, slideChoices, slideExtras, tripSlides, type Slide, type SlideChoices } from "@/lib/photos/slideshow";
 import { parseGalleryFilter } from "@/lib/photos/filters";
 import { CAST_LINK_MS, castUrl, castVideoUrl } from "@/lib/cast/link";
 
@@ -23,6 +23,9 @@ const versionOf = (src: string) => Number(new URL(src, "http://album").searchPar
  * Each slide also says who is in it and where it was taken, for the caption and the small map on the television.
  * `?clips=1` puts the family's own clips among the photographs, each with an address the television plays it from
  * (`video`) and its length; an app that cannot play them does not ask, and gets photographs only.
+ *
+ * `?photo=<id>` (more than once, a few dozen at most) asks for those photographs alone, in that order: what the app
+ * casts when a member sends the photo they are looking at to a television.
  */
 export async function GET(request: Request) {
   const viewer = await getApiViewer(request);
@@ -33,7 +36,8 @@ export async function GET(request: Request) {
   // `all=1` is the whole album, which is only ever shown narrowed: a search that can be watched.
   const all = params.get("all") === "1";
   const clips = params.get("clips") === "1";
-  if ([Boolean(tripSlug), Boolean(collectionSlug), all].filter(Boolean).length !== 1) return Response.json({ error: "Say which trip or which collection." }, { status: 400 });
+  const photoIds = params.getAll("photo").filter(Boolean);
+  if ([Boolean(tripSlug), Boolean(collectionSlug), all, photoIds.length > 0].filter(Boolean).length !== 1) return Response.json({ error: "Say which trip or which collection." }, { status: 400 });
 
   // A member is asking, so the words may match what members read, and who is in the picture may be asked about.
   const filter = { ...parseGalleryFilter({ q: params.getAll("q"), uploader: params.getAll("uploader"), person: params.getAll("person"), activity: params.getAll("activity"), year: params.getAll("year") }, { member: true }), kind: null };
@@ -43,7 +47,11 @@ export async function GET(request: Request) {
   let choices: SlideChoices;
   // A collection somebody has put in order is shown in that order, not by day.
   let arranged = false;
-  if (all) {
+  if (photoIds.length > 0) {
+    title = "Photos";
+    slides = await photoSlides(photoIds, clips);
+    choices = { total: slides.length, members: [], people: [], activities: [] };
+  } else if (all) {
     title = "The whole album";
     [slides, choices] = await Promise.all([albumSlides({ ...filter, activityId: null }, clips), slideChoices({})]);
   } else if (tripSlug) {

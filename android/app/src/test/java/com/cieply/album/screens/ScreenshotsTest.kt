@@ -1,0 +1,317 @@
+package com.cieply.album.screens
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.printToString
+import androidx.compose.ui.unit.Density
+import com.cieply.album.AlbumApi
+import com.cieply.album.AlbumItem
+import com.cieply.album.AlbumTheme
+import com.cieply.album.BrowseScreen
+import com.cieply.album.ExploreKind
+import com.cieply.album.ExploreScreen
+import com.cieply.album.HomeScreen
+import com.cieply.album.Limits
+import com.cieply.album.Member
+import com.cieply.album.MenuScreen
+import com.cieply.album.Tab
+import com.cieply.album.TabFrame
+import com.cieply.album.MoreScreen
+import com.cieply.album.PeopleScreen
+import com.cieply.album.PlaceScreen
+import com.cieply.album.SetupScreen
+import com.cieply.album.Show
+import com.cieply.album.ShowsScreen
+import com.cieply.album.TokenStore
+import com.cieply.album.Viewer
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Draws the app's main screens to pictures, on the build machine, against a pretend album (FakeAlbum): what a change
+ * to the app's looks is judged by, before and after. Run with `./gradlew testDebugUnitTest -Pscreenshots`; the
+ * pictures land in app/build/screenshots, each with what a screen reader would be told beside it (the .txt).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-xhdpi")
+class ScreenshotsTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private lateinit var album: FakeAlbum
+    private lateinit var api: AlbumApi
+
+    private val anna = Member("anna@example.com", "Anna", Limits(50_000_000, 200_000_000, 60, setOf("image/jpeg"), setOf("video/mp4")))
+    private val capeCod = Show("trip", "cape-cod-2026", "Cape Cod, summer 2026", "Aug 8 – 21, 2026", 412, id = "t0", cover = "/pic/100/thumb.jpg", description = "Two weeks at the cottage in Wellfleet with everybody.", startDate = "2026-08-08", endDate = "2026-08-21", timezone = "America/New_York")
+
+    @Before
+    fun start() {
+        album = FakeAlbum()
+        api = AlbumApi(album.url, "pretend")
+        AlbumApi.current = "pretend"
+        AlbumApi.signedOut.value = false
+        // The app's spinners never stop turning, so the clock is moved by hand.
+        rule.mainClock.autoAdvance = false
+    }
+
+    @After
+    fun stop() {
+        album.close()
+    }
+
+    /** The app as the phone shows it; `fontScale` is the "Font size" setting, 1 being the phone's usual. */
+    private fun show(fontScale: Float = 1f, dark: Boolean = false, content: @Composable () -> Unit) {
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                AlbumTheme(dark = dark) { Surface(Modifier.fillMaxSize()) { content() } }
+            }
+        }
+        settle()
+    }
+
+    /** Lets the pretend album answer and the screen draw what it said. */
+    private fun settle() {
+        repeat(40) {
+            Thread.sleep(50)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            rule.mainClock.advanceTimeBy(100)
+        }
+    }
+
+    private fun tap(text: String) {
+        rule.onAllNodesWithText(text, substring = true).onFirst().performClick()
+        settle()
+    }
+
+    /** Writes the screen as it now is: a .png, a smaller .jpg, and what a screen reader is told. */
+    private fun capture(name: String) {
+        val folder = File("build/screenshots").apply { mkdirs() }
+        val png = File(folder, "$name.png")
+        captureScreenRoboImage(png.path)
+        BitmapFactory.decodeFile(png.path)?.let { bitmap ->
+            File(folder, "$name.jpg").outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        }
+        val roots = rule.onAllNodes(isRoot())
+        val said = (0 until roots.fetchSemanticsNodes().size).joinToString("\n----\n") { roots[it].printToString(maxDepth = Int.MAX_VALUE) }
+        File(folder, "$name.txt").writeText(said)
+    }
+
+    private val photos = (0 until 12).map { AlbumItem("ph-$it", "/pic/$it/thumb.jpg", "2026-08-1${it % 9}", false, true, medium = "/pic/$it/medium.jpg", caption = "Sunset from the dunes", place = "Wellfleet, Massachusetts", page = "/photos/ph-$it") }
+
+    @Composable
+    private fun Home() = HomeScreen(api, album.url, anna, onMember = {}, onUpload = {}, onQueue = {}, onSlideshow = {}, onBrowse = {}, onPeople = {}, onOpen = {}, frame = { TabFrame(Tab.HOME, {}, it) })
+
+    @Composable
+    private fun Photos() = ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}, frame = { TabFrame(Tab.PHOTOS, {}, it) }, onMap = {})
+
+    @Composable
+    private fun Trips() = BrowseScreen(api, onOpen = {}, frame = { TabFrame(Tab.TRIPS, {}, it) })
+
+    @Composable
+    private fun More() = MenuScreen(waiting = null, onExplore = {}, onPeople = {}, onMap = {}, onUpload = {}, onQueue = {}, onRecord = {}, onOutings = {}, onSlideshow = {}, onSettings = {}, frame = { TabFrame(Tab.MORE, {}, it) })
+
+    @Test
+    fun home() {
+        show { Home() }
+        capture("home")
+    }
+
+    @Test
+    fun homeLargeText() {
+        show(fontScale = 1.5f) { Home() }
+        capture("home-large-text")
+    }
+
+    @Test
+    fun homeDark() {
+        show(dark = true) { Home() }
+        capture("home-dark")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun homeTablet() {
+        show { Home() }
+        capture("tablet-home")
+    }
+
+    @Test
+    fun timeline() {
+        show { Photos() }
+        capture("timeline")
+    }
+
+    @Test
+    fun timelineLargeText() {
+        show(fontScale = 1.5f) { Photos() }
+        capture("timeline-large-text")
+    }
+
+    @Test
+    fun timelineDark() {
+        show(dark = true) { Photos() }
+        capture("timeline-dark")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun timelineTablet() {
+        show { Photos() }
+        capture("tablet-timeline")
+    }
+
+    @Test
+    fun timelineFilters() {
+        show { Photos() }
+        tap("Filter")
+        capture("timeline-filters")
+    }
+
+    @Test
+    fun search() {
+        show { ExploreScreen(api, album.url, ExploreKind.SEARCH, onBack = {}, words = "beach") }
+        capture("search")
+    }
+
+    @Test
+    fun favourites() {
+        show { ExploreScreen(api, album.url, ExploreKind.FAVOURITES, onBack = {}) }
+        capture("favourites")
+    }
+
+    @Test
+    fun browse() {
+        show { Trips() }
+        capture("browse")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun browseTablet() {
+        show { Trips() }
+        capture("tablet-browse")
+    }
+
+    @Test
+    fun more() {
+        show { More() }
+        capture("more")
+    }
+
+    @Test
+    fun trip() {
+        show { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("trip")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun tripTablet() {
+        show { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("tablet-trip")
+    }
+
+    @Test
+    fun tripDark() {
+        show(dark = true) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("trip-dark")
+    }
+
+    @Test
+    fun tripHugeText() {
+        show(fontScale = 2f) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("trip-huge-text")
+    }
+
+    @Test
+    fun timelineHugeText() {
+        show(fontScale = 2f) { Photos() }
+        capture("timeline-huge-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun homeLandscape() {
+        show { Home() }
+        capture("landscape-home")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun photoLandscape() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("landscape-photo")
+    }
+
+    @Test
+    fun photo() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("photo")
+    }
+
+    @Test
+    fun photoLargeText() {
+        show(fontScale = 1.5f) { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("photo-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun photoTablet() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("tablet-photo")
+    }
+
+    @Test
+    fun people() {
+        show { PeopleScreen(api, album.url, onBack = {}) }
+        capture("people")
+    }
+
+    @Test
+    fun settings() {
+        show { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
+        capture("settings")
+    }
+
+    @Test
+    fun settingsDark() {
+        show(dark = true) { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
+        capture("settings-dark")
+    }
+
+    @Test
+    fun tvShows() {
+        show { ShowsScreen(api, onBack = {}, onChoose = {}) }
+        capture("tv-shows")
+    }
+
+    @Test
+    fun signIn() {
+        show { SetupScreen(TokenStore(rule.activity), handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
+        capture("sign-in")
+    }
+}

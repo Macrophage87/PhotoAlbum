@@ -16,10 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -63,6 +60,9 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 
 /*
  * Garmin, and route files shared from other apps. A member who wears a Garmin pastes their own Personal API key into
@@ -383,7 +383,7 @@ private fun KeepHealthSwitch() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Send heart rate, cadence and power", fontWeight = FontWeight.Bold)
+            Text("Send heart rate, cadence and power", style = MaterialTheme.typography.titleSmall)
             Text(
                 if (on) "Route files go to the album with everything the watch recorded."
                 else "Taken out before a route file is sent: the album gets the route, the times and the heights.",
@@ -423,10 +423,10 @@ internal fun GarminSettings() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Garmin", fontWeight = FontWeight.Bold)
+            SectionTitle("Garmin")
             if (!connected) {
                 Text("If you wear a Garmin, the app can fetch your activities each day for you to add to a trip. Make a Personal API key in Garmin Connect on the web (Settings, Personal API Key) and paste it here.")
-                Text("The key stays on this phone, locked. It is never sent to the album: only the activities you choose are.", style = MaterialTheme.typography.bodySmall)
+                Hint("The key stays on this phone, locked. It is never sent to the album: only the activities you choose are.")
                 OutlinedTextField(
                     value = typed,
                     onValueChange = { typed = it },
@@ -453,13 +453,13 @@ internal fun GarminSettings() {
                     }
                 }) { Text(if (busy) "Checking the key…" else "Save the key") }
             } else {
-                Text("Connected. The app asks Garmin for your activities once a day.", color = Good)
+                Said("Connected. The app asks Garmin for your activities once a day.")
                 if (checkedAt > 0) {
                     val at = Instant.ofEpochMilli(checkedAt).atZone(ZoneId.systemDefault())
                     Text("Last asked ${dayText(at.toLocalDate())} at ${timeText(at.toLocalTime())}.", style = MaterialTheme.typography.bodySmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = !busy, onClick = {
+                    OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
                         busy = true
                         scope.launch {
                             if (trying({ problem = it }) { withContext(Dispatchers.IO) { GarminApi.check(context) } } != null) {
@@ -470,11 +470,11 @@ internal fun GarminSettings() {
                             again++
                         }
                     }) { Text(if (busy) "Asking Garmin…" else "Ask Garmin now") }
-                    OutlinedButton(enabled = !busy, onClick = { removing = true }) { Text("Remove the key") }
+                    OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { removing = true }) { Text("Remove the key") }
                 }
             }
-            (problem ?: stored.takeIf { connected })?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
-            said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+            (problem ?: stored.takeIf { connected })?.let { Problem(it) }
+            said?.let { Said(it) }
             KeepHealthSwitch()
         }
     }
@@ -489,9 +489,7 @@ internal fun OutingsButton(onOpen: () -> Unit) {
     if (!connected && waiting == 0) return
     // A key pasted before an update that brought the daily check is given one.
     LaunchedEffect(connected) { if (connected) GarminWorker.schedule(context) }
-    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onOpen) {
-        Text(if (waiting == 0) "Garmin activities to add: none waiting" else if (waiting == 1) "Garmin activities to add: 1 waiting" else "Garmin activities to add: $waiting waiting")
-    }
+    Line("Garmin activities", if (waiting == 0) "None waiting to be added." else if (waiting == 1) "1 waiting to be added to a trip." else "$waiting waiting to be added to a trip.", icon = AlbumIcons.Watch, onClick = onOpen)
 }
 
 /** Choosing the trip a route goes to, starting from the one its day falls on. */
@@ -521,7 +519,7 @@ private fun TripChooser(api: AlbumApi, title: String, day: String?, sending: Boo
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("It becomes an activity on the trip, with its route on the map. Only whoever made the trip, or an admin, can add one.")
                 Line("Trip", trip?.title ?: "Choose a trip") { choosing = true }
-                if (!mayAdd) Text("Only whoever made this trip, or an admin, can add a route. Choose another trip.", color = Rust, modifier = Modifier.announced())
+                if (!mayAdd) Problem("Only whoever made this trip, or an admin, can add a route. Choose another trip.")
                 // Only the suggestion failed to load: the trip can still be chosen by hand, or the suggestion asked for again.
                 problem?.let { TryAgain(it) { again++ } }
             }
@@ -582,23 +580,22 @@ internal fun OutingsScreen(api: AlbumApi, onBack: () -> Unit) {
         })
     }
 
+    Page("Garmin activities", onBack = onBack) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         // How it is going and how it ended stay above the list, in sight however far down the list has been scrolled.
         if (busy != null || problem != null || said != null) {
             Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 busy?.let { Progress(it) }
-                problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
-                said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+                problem?.let { Problem(it) }
+                said?.let { Said(it) }
             }
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                    Heading("Garmin activities to add")
+                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Your recent Garmin activities. Add each one to the trip it was on, or skip it. Either way it is not offered again.")
-                    if (!connected) Text("Garmin is not connected on this phone. Paste your key in Settings, under Advanced.", color = Rust)
-                    else if (stored != null && problem == null) Text(stored, color = Rust)
+                    if (!connected) Problem("Garmin is not connected on this phone. Paste your key in Settings, under Advanced.")
+                    else if (stored != null && problem == null) Problem(stored)
                     if (connected) {
                         OutlinedButton(enabled = busy == null, onClick = {
                             scope.launch {
@@ -616,15 +613,16 @@ internal fun OutingsScreen(api: AlbumApi, onBack: () -> Unit) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(outing.name, fontWeight = FontWeight.Bold)
-                        Text(TrackFiles.line(outing), style = MaterialTheme.typography.bodySmall)
+                        Hint(TrackFiles.line(outing))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(enabled = busy == null, onClick = { problem = null; choosing = outing }) { Text("Add to a trip") }
-                            OutlinedButton(enabled = busy == null, onClick = { skipping = outing }) { Text("Skip") }
+                            Button(modifier = Modifier.weight(1f), enabled = busy == null, onClick = { problem = null; choosing = outing }) { Text("Add to a trip") }
+                            OutlinedButton(modifier = Modifier.weight(1f), enabled = busy == null, onClick = { skipping = outing }) { Text("Skip") }
                         }
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -724,29 +722,29 @@ internal fun SharedTracksScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Un
         })
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedButton(onClick = onBack) { Text("‹ Back") }
-        Heading("Add a route to a trip")
+    Page("Add a route to a trip", onBack = onBack) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = ScreenEdge, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val list = files
         if (list == null) Progress("Reading the file…")
-        if (uris.size > MOST_SHARED_FILES) Text("Only the first $MOST_SHARED_FILES files are shown. Share the others again afterwards.", color = Rust)
+        if (uris.size > MOST_SHARED_FILES) Problem("Only the first $MOST_SHARED_FILES files are shown. Share the others again afterwards.")
         for (file in list ?: emptyList()) {
             Column {
                 Text(file.name, fontWeight = FontWeight.Bold)
                 when {
                     file.problem != null -> Text(file.problem, color = Rust, style = MaterialTheme.typography.bodySmall)
-                    file.key != null && file.key in handled -> Text("${file.kind} file, already added from this phone. Adding it again to the same trip changes nothing.", style = MaterialTheme.typography.bodySmall)
-                    else -> Text("${file.kind} file" + if (file.kind == TrackKind.TCX) ", added as GPX, which the album reads." else ".", style = MaterialTheme.typography.bodySmall)
+                    file.key != null && file.key in handled -> Hint("${file.kind} file, already added from this phone. Adding it again to the same trip changes nothing.")
+                    else -> Hint("${file.kind} file" + if (file.kind == TrackKind.TCX) ", added as GPX, which the album reads." else ".")
                 }
             }
         }
-        if (!Tracks.keepHealth(context)) Text("Heart rate, cadence and power are taken out before the file goes to the album. You can change this in Settings, under Advanced.", style = MaterialTheme.typography.bodySmall)
+        if (!Tracks.keepHealth(context)) Hint("Heart rate, cadence and power are taken out before the file goes to the album. You can change this in Settings, under Advanced.")
         busy?.let { Progress(it) }
-        problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+        problem?.let { Problem(it) }
         for (line in results.value) Text(line, modifier = Modifier.announced())
         if (list != null) Button(modifier = Modifier.fillMaxWidth(), enabled = sendable.isNotEmpty() && busy == null, onClick = { problem = null; results.value = emptyList(); choosing = true }) {
             Text(if (sendable.isEmpty()) "Nothing here can be added" else if (sendable.size == 1) "Choose the trip to add it to" else "Choose the trip to add these ${sendable.size} to")
         }
+    }
     }
 }
 

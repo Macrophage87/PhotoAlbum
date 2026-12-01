@@ -129,6 +129,36 @@ export async function albumSlides(filter: GalleryFilter, clips = false): Promise
   return photos.map((p) => toSlide(p, true));
 }
 
+/** The most photographs that can be asked for by name at once (`photoSlides`). */
+export const NAMED_SLIDES = 60;
+
+/**
+ * These photographs and no others, in the order they were asked for: what the phone app casts when a member is
+ * looking at a photo (from the timeline, a search, somebody's page) and sends it to a television. Anything that is
+ * gone, in the trash, or not something a slideshow can show is left out.
+ */
+export async function photoSlides(ids: string[], clips = false): Promise<Slide[]> {
+  const wanted = [...new Set(ids)].slice(0, NAMED_SLIDES);
+  if (wanted.length === 0) return [];
+  const photos = await db.photo.findMany({
+    where: {
+      ...NOT_TRASHED,
+      status: "READY",
+      AND: [
+        clips ? SHOWABLE_WITH_CLIPS.AND[0] : { kind: "PHOTO", width: { not: null } },
+        { OR: [{ tripId: null }, { trip: { deletingAt: null } }] },
+      ],
+      id: { in: wanted },
+    },
+    select: { id: true, imageVersion: true, width: true, height: true, title: true, membersTitle: true, caption: true, takenAt: true, tzOffsetMin: true, placeName: true, trip: { select: { timezone: true } } },
+  });
+  const found = new Map(photos.map((p) => [p.id, p]));
+  return wanted.flatMap((id) => {
+    const p = found.get(id);
+    return p ? [toSlide(p, true)] : [];
+  });
+}
+
 export type SlideChoices = {
   /** How many photographs the slideshow has with nothing asked, so a narrowed one can say "12 of 340". */
   total: number;

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import androidx.compose.foundation.layout.size
 
 /*
  * Adding new photos and videos to the album by themselves, for a member who switches it on. What the camera adds to
@@ -291,7 +291,7 @@ internal fun AutoUploadSwitch() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Add new photos by themselves", fontWeight = FontWeight.Bold)
+                Text("Add new photos by themselves", style = MaterialTheme.typography.titleSmall)
                 Text(
                     if (on) "New photos and videos from this phone's camera are added to the album on their own, as if you had chosen them."
                     else "Off: only what you choose is added to the album.",
@@ -333,7 +333,7 @@ internal fun AutoUploadSwitch() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Also use mobile data", fontWeight = FontWeight.Bold)
+                    SectionTitle("Also use mobile data")
                     Text(
                         if (mobileData) "On: photos added by themselves go over mobile data when there is no Wi-Fi. This can use up a data plan, and can cost extra abroad."
                         else "Off: photos added by themselves wait until this phone is on Wi-Fi. Photos you choose yourself do not wait for this.",
@@ -358,7 +358,7 @@ internal fun AutoUploadSwitch() {
             )
             OutlinedButton(onClick = openSettings) { Text("Open the app's settings") }
         } else if (!allowed) {
-            Text("Switching it on asks Android to let the app see all your photos and videos, and the places inside them.", style = MaterialTheme.typography.bodySmall)
+            Hint("Switching it on asks Android to let the app see all your photos and videos, and the places inside them.")
         }
     }
 }

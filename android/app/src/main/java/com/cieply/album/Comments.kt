@@ -10,13 +10,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +37,7 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
+import androidx.compose.foundation.layout.size
 
 /*
  * Family comments on a photo, as the website has them: who is in it, or a memory of it. Only signed-in members read
@@ -155,9 +153,9 @@ private suspend fun <T> talking(say: (String?) -> Unit, what: () -> T): T? = try
 
 /** The viewer's Comments button, for the photo on screen: opens its comments. */
 @Composable
-internal fun CommentsButton(api: AlbumApi, item: AlbumItem) {
+internal fun CommentsButton(api: AlbumApi, item: AlbumItem, modifier: Modifier = Modifier) {
     var open by remember(item.id) { mutableStateOf(false) }
-    OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { open = true }) { Text("Comments", color = Color.White) }
+    ViewerAction(AlbumIcons.Comment, "Comments", modifier = modifier) { open = true }
     if (open) CommentsDialog(api, item, onClose = { open = false })
 }
 
@@ -257,7 +255,7 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                    problem?.let { Problem(it) }
                 }
             },
             confirmButton = {
@@ -277,7 +275,7 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
             LazyColumn(Modifier.heightIn(max = 520.dp), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item(key = "intro") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Say who is in it, or share a memory. Only signed-in family members see comments.", style = MaterialTheme.typography.bodySmall)
+                        Hint("Say who is in it, or share a memory. Only signed-in family members see comments.")
                         if (now == null && !asked) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             CircularProgressIndicator()
                             Text("Asking the album…")
@@ -289,7 +287,7 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                 if (now != null) {
                     items(now.comments, key = { "comment-${it.id}" }) { c ->
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(CommentJson.byline(c), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                            Text(CommentJson.byline(c), style = MaterialTheme.typography.labelMedium)
                             Text(c.body)
                             if (c.canChange) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -312,9 +310,9 @@ internal fun CommentsDialog(api: AlbumApi, item: AlbumItem, onClose: () -> Unit)
                                 )
                                 Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && draft.isNotBlank(), onClick = { add() }) { Text(if (busy) "Adding…" else "Add comment") }
                             } else {
-                                Text("This photo is in the trash, so it cannot take new comments until it is restored.", style = MaterialTheme.typography.bodySmall)
+                                Hint("This photo is in the trash, so it cannot take new comments until it is restored.")
                             }
-                            problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                            problem?.let { Problem(it) }
                         }
                     }
                 }

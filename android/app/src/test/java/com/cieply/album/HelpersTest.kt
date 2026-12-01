@@ -331,4 +331,43 @@ class HelpersTest {
         assertEquals(2, Helpers.sampleSize(8160, 6120))
         assertEquals(4, Helpers.sampleSize(8200, 6000))
     }
+
+    @Test
+    fun `photos are asked for by name, in order`() {
+        assertEquals("photo=a&photo=b", Helpers.photoQuery(listOf("a", "b")))
+        assertEquals("photo=a&clips=1", Helpers.photoQuery(listOf("a"), true))
+    }
+
+    @Test
+    fun `a long list is cast from around the photo that was open`() {
+        val ids = (0 until 1000).map { "p$it" }
+        assertEquals(ids.take(5), Helpers.castWindow(ids.take(5), 3))
+        val window = Helpers.castWindow(ids, 300)
+        assertEquals(Helpers.CAST_MOST, window.size)
+        assertEquals("p240", window.first())
+        assertEquals("p0", Helpers.castWindow(ids, 10).first())
+        assertEquals("p999", Helpers.castWindow(ids, 999).last())
+    }
+
+    @Test
+    fun `the piece holding the open photo is asked for first`() {
+        val ids = (0 until 150).map { "p$it" }
+        val chunks = Helpers.castChunks(ids, "p130")
+        assertEquals(listOf(30, 60, 60), chunks.map { it.size })
+        assertEquals("p120", chunks[0].first())
+        assertEquals(ids.toSet(), chunks.flatten().toSet())
+        assertEquals("p0", Helpers.castChunks(ids, null)[0].first())
+    }
+
+    @Test
+    fun `looking within a trip takes what the album found and what the photos say`() {
+        val a = AlbumItem("a", "t", null, false, true, caption = "Low tide at the Lighthouse")
+        val b = AlbumItem("b", "t", null, false, true, place = "Pemaquid Point")
+        val c = AlbumItem("c", "t", null, false, true)
+        val all = listOf(a, b, c)
+        assertEquals(all, Helpers.within(all, "  ", null))
+        assertEquals(listOf(a), Helpers.within(all, "lighthouse tide", null))
+        assertEquals(listOf(a, c), Helpers.within(all, "lighthouse", setOf("c")))
+        assertEquals(emptyList<AlbumItem>(), Helpers.within(all, "grandma", emptySet()))
+    }
 }

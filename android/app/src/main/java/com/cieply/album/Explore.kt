@@ -1,5 +1,9 @@
 package com.cieply.album
 
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +12,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,9 +32,7 @@ import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,6 +66,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import androidx.compose.foundation.layout.size
 
 /*
  * The website's ways of looking through the whole album at once, in the app: the Timeline, Search, Favorites,
@@ -69,7 +77,7 @@ import java.util.Locale
 /** Which of the album-wide pages is open. */
 enum class ExploreKind(val title: String) {
     TIMELINE("Timeline"),
-    SEARCH("Search"),
+    SEARCH("Find photos"),
     FAVOURITES("Favorites"),
     UNASSIGNED("Photos without a trip"),
     ON_THIS_DAY("On this day"),
@@ -209,82 +217,81 @@ private suspend fun <T> fetched(say: (String?) -> Unit, what: () -> T): T? = try
     null
 }
 
-/** A choice among a few, drawn filled when it is the one in force, and said to a screen reader as chosen or not. */
+/** Narrowing the photos down, as a page of its own: who is in them, which year, what kind, and who added them. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Pick(label: String, chosen: Boolean, onClick: () -> Unit) {
-    val spoken = Modifier.heightIn(min = 48.dp).semantics {
-        selected = chosen
-        role = Role.RadioButton
-    }
-    if (chosen) Button(modifier = spoken, onClick = onClick) { Text(label, maxLines = 1) } else OutlinedButton(modifier = spoken, onClick = onClick) { Text(label, maxLines = 1) }
-}
-
-/** Narrowing the photos down: who is in them, which year, what kind, and who added them. */
-@Composable
-private fun FilterDialog(choices: FilterChoices?, problem: String?, filter: BrowseFilter, withSender: Boolean, onRetry: () -> Unit, onApply: (BrowseFilter) -> Unit, onClose: () -> Unit) {
+private fun FilterPage(choices: FilterChoices?, problem: String?, filter: BrowseFilter, withSender: Boolean, onRetry: () -> Unit, onApply: (BrowseFilter) -> Unit, onClose: () -> Unit) {
     var draft by remember { mutableStateOf(filter) }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Narrow it down") },
-        confirmButton = { Button(onClick = { onApply(draft) }) { Text("Show these photos") } },
-        dismissButton = { OutlinedButton(onClick = { draft = BrowseFilter(words = filter.words) }) { Text("Clear") } },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                // Who, which years and who added them could not be fetched: said, with a way to ask again.
-                if (choices == null) problem?.let { said -> item { TryAgain(said, onRetry) } }
-                if (choices == null && problem == null) item { Progress("Fetching the choices…") }
-                if (choices != null) {
-                    val humans = choices.people.filter { !it.pet }
-                    val pets = choices.people.filter { it.pet }
-                    for ((heading, list) in listOf("Who is in it" to humans, "Pets" to pets)) {
-                        if (list.isEmpty()) continue
-                        item(key = "h-$heading") {
-                            Column {
-                                Text(heading, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-                                if (heading != "Pets") Text("Choose several for the photos they are all in.", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        listItems(list, key = { "p-${it.id}" }) { who ->
-                            val on = who.id in draft.people
-                            Line(who.name, "", on) { draft = draft.copy(people = if (on) draft.people - who.id else draft.people + who.id) }
-                        }
-                    }
-                    if (choices.years.isNotEmpty()) {
-                        item(key = "h-year") { Text("Year", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
-                        item(key = "y-any") { Line("Any year", "", draft.year == null) { draft = draft.copy(year = null) } }
-                        listItems(choices.years, key = { "y-$it" }) { y -> Line(y.toString(), "", draft.year == y) { draft = draft.copy(year = y) } }
-                    }
-                    item(key = "h-kind") { Text("Type", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
-                    item(key = "k-any") { Line("Photos and videos", "", draft.kind == null) { draft = draft.copy(kind = null) } }
-                    listItems(Exploring.KINDS, key = { "k-${it.first}" }) { k -> Line(k.second, "", draft.kind == k.first) { draft = draft.copy(kind = k.first) } }
-                    if (withSender && choices.uploaders.isNotEmpty()) {
-                        item(key = "h-sender") { Text("Added by", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
-                        item(key = "u-any") { Line("Anyone", "", draft.uploader == null) { draft = draft.copy(uploader = null) } }
-                        listItems(choices.uploaders, key = { "u-${it.id}" }) { u -> Line(u.label, "", draft.uploader == u.id) { draft = draft.copy(uploader = u.id) } }
-                    }
+    val gap = Arrangement.spacedBy(8.dp)
+    Page("Filter photos", onClose) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = ScreenEdge, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Who, which years and who added them could not be fetched: said, with a way to ask again.
+            if (choices == null) problem?.let { said -> TryAgain(said, onRetry) }
+            if (choices == null && problem == null) Progress("Fetching the choices…")
+            if (choices != null) {
+                val humans = choices.people.filter { !it.pet }
+                val pets = choices.people.filter { it.pet }
+                for ((heading, list) in listOf("Who is in it" to humans, "Pets" to pets)) {
+                    if (list.isEmpty()) continue
+                    SectionTitle(heading)
+                    if (heading != "Pets") Hint("Choose several for the photos they are all in.")
+                    EvenRows(list.map { who -> cell { m ->
+                        val on = who.id in draft.people
+                        ChoiceChip(who.name, on, m, multi = true) { draft = draft.copy(people = if (on) draft.people - who.id else draft.people + who.id) }
+                    } })
+                }
+                if (choices.years.isNotEmpty()) {
+                    SectionTitle("Year")
+                    EvenRows(
+                        listOf<@Composable (Modifier) -> Unit>({ m -> ChoiceChip("Any year", draft.year == null, m) { draft = draft.copy(year = null) } }) +
+                            choices.years.map { y -> cell { m -> ChoiceChip(y.toString(), draft.year == y, m) { draft = draft.copy(year = y) } } },
+                        narrow = 3, wide = 6,
+                    )
+                }
+                SectionTitle("Type")
+                EvenRows(
+                    listOf<@Composable (Modifier) -> Unit>({ m -> ChoiceChip("Photos and videos", draft.kind == null, m) { draft = draft.copy(kind = null) } }) +
+                        Exploring.KINDS.map { k -> cell { m -> ChoiceChip(k.second, draft.kind == k.first, m) { draft = draft.copy(kind = k.first) } } },
+                )
+                if (withSender && choices.uploaders.isNotEmpty()) {
+                    SectionTitle("Added by")
+                    EvenRows(
+                        listOf<@Composable (Modifier) -> Unit>({ m -> ChoiceChip("Anyone", draft.uploader == null, m) { draft = draft.copy(uploader = null) } }) +
+                            choices.uploaders.map { u -> cell { m -> ChoiceChip(u.label, draft.uploader == u.id, m) { draft = draft.copy(uploader = u.id) } } },
+                    )
                 }
             }
-        },
-    )
+        }
+        // Always in view, however long the lists above are.
+        BottomPanel {
+            Button(modifier = Modifier.fillMaxWidth(), onClick = { onApply(draft) }) { Text("Show these photos") }
+            if (draft.copy(words = "").active) TextButton(modifier = Modifier.fillMaxWidth(), onClick = { draft = BrowseFilter(words = filter.words) }) { Text("Clear the filters") }
+        }
+    }
 }
+
+/** How many of the filters are in force, the words apart: said on the Filter button. */
+private fun filterCount(filter: BrowseFilter): Int = filter.people.size + listOfNotNull(filter.year, filter.kind, filter.uploader).size
 
 /**
  * One of the album-wide pages: its photos as a grid by day (or month, or year), more fetched as the grid nears its
- * end, each opened by a tap. Photos without a trip can also be chosen and put on one, as on the website.
+ * end, each opened by a tap. Photos without a trip can also be chosen and put on one, as on the website. `frame` is
+ * what the page sits in when it is one of the app's main four (the timeline is "Photos"); `words` is what to look
+ * for to begin with.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, onBack: () -> Unit) {
+internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, onBack: () -> Unit, frame: (@Composable (@Composable () -> Unit) -> Unit)? = null, words: String = "", onMap: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     val ranked = kind == ExploreKind.SEARCH || kind == ExploreKind.FAVOURITES
     val canNarrow = kind == ExploreKind.TIMELINE || kind == ExploreKind.SEARCH || kind == ExploreKind.UNASSIGNED
-    var filter by remember { mutableStateOf(BrowseFilter()) }
-    var typed by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(BrowseFilter(words = words.trim())) }
+    var typed by remember { mutableStateOf(words) }
     var choices by remember { mutableStateOf<FilterChoices?>(null) }
     var choicesProblem by remember { mutableStateOf<String?>(null) }
     var choicesAgain by remember { mutableIntStateOf(0) }
     var narrowing by remember { mutableStateOf(false) }
+    var ordering by remember { mutableStateOf(false) }
     var grouping by remember { mutableStateOf(if (kind == ExploreKind.ON_THIS_DAY) Grouping.YEAR else if (ranked) Grouping.IN_ORDER else Grouping.DAY) }
     var newest by remember { mutableStateOf(true) }
     var family by remember { mutableStateOf(false) }
@@ -382,189 +389,214 @@ internal fun ExploreScreen(api: AlbumApi, baseUrl: String, kind: ExploreKind, on
         )
         return
     }
+    if (narrowing) {
+        BackHandler { narrowing = false }
+        FilterPage(choices, choicesProblem, filter, withSender = true, onRetry = { choicesAgain++ }, onApply = { filter = it; narrowing = false }, onClose = { narrowing = false })
+        return
+    }
     BackHandler {
         if (selecting) {
             selecting = false
             chosen = emptySet()
         } else onBack()
     }
-    if (narrowing) {
-        FilterDialog(choices, choicesProblem, filter, withSender = true, onRetry = { choicesAgain++ }, onApply = { filter = it; narrowing = false }, onClose = { narrowing = false })
-    }
     if (choosingWhere) FilingDialog(api, filing, byDate = false, span = null, onChange = { filing = it }, onClose = { choosingWhere = false })
     val search = { filter = filter.copy(words = typed.trim()) }
-
-    Column(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            state = grid,
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }, contentType = "top") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                    Heading(kind.title)
-                    Text(
-                        when (kind) {
-                            ExploreKind.TIMELINE -> "Every trip's photos, day by day."
-                            ExploreKind.SEARCH -> "Look through captions, notes, titles, trips and collections. Try a place, a food, a year, or somebody's name."
-                            ExploreKind.FAVOURITES -> if (family) "What anybody in the family has marked, the ones most of us marked first." else "The photos you marked, the most recently marked first."
-                            ExploreKind.UNASSIGNED -> "Photos and videos added to the album that did not match a trip by date. Choose some to put them on a trip or in a collection."
-                            ExploreKind.ON_THIS_DAY -> "Photos taken on this day in earlier years."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (canNarrow) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = typed,
-                                onValueChange = { typed = it },
-                                label = { Text(if (kind == ExploreKind.SEARCH) "What to look for" else "Words to look for") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { search() }),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Button(onClick = search) { Text("Search") }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            OutlinedButton(onClick = { narrowing = true }) { Text("Narrow it down…") }
-                            if (filter.active) OutlinedButton(onClick = { typed = ""; filter = BrowseFilter() }) { Text("Clear the search") }
-                        }
-                        Exploring.filterLine(filter, choices).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    }
-                    if (kind == ExploreKind.FAVOURITES) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pick("Mine", !family) { family = false }
-                            Pick("Everyone's", family) { family = true }
-                        }
-                    }
+    val inOrder = if (kind == ExploreKind.SEARCH) "Best match first" else if (family) "Most loved first" else "Latest marked first"
+    if (ordering) {
+        AlertDialog(
+            onDismissRequest = { ordering = false },
+            title = { Text("Order and grouping") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (kind == ExploreKind.TIMELINE) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pick("Newest first", newest) { newest = true }
-                            Pick("Oldest first", !newest) { newest = false }
+                        SectionTitle("Which comes first")
+                        Line("Newest first", "", newest) { newest = true }
+                        Line("Oldest first", "", !newest) { newest = false }
+                    }
+                    SectionTitle("Group the photos")
+                    for (g in Grouping.values()) {
+                        if (g == Grouping.IN_ORDER && !ranked) continue
+                        Line(if (g == Grouping.IN_ORDER) inOrder else g.label, "", grouping == g) { grouping = g }
+                    }
+                }
+            },
+            confirmButton = { Button(onClick = { ordering = false }) { Text("Done") } },
+        )
+    }
+    val orderWords = listOfNotNull(
+        if (kind == ExploreKind.TIMELINE) (if (newest) "Newest first" else "Oldest first") else null,
+        if (grouping == Grouping.IN_ORDER) inOrder else grouping.label.lowercase(Locale.US).let { if (kind == ExploreKind.TIMELINE) it else it.replaceFirstChar { c -> c.uppercase() } },
+    ).joinToString(", ")
+    val tile = tileSize()
+
+    val page: @Composable () -> Unit = {
+        Column(Modifier.fillMaxSize().semantics { paneTitle = if (frame != null) "Photos" else kind.title }) {
+            TopBar(if (frame != null) "Photos" else kind.title, if (frame != null) null else onBack)
+            if (canNarrow && !selecting) {
+                // Stays put above the photos, so looking for something is always one tap away.
+                Row(Modifier.padding(start = ScreenEdge, end = ScreenEdge, bottom = 8.dp).widthIn(max = ReadingWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SearchField(typed, { typed = it }, if (kind == ExploreKind.SEARCH) "What to look for" else "Find a photo", Modifier.weight(1f), onSearch = search)
+                    Button(modifier = Modifier.heightIn(min = 56.dp), onClick = search) { Text("Find") }
+                }
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = tile),
+                state = grid,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ScreenEdge),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }, contentType = "top") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when (kind) {
+                            ExploreKind.TIMELINE -> {}
+                            ExploreKind.SEARCH -> if (filter.words.isBlank()) Hint("Look through captions, notes, titles, trips and collections. Try a place, a food, a year, or somebody's name.")
+                            ExploreKind.FAVOURITES -> Segmented(listOf("Mine", "Everyone's"), if (family) 1 else 0) { family = it == 1 }
+                            ExploreKind.UNASSIGNED -> Hint("Photos and videos added to the album that did not match a trip by date. Choose some to put them on a trip or in a collection.")
+                            ExploreKind.ON_THIS_DAY -> Hint("Photos taken on this day in earlier years.")
+                        }
+                        if (!selecting) {
+                            val n = filterCount(filter)
+                            val filterButton = share(1f) { m ->
+                                OutlinedButton(modifier = m, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp), onClick = { narrowing = true }) {
+                                    ButtonIcon(AlbumIcons.Tune)
+                                    Text(if (n == 0) "Filter" else "Filter ($n)")
+                                }
+                            }
+                            val orderButton = share(1f) { m ->
+                                OutlinedButton(
+                                    modifier = m.semantics { contentDescription = "Order and grouping: $orderWords" },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    onClick = { ordering = true },
+                                ) {
+                                    ButtonIcon(AlbumIcons.Sort)
+                                    Text(orderWords, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+            // What is listed goes on a television, in the order it is listed.
+                            val castButton = share(1f) { m -> CastButton(api, baseUrl, kind.title, m) { shown.map { it.id } } }
+                            // Kept to a comfortable width at the left of a tablet's grid.
+                            Box(Modifier.fillMaxWidth()) {
+                                Column(Modifier.widthIn(max = ReadingWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val mapButton = share(1f) { m -> OutlinedButton(modifier = m, onClick = { onMap?.invoke() }) { ButtonIcon(AlbumIcons.Map); Text("Map") } }
+                                    val narrow = listOfNotNull(filterButton.takeIf { canNarrow }, orderButton.takeIf { kind != ExploreKind.ON_THIS_DAY })
+                                    val see = listOfNotNull(mapButton.takeIf { onMap != null }, castButton.takeIf { shown.isNotEmpty() })
+                                    if (narrow.isNotEmpty()) ButtonRow(Modifier, *narrow.toTypedArray())
+                                    if (see.isNotEmpty()) ButtonRow(Modifier, *see.toTypedArray())
+                                }
+                            }
+                        }
+                        if (canNarrow && filter.active && !selecting) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    listOfNotNull(filter.words.takeIf { it.isNotBlank() }?.let { "Looking for “$it”." }, Exploring.filterLine(filter, choices).takeIf { it.isNotEmpty() }).joinToString(" "),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { typed = ""; filter = BrowseFilter() }) { Text("Clear and show all photos") }
+                            }
+                        }
+                        if (kind == ExploreKind.UNASSIGNED && all.isNotEmpty()) {
+                            if (selecting) {
+                                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { selecting = false; chosen = emptySet(); said = null }) { Text("Stop choosing photos") }
+                                Hint("Tap photos to choose them, then say where they go. Only photos you added can be moved, unless you are an admin.")
+                            } else {
+                                Button(modifier = Modifier.fillMaxWidth(), onClick = { selecting = true; chosen = emptySet(); said = null }) { Text("Put photos on a trip") }
+                            }
+                        }
+                        said?.let { Said(it) }
+                        // While photos are being chosen, what goes wrong is said beside the button at the bottom instead.
+                        if (!selecting) problem?.let { Problem(it) }
+                        if (items == null) Progress("Fetching the photos…")
+                        if (items != null) loadProblem?.let { failed -> TryAgain(failed) { again++ } }
+                        if (items != null && all.isEmpty() && loadProblem == null) {
+                            Text(
+                                when (kind) {
+                                    ExploreKind.TIMELINE -> if (filter.active) "Nothing in the album matches that. Try fewer words, or tap Clear and show all photos." else "Nothing to show yet."
+                                    ExploreKind.SEARCH -> if (filter.words.isBlank()) "Type what to look for, then tap Find." else "Nothing matches “${filter.words}”."
+                                    ExploreKind.FAVOURITES -> if (family) "Nobody in the family has marked a favorite yet." else "You have no favorites yet. Mark a photo with the heart and it will be here."
+                                    ExploreKind.UNASSIGNED -> if (filter.active) "Nothing here matches that. Try fewer words, or tap Clear and show all photos." else "Every photo is on a trip."
+                                    ExploreKind.ON_THIS_DAY -> "Nothing was taken on this day in earlier years."
+                                },
+                                modifier = Modifier.padding(vertical = 16.dp).announced(),
+                            )
+                        }
+                        if (kind == ExploreKind.SEARCH && all.isNotEmpty()) Hint(if (all.size == 1) "1 match." else "${all.size} matches.", Modifier.padding(bottom = 6.dp).announced())
+                    }
+                }
+                for ((key, ofPart) in parts) {
+                    if (grouping != Grouping.IN_ORDER) {
+                        item(key = "part-$key", span = { GridItemSpan(maxLineSpan) }, contentType = "part") { DayRow(Exploring.groupLabel(key, grouping)) }
+                    }
+                    items(ofPart, key = { it.id }, contentType = { "item" }) { entry ->
+                        val picked = entry.id in chosen
+                        Box(
+                            Modifier.photoTile().tileTap(selecting, picked, choosable = entry.mine) {
+                                if (selecting) chosen = if (picked) chosen - entry.id else chosen + entry.id
+                                else viewing = shown.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
+                            },
+                        ) {
+                            AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry))
+                            if (picked) PickedOverlay()
+                            if (selecting && !entry.mine) DimOverlay()
+                            val mark = when {
+                                selecting && !entry.mine -> "Not yours"
+                                entry.video -> "Video"
+                                else -> null
+                            }
+                            if (mark != null) TileMark(mark, Modifier.align(Alignment.BottomStart))
                         }
                     }
-                    // Wraps onto a second row on a narrow phone, so every choice is in view.
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (g in Grouping.values()) {
-                            if (g == Grouping.IN_ORDER && !ranked) continue
-                            Pick(if (g == Grouping.IN_ORDER) (if (kind == ExploreKind.SEARCH) "Best first" else if (family) "Most loved first" else "Latest marked first") else g.label, grouping == g) { grouping = g }
+                }
+                if (next != null) {
+                    item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            val failed = moreProblem
+                            when {
+                                loadingMore -> Progress("Fetching more…")
+                                failed != null -> TryAgain(failed) { loadMore() }
+                                else -> OutlinedButton(onClick = { loadMore() }) { Text("Show more") }
+                            }
                         }
                     }
-                    if (kind == ExploreKind.UNASSIGNED && all.isNotEmpty()) {
-                        if (selecting) OutlinedButton(onClick = { selecting = false; chosen = emptySet(); said = null }) { Text("Stop choosing photos") }
-                        else OutlinedButton(onClick = { selecting = true; chosen = emptySet(); said = null }) { Text("Put photos on a trip") }
-                        if (selecting) Text("Tap photos to choose them, then say where they go. Only photos you added can be moved, unless you are an admin.", style = MaterialTheme.typography.bodySmall)
-                    }
-                    said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
-                    // While photos are being chosen, what goes wrong is said beside the button at the bottom instead.
-                    if (!selecting) problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
-                    if (items == null) Progress("Fetching the photos…")
-                    if (items != null) loadProblem?.let { failed -> TryAgain(failed) { again++ } }
-                    if (items != null && all.isEmpty() && loadProblem == null) {
+                }
+            }
+            if (selecting) {
+                BottomPanel {
+                    WhereRow(Helpers.filingLine(filing, byDate = false)) { choosingWhere = true }
+                    problem?.let { Problem(it) }
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy && chosen.isNotEmpty() && filing.chosen,
+                        onClick = {
+                            val ids = all.filter { it.id in chosen }.map { it.id }
+                            val where = filing
+                            busy = true
+                            scope.launch {
+                                val done = fetched({ problem = it }) { api.file(ids, where.trip?.id, where.outing?.id, where.collection?.id) }
+                                busy = false
+                                if (done != null) {
+                                    said = Helpers.filedLine(done, Helpers.filingNames(where))
+                                    chosen = emptySet()
+                                    selecting = false
+                                    again++
+                                }
+                            }
+                        },
+                    ) {
                         Text(
-                            when (kind) {
-                                ExploreKind.TIMELINE -> if (filter.active) "Nothing in the album matches that." else "Nothing to show yet."
-                                ExploreKind.SEARCH -> if (filter.words.isBlank()) "Type what to look for, then tap Search." else "Nothing matches “${filter.words}”."
-                                ExploreKind.FAVOURITES -> if (family) "Nobody in the family has marked a favorite yet." else "You have no favorites yet. Mark a photo with the heart and it will be here."
-                                ExploreKind.UNASSIGNED -> if (filter.active) "Nothing here matches that. Try fewer words, or clear the search." else "Every photo is on a trip."
-                                ExploreKind.ON_THIS_DAY -> "Nothing was taken on this day in earlier years."
+                            when {
+                                busy -> "Putting them there…"
+                                chosen.isEmpty() -> "Choose photos"
+                                !filing.chosen -> "Say where ${chosen.size} should go"
+                                else -> "Put ${chosen.size} there"
                             },
                         )
                     }
-                    if (kind == ExploreKind.SEARCH && all.isNotEmpty()) Text(if (all.size == 1) "1 match." else "${all.size} matches.", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            for ((key, ofPart) in parts) {
-                if (grouping != Grouping.IN_ORDER) {
-                    item(key = "part-$key", span = { GridItemSpan(maxLineSpan) }, contentType = "part") {
-                        Text(Exploring.groupLabel(key, grouping), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
-                    }
-                }
-                items(ofPart, key = { it.id }, contentType = { "item" }) { entry ->
-                    val picked = entry.id in chosen
-                    Box(
-                        Modifier.aspectRatio(1f).background(Color(0xFFE6E9EE)).tileTap(selecting, picked, choosable = entry.mine) {
-                            if (selecting) chosen = if (picked) chosen - entry.id else chosen + entry.id
-                            else viewing = shown.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
-                        },
-                    ) {
-                        AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry))
-                        if (picked) Box(Modifier.fillMaxSize().background(Color(0x661F3A5F)))
-                        if (selecting && !entry.mine) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
-                        val mark = when {
-                            picked -> "✓ Chosen"
-                            selecting && !entry.mine -> "Not yours"
-                            entry.video -> "Video"
-                            else -> null
-                        }
-                        if (mark != null) TileMark(mark, Modifier.align(Alignment.BottomStart))
-                    }
-                }
-            }
-            if (next != null) {
-                item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        val failed = moreProblem
-                        when {
-                            loadingMore -> Progress("Fetching more…")
-                            failed != null -> TryAgain(failed) { loadMore() }
-                            else -> OutlinedButton(onClick = { loadMore() }) { Text("Show more") }
-                        }
-                    }
-                }
-            }
-        }
-        if (selecting) {
-            OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
-                Text(Helpers.filingLine(filing, byDate = false), maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-            problem?.let { Text(it, color = Rust, modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).announced()) }
-            Button(
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                enabled = !busy && chosen.isNotEmpty() && filing.chosen,
-                onClick = {
-                    val ids = all.filter { it.id in chosen }.map { it.id }
-                    val where = filing
-                    busy = true
-                    scope.launch {
-                        val done = fetched({ problem = it }) { api.file(ids, where.trip?.id, where.outing?.id, where.collection?.id) }
-                        busy = false
-                        if (done != null) {
-                            said = Helpers.filedLine(done, Helpers.filingNames(where))
-                            chosen = emptySet()
-                            selecting = false
-                            again++
-                        }
-                    }
-                },
-            ) {
-                Text(
-                    when {
-                        busy -> "Putting them there…"
-                        chosen.isEmpty() -> "Choose photos"
-                        !filing.chosen -> "Say where ${chosen.size} should go"
-                        else -> "Put ${chosen.size} there"
-                    },
-                )
-            }
-        }
-    }
-}
-
-/** The front page's ways into the whole album, two to a row. */
-@Composable
-internal fun ExploreButtons(onExplore: (ExploreKind) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (row in listOf(listOf(ExploreKind.TIMELINE, ExploreKind.SEARCH), listOf(ExploreKind.FAVOURITES, ExploreKind.ON_THIS_DAY), listOf(ExploreKind.UNASSIGNED))) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (kind in row) {
-                    OutlinedButton(modifier = Modifier.weight(1f), onClick = { onExplore(kind) }) { Text(kind.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
     }
+    if (frame != null) frame(page) else page()
 }

@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +38,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import androidx.compose.foundation.layout.size
 
 /*
  * One photo's details in the app's viewer, as the website's photo page and lightbox panel show them to a member:
@@ -242,7 +241,7 @@ private fun Fact(label: String, value: String?, more: String? = null) {
     Column {
         Text(label, style = MaterialTheme.typography.labelMedium, color = Navy)
         Text(value)
-        if (!more.isNullOrBlank()) Text(more, style = MaterialTheme.typography.bodySmall)
+        if (!more.isNullOrBlank()) Hint(more)
     }
 }
 
@@ -325,7 +324,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                     val photo = shown.photo
                     when (mode) {
                         DetailsMode.LOOK -> {
-                            if (photo.trashed) Text("In the trash. It is out of every gallery and share link, and an admin can put it back from the trash on the website.", color = Rust)
+                            if (photo.trashed) Problem("In the trash. It is out of every gallery and share link, and an admin can put it back from the trash on the website.")
                             // First, as on the website, so a heart is one tap away.
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 OutlinedButton(enabled = !busy, onClick = {
@@ -337,7 +336,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                         onChanged(next.photo)
                                     }
                                 }) { Text(if (photo.heart.mine) "♥ Favorite" else "♡ Favorite") }
-                                Text(PhotoJson.heartLine(photo.heart), style = MaterialTheme.typography.bodySmall)
+                                Hint(PhotoJson.heartLine(photo.heart))
                             }
                             // With no title of its own, the helper's is shown to read; it is never saved as the photo's title.
                             (photo.title ?: photo.suggestedTitle)?.let { Text(it, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium) }
@@ -365,19 +364,28 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                     mode = DetailsMode.WORDS
                                 }) { Text(if (photo.canEditTitle) "Change the caption or title" else "Change the caption") }
                             } else if (!photo.canEdit) {
-                                Text("Only the family member who added this, or an admin, can change its words.", style = MaterialTheme.typography.bodySmall)
+                                Hint("Only the family member who added this, or an admin, can change its words.")
                             }
                             photo.save?.let { file ->
                                 OutlinedButton(enabled = !busy, onClick = {
                                     act({ Keep.save(context, api, file) }) { said = "Saved to this phone, in Pictures › ${Keep.FOLDER}." }
                                 }) { Text("Save to this phone") }
                             }
+                            if (item.page.isNotEmpty()) {
+                                OutlinedButton(onClick = {
+                                    try {
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(api.baseUrl + item.page)))
+                                    } catch (e: Exception) {
+                                        // No browser to open it with: nothing to do.
+                                    }
+                                }) { Text("Open on the website") }
+                            }
                             if (photo.canTrash) {
                                 OutlinedButton(enabled = !busy, onClick = {
                                     reason = null
                                     note = ""
                                     mode = DetailsMode.TRASH
-                                }) { Text("Move to trash", color = Rust) }
+                                }) { Problem("Move to trash") }
                             }
                         }
                         DetailsMode.WORDS -> {
@@ -391,11 +399,11 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                Text(PhotoJson.titleHint(suggested), style = MaterialTheme.typography.bodySmall)
+                                Hint(PhotoJson.titleHint(suggested))
                             }
                             OutlinedTextField(value = caption, onValueChange = { caption = it.take(1000) }, label = { Text("Caption") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(enabled = !busy, onClick = {
+                                Button(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
                                     val newTitle = if (photo.canEditTitle) title else null
                                     act({ api.saveWords(photo.id, caption, newTitle) }) { next ->
                                         answer = next
@@ -404,18 +412,18 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                         said = "Saved."
                                     }
                                 }) { Text("Save") }
-                                OutlinedButton(enabled = !busy, onClick = { mode = DetailsMode.LOOK }) { Text("Cancel") }
+                                OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { mode = DetailsMode.LOOK }) { Text("Cancel") }
                             }
                         }
                         DetailsMode.TRASH -> {
-                            Text("Why is it going to the trash?", fontWeight = FontWeight.Bold)
+                            SectionTitle("Why is it going to the trash?")
                             for (r in shown.reasons) Line(r.label, if (reason == r.value) r.hint ?: "" else "", chosen = reason == r.value) { reason = r.value }
                             val other = reason == "OTHER"
                             OutlinedTextField(value = note, onValueChange = { note = it.take(200) }, label = { Text(if (other) "A few words for whoever looks at the trash" else "Anything to add? (optional)") }, modifier = Modifier.fillMaxWidth())
-                            Text("It leaves every gallery, the timeline, the map and any share link straight away. Nothing is deleted: an admin can restore it, or delete it for good.", style = MaterialTheme.typography.bodySmall)
+                            Hint("It leaves every gallery, the timeline, the map and any share link straight away. Nothing is deleted: an admin can restore it, or delete it for good.")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val chosen = reason
-                                Button(enabled = !busy && chosen != null && (!other || note.isNotBlank()), onClick = {
+                                Button(modifier = Modifier.weight(1f), enabled = !busy && chosen != null && (!other || note.isNotBlank()), onClick = {
                                     val words = note
                                     if (chosen != null) act({ api.moveToTrash(photo.id, chosen, words) }) { next ->
                                         answer = next
@@ -424,15 +432,15 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                         said = "Moved to the trash. An admin can put it back from the trash on the website."
                                     }
                                 }) { Text("Move to trash") }
-                                OutlinedButton(enabled = !busy, onClick = { mode = DetailsMode.LOOK }) { Text("Cancel") }
+                                OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { mode = DetailsMode.LOOK }) { Text("Cancel") }
                             }
                         }
                     }
                 }
                 if (busy) CircularProgressIndicator()
-                said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+                said?.let { Said(it) }
                 // A failed first fetch has its own line above, with Try again.
-                if (shown != null) problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                if (shown != null) problem?.let { Problem(it) }
             }
         },
         confirmButton = { OutlinedButton(enabled = !busy, onClick = onClose) { Text("Close") } },

@@ -16,10 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +43,10 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
 
 /*
  * Sharing, as the website does it and as a phone does it: who can see a trip, a collection or an activity, and its
@@ -288,8 +290,8 @@ internal fun SendDialog(api: AlbumApi, items: List<AlbumItem>, title: String?, o
                             CircularProgressIndicator()
                             Text(if (count == 1) "Getting it ready…" else "Getting them ready: $ready of $count")
                         }
-                        Text("Photos go without their location or camera details, as the album gives them to anyone outside the family.", style = MaterialTheme.typography.bodySmall)
-                        if (items.size > MOST_TO_SEND) Text("Only the first $MOST_TO_SEND are sent. $MOST_TO_SEND at a time is the most another app will take.", style = MaterialTheme.typography.bodySmall)
+                        Hint("Photos go without their location or camera details, as the album gives them to anyone outside the family.")
+                        if (items.size > MOST_TO_SEND) Hint("Only the first $MOST_TO_SEND are sent. $MOST_TO_SEND at a time is the most another app will take.")
                     }
                 }
             }
@@ -392,9 +394,9 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(choice.help)
-                    for (line in choice.warnings) Text(line, color = Rust)
+                    for (line in choice.warnings) Problem(line)
                     if (choice.value == "PRIVATE" && now?.visibility == "LINK" && now?.link != null) {
-                        Text("The link people have been sent stops working at once and cannot be brought back. Choosing \"Anyone with the link\" later makes a new link.", color = Rust)
+                        Problem("The link people have been sent stops working at once and cannot be brought back. Choosing \"Anyone with the link\" later makes a new link.")
                     }
                 }
             },
@@ -439,13 +441,13 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
                         }
                     } else {
                         Text(Helpers.visibilityLabel(now.visibility))
-                        Text("Only whoever made this $what, or an admin, can change who sees it.", style = MaterialTheme.typography.bodySmall)
+                        Hint("Only whoever made this $what, or an admin, can change who sees it.")
                     }
                     for (line in now.stillExposed) Text(line, color = Rust, style = MaterialTheme.typography.bodySmall)
                     val link = now.link
                     if (link != null) {
                         Text("Link", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-                        Text(link, style = MaterialTheme.typography.bodySmall)
+                        Hint(link)
                         Button(modifier = Modifier.fillMaxWidth(), onClick = { Outgoing.link(context, now.title, link) }) { Text("Send the link") }
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { Outgoing.copy(context, link); said = "Copied the link." }) { Text("Copy the link") }
                         if (now.canChange && now.visibility == "LINK") {
@@ -456,17 +458,17 @@ internal fun ShareDialog(api: AlbumApi, kind: String, slug: String, activityId: 
                             style = MaterialTheme.typography.bodySmall,
                         )
                     } else if (now.canChange) {
-                        Text("Choose \"Anyone with the link\" to get a link for relatives without an account.", style = MaterialTheme.typography.bodySmall)
+                        Hint("Choose \"Anyone with the link\" to get a link for relatives without an account.")
                     }
                     if (kind == "trip" && outings.isNotEmpty()) {
                         Text("Or share one activity", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-                        Text("Its own link opens its photos and route and nothing else of the trip.", style = MaterialTheme.typography.bodySmall)
+                        Hint("Its own link opens its photos and route and nothing else of the trip.")
                         for (o in outings) Line(o.title, o.label) { outing = o }
                     }
                 }
               }
-              said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
-              problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+              said?.let { Said(it) }
+              problem?.let { Problem(it) }
             }
         },
         confirmButton = { Button(onClick = onClose) { Text("Done") } },

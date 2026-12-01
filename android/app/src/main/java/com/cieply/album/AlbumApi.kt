@@ -419,7 +419,7 @@ object AlbumJson {
 }
 
 /** Talks to one album as one member. Every call blocks, so call from a background dispatcher. */
-class AlbumApi(private val baseUrl: String, private val token: String) {
+class AlbumApi(internal val baseUrl: String, private val token: String) {
     private fun request(path: String): Request.Builder =
         Request.Builder().url("$baseUrl$path").header("Authorization", "Bearer $token").header("Accept", "application/json")
 
@@ -596,6 +596,13 @@ class AlbumApi(private val baseUrl: String, private val token: String) {
         AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.showQuery(kind, slug, filter, clips)}").get().build()))
     } catch (e: org.json.JSONException) {
         throw AlbumException("The album's slideshow could not be read.")
+    }
+
+    /** These photos alone, in this order, with the addresses a television can fetch: a few dozen at most (see `Helpers.CAST_CHUNK`). */
+    fun photoSlides(ids: List<String>, clips: Boolean = false): List<Slide> = try {
+        AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.photoQuery(ids, clips)}").get().build())).slides
+    } catch (e: org.json.JSONException) {
+        throw AlbumException("The album's photos could not be read.")
     }
 
     /** The album's songs, newest first. */

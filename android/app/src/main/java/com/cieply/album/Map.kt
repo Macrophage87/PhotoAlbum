@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -446,21 +444,18 @@ internal fun MapScreen(api: AlbumApi, baseUrl: String, of: MapOf, onBack: () -> 
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                    Text(mapTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                }
+            TopBar(mapTitle, onBack)
+            Column(Modifier.fillMaxWidth().padding(start = ScreenEdge, end = ScreenEdge, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val wrong = problem
                 when {
                     loaded == null && wrong == null -> Progress("Fetching the map…")
                     loaded == null && wrong != null -> TryAgain(wrong) { again++ }
                     loaded != null && loaded.total == 0 && loaded.trackCount == 0 ->
                         Text("Nothing to put on the map here yet. A photo gets its place from the camera, from a route covering the moment it was taken, or from one a family member sets on the website.")
-                    loaded != null && loaded.total == 0 -> Text("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a route to see what it is.", style = MaterialTheme.typography.bodySmall)
-                    loaded != null -> Text("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a photo's pin to see it, or tap a numbered circle to zoom in. Photos on this map opens the photos in the part of the map now showing.", style = MaterialTheme.typography.bodySmall)
+                    loaded != null && loaded.total == 0 -> Hint("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a route to see what it is.")
+                    loaded != null -> Hint("${MapJson.summary(loaded.trackCount, loaded.total)}. Tap a photo's pin to see it, or tap a numbered circle to zoom in. Photos on this map opens the photos in the part of the map now showing.")
                 }
-                if (loaded != null && wrong != null) Text(wrong, color = Rust, modifier = Modifier.announced())
+                if (loaded != null && wrong != null) Problem(wrong)
                 if (loaded != null && loaded.total > 0) {
                     // The pins can only be tapped by sight: this opens the same photos without touching the map.
                     OutlinedButton(enabled = drawn != null && !busy, onClick = { openInView() }) { Text("Photos on this map") }

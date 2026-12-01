@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
-import { collectionSlides, tripSlides } from "@/lib/photos/slideshow";
+import { NAMED_SLIDES, collectionSlides, photoSlides, tripSlides } from "@/lib/photos/slideshow";
 import { step } from "@/components/slideshow/Slideshow";
 import { resetTestDb } from "../helpers/reset";
 
@@ -53,5 +53,17 @@ describe("what a slideshow shows", () => {
     await db.collectionItem.create({ data: { collectionId: c.id, photoId: early, addedById: userId, position: 1 } });
     expect((await collectionSlides({ id: c.id, arrangedAt: null }, true)).map((s) => s.id)).toEqual([early, late]);
     expect((await collectionSlides({ id: c.id, arrangedAt: new Date() }, true)).map((s) => s.id)).toEqual([late, early]);
+  });
+
+  it("gives the photographs asked for by name, in the order asked, and nothing that cannot be shown", async () => {
+    const a = await mk("a", { takenAt: new Date("2025-08-11T15:00:00Z") });
+    const b = await mk("b", { takenAt: new Date("2025-08-12T15:00:00Z") });
+    const clip = await mk("clip", { kind: "VIDEO" });
+    const gone = await mk("gone", { trashedAt: new Date() });
+    expect((await photoSlides([b, "nobody", gone, a, b, clip])).map((s) => s.id)).toEqual([b, a]);
+    expect((await photoSlides([clip, a], true)).map((s) => s.id)).toEqual([clip, a]);
+    expect(await photoSlides([])).toEqual([]);
+    const many = Array.from({ length: NAMED_SLIDES + 5 }, (_, i) => (i === NAMED_SLIDES ? a : `x${i}`));
+    expect(await photoSlides(many)).toEqual([]);
   });
 });

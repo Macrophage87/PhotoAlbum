@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -44,6 +43,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import java.util.Locale
+import androidx.compose.ui.draw.clip
 
 /** The small sums the video player needs, kept apart from Android so they can be tested on their own. */
 object Clips {
@@ -187,6 +187,7 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
             val shown = seeking?.let { (it * length).toLong() } ?: position
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
+                    modifier = Modifier,
                     onClick = {
                         player?.let { p ->
                             when {
