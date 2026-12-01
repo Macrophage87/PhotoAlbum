@@ -38,6 +38,9 @@ describe("the lightbox's words for a stranger", () => {
       },
     });
     photoId = photo.id;
+    const mum = await db.person.create({ data: { name: "Mum", kind: "HUMAN", createdById: user.id } });
+    await db.face.create({ data: { photoId, personId: mum.id, status: "CONFIRMED", box: [0.1, 0.1, 0.2, 0.2], confidence: 0.9 } });
+    await db.face.create({ data: { photoId, personId: mum.id, status: "CONFIRMED", box: [0.5, 0.1, 0.2, 0.2], confidence: 0 } });
     const col = await db.collection.create({ data: { slug: "views", title: "Views", visibility: "PUBLIC", createdById: user.id } });
     await db.collectionItem.create({ data: { collectionId: col.id, photoId, addedById: user.id } });
     // A photograph on a shared trip that has since gone in the trash.
@@ -50,7 +53,7 @@ describe("the lightbox's words for a stranger", () => {
     who.viewer = anon;
     const { status, body } = await info(photoId);
     expect(status).toBe(200);
-    expect(body).toMatchObject({ trip: null, title: null, description: null, timezone: null, themeKey: null, uploadedBy: null });
+    expect(body).toMatchObject({ trip: null, title: null, description: null, timezone: null, themeKey: null, uploadedBy: null, people: null });
     expect(body.placeEstimate).toMatchObject({ name: null, note: null, confidence: 0.8 });
     expect([body.lat, body.lng]).toEqual([39.3, -76.6]);
     expect(JSON.stringify(body)).not.toMatch(/Mum|Hopkins|waiting/);
@@ -61,13 +64,15 @@ describe("the lightbox's words for a stranger", () => {
     const { body } = await info(photoId);
     expect(body).toMatchObject({ trip: { slug: "hopkins", title: "Hopkins weekend" }, title: "Mum in the waiting room", description: "Mum reads in the waiting room.", timezone: "America/New_York", themeKey: "coast" });
     expect(body.placeEstimate).toMatchObject({ name: "Baltimore, Maryland", note: "the notes say Hopkins" });
+    // Who is on it, once each, for every member and not only whoever uploaded it.
+    expect(body.people).toEqual([{ id: expect.any(String), name: "Mum" }]);
   });
 
   it("answers a member previewing a share page as that page's visitors, not with the members' layer", async () => {
     who.viewer = member;
     const { status, body } = await info(photoId, "?view=share");
     expect(status).toBe(200);
-    expect(body).toMatchObject({ trip: null, title: null, description: null, uploadedBy: null, favourite: null, editable: false, placeSetBy: null, dateSetBy: null });
+    expect(body).toMatchObject({ trip: null, title: null, description: null, uploadedBy: null, favourite: null, editable: false, placeSetBy: null, dateSetBy: null, people: null });
     expect(body.placeEstimate).toMatchObject({ name: null, note: null });
     expect(JSON.stringify(body)).not.toMatch(/Mum|Hopkins|waiting|Dana/);
   });

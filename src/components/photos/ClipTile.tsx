@@ -8,10 +8,16 @@ export const formatClipDuration = (s: number) => {
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 };
 
-/** A short clip in a grid: the poster until hovered or focused, then it plays muted and loops; the lightbox has controls. */
+/**
+ * A short clip in a grid: the poster until hovered or focused, then it plays muted and loops; the lightbox has
+ * controls. Somebody whose device asks for less movement sees the poster only, and plays it from the lightbox.
+ */
 export function ClipTile({ src, poster, alt, durationS }: { src: string; poster: string; alt: string; durationS: number | null }) {
   const ref = useRef<HTMLVideoElement>(null);
-  const play = () => void ref.current?.play().catch(() => {});
+  const play = () => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    void ref.current?.play().catch(() => {});
+  };
   const stop = () => {
     const v = ref.current;
     if (!v) return;
@@ -21,7 +27,7 @@ export function ClipTile({ src, poster, alt, durationS }: { src: string; poster:
   return (
     <span className="block w-full h-full relative" onMouseEnter={play} onMouseLeave={stop} onFocus={play} onBlur={stop}>
       <video ref={ref} src={src} poster={poster} muted loop playsInline preload="none" aria-label={alt} className="w-full h-full object-cover" />
-      <span className="absolute bottom-1 right-1 text-[10px] bg-black/60 text-white rounded px-1.5 py-0.5 pointer-events-none" aria-hidden="true">
+      <span className="absolute bottom-1 right-1 text-xs bg-black/70 text-white rounded px-1.5 py-0.5 pointer-events-none" aria-hidden="true">
         ▶ {durationS ? formatClipDuration(durationS) : "clip"}
       </span>
     </span>

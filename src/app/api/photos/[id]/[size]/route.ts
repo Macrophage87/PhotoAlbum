@@ -13,6 +13,7 @@ import { visitorFullSize } from "@/lib/images/visitor-copy";
 import { tvPicture, TV_SIDE } from "@/lib/images/tv-copy";
 import { publicScanCopy } from "@/lib/scans/public-copy";
 import { castLinkGood } from "@/lib/cast/link";
+import { memberFullSize } from "@/lib/photos/full-size";
 
 const MIME: Record<string, string> = { webp: "image/webp", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", tif: "image/tiff", avif: "image/avif", gif: "image/gif", mp4: "video/mp4" };
 
@@ -172,6 +173,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     contentType = MIME[key.split(".").pop() ?? ""] ?? "application/octet-stream";
   }
 
+  // A member's full size and downloads of a photograph: something a browser can draw, and a file to save on request
+  // (see `lib/photos/full-size`).
+  if (photo.kind === "PHOTO" && (size === "original" || size === "edited")) {
+    const answer = await memberFullSize(photo, key, contentType, { download: url.searchParams.has("download"), file: url.searchParams.has("file") }, byViewer(url), (k, type, headers) => serve(request, k, type, headers));
+    if (answer) return answer;
+  }
   const extra: Record<string, string> = size === "original" || size === "edited" || size === "source" || size === "model" ? byViewer(url) : { "Cache-Control": mediaCacheControl(media, url.searchParams.has("v")) };
   if (size === "original") extra["Content-Disposition"] = `inline; filename="${encodeURIComponent(photo.originalName)}"`;
   return serve(request, key, contentType, extra);

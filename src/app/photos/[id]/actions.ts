@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
@@ -111,13 +110,14 @@ export async function updatePhoto(id: string, fd: FormData): Promise<void> {
 export async function trashPhoto(id: string, fd: FormData): Promise<void> {
   const user = await requireUserOrThrow();
   const v = trashSchema.parse({ reason: fd.get("reason"), note: fd.get("note") ?? "" });
-  const photo = await db.photo.findUnique({ where: { id }, select: { trashedAt: true, trip: { select: { slug: true } } } });
+  const photo = await db.photo.findUnique({ where: { id }, select: { trashedAt: true } });
   if (!photo) return;
   if (!photo.trashedAt) {
     await db.photo.update({ where: { id }, data: { trashedAt: new Date(), trashedById: user.id, trashReason: v.reason, trashNote: v.note || null } });
   }
   revalidatePath("/", "layout");
-  redirect(photo.trip ? `/trips/${photo.trip.slug}/photos` : "/upload");
+  // Kept on its page, which now says it is in the trash with Undo beside it and the way back to its trip's
+  // photographs: never somewhere unrelated, such as the Upload page for a photo on no trip.
 }
 
 export async function reprocessPhoto(id: string): Promise<void> {

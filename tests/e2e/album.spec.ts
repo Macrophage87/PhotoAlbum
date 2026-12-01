@@ -599,11 +599,14 @@ test("a photograph can be moved to the trash from an activity's own page", async
     await page.getByRole("button", { name: "Move to trash" }).click();
     await page.getByLabel("Why is it going to the trash?").selectOption("BLURRY");
     await page.getByRole("button", { name: "Move to trash" }).click();
-    await expect(page.getByRole("status")).toContainText("1 moved to the trash");
+    await expect(page.getByTestId("trash-undo")).toContainText("Moved 1 photo to the trash");
     await expect(page.locator(`li.tile-lazy:has(img[src*='/api/photos/${onIt}/'])`)).toHaveCount(0);
     const after = await withDb((c) => c.query(`SELECT "trashedAt", "trashReason" FROM "Photo" WHERE id = $1`, [onIt]));
     expect(after.rows[0].trashedAt).not.toBeNull();
     expect(after.rows[0].trashReason).toBe("BLURRY");
+    // Changed their mind: Undo puts it straight back.
+    await page.getByTestId("trash-undo").getByRole("button", { name: "Undo" }).click();
+    await expect.poll(async () => (await withDb((c) => c.query(`SELECT "trashedAt" FROM "Photo" WHERE id = $1`, [onIt]))).rows[0].trashedAt, { timeout: 20_000 }).toBeNull();
   } finally {
     await withDb((c) => c.query(`UPDATE "Photo" SET "activityId" = NULL, "trashedAt" = NULL, "trashedById" = NULL, "trashReason" = NULL, "trashNote" = NULL WHERE id = $1`, [onIt]));
   }
@@ -1532,7 +1535,8 @@ test("a favorite leads the list, and a tile says what it is on hover", async ({ 
   // Read which card it is before marking it: the mark re-orders the grid, so asking afterwards asks about a
   // different card.
   const lastHeart = page.getByTestId("favorite-trip").last();
-  const favourited = await lastHeart.locator("xpath=ancestor::a").getAttribute("href");
+  // The heart sits beside the card's link, not inside it: the card's link is its title's.
+  const favourited = await lastHeart.locator("xpath=ancestor::div[.//h3/a][1]//h3/a").getAttribute("href");
   await lastHeart.click();
   await expect
     .poll(async () => {
@@ -1951,7 +1955,7 @@ test("a panorama is recognized, kept long, and shown as a panorama rather than a
   await expect(dialog).toBeVisible();
   // The drag really did look around, rather than being swallowed.
   expect(await view.evaluate((el) => el.scrollLeft)).not.toBe(scrolledFrom);
-  const counter = dialog.getByText(/^\d+ \/ \d+$/);
+  const counter = dialog.getByTestId("lightbox-counter");
   const before = await counter.textContent();
   await view.focus();
   await page.keyboard.press("ArrowRight");

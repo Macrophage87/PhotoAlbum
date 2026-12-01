@@ -5,10 +5,11 @@ import { db } from "@/lib/db";
 import { getViewer, requireUser } from "@/lib/auth/viewer";
 import { FavouriteButton } from "@/components/favourites/FavouriteButton";
 import { favouritesFor } from "@/lib/favourites/queries";
-import { photoUrl } from "@/lib/photos/urls";
+import { downloadUrl, fullSizeUrl, originalFileUrl, photoUrl } from "@/lib/photos/urls";
 import { AppShell, Container } from "@/components/layout/AppShell";
 import { ExifPanel } from "@/components/photos/ExifPanel";
-import { Button, Card, Label, Select, Textarea } from "@/components/ui";
+import { Button, ButtonLink, Card, Label, Select, Textarea } from "@/components/ui";
+import { buttonClasses } from "@/components/ui/Button";
 import { PrintButton } from "@/components/ui/PrintButton";
 import { formatBytes, formatDateTime, formatTakenAt } from "@/lib/time/format";
 import { reprocessPhoto, setAsCover, shiftPhotoTimezone, trashPhoto, updatePhoto } from "./actions";
@@ -38,7 +39,10 @@ import { getTheme } from "@/themes";
 import { linkedPhotos } from "@/lib/photos/links";
 import { linkPhotos, unlinkPhotos } from "@/app/photos/link-actions";
 import { collectionsForPhoto } from "@/lib/collections/queries";
-import { uploaderLabel } from "@/components/photos/toGrid";
+import { altFor, uploaderLabel } from "@/components/photos/toGrid";
+import { failureMessage } from "@/lib/photos/failure";
+import { canUndoTrash } from "@/lib/photos/untrash";
+import { undoTrashPhoto } from "@/app/photos/undo-trash-actions";
 import { YouTubeEmbed } from "@/components/videos/YouTubeEmbed";
 import { updateExternalVideo } from "@/app/videos/actions";
 import { Input } from "@/components/ui";
@@ -95,13 +99,20 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
   const link = linkPhotos.bind(null, id);
   const update = updatePhoto.bind(null, id);
   const remove = trashPhoto.bind(null, id);
+  const undo = undoTrashPhoto.bind(null, id);
+  // Whoever moved it here may take it back for a day; an admin, any time.
+  const undoable = canUndoTrash(me, photo);
   const reprocess = reprocessPhoto.bind(null, id);
   const cover = setAsCover.bind(null, id);
   const shift = shiftPhotoTimezone.bind(null, id);
   const isCover = photo.trip?.coverPhotoId === photo.id;
+  // What a screen reader hears for the picture: never its file's name (see `altFor`). This page is members only.
+  const alt = altFor(photo, true);
   // The standing rule: an item is changed by whoever uploaded it, and by admins. Everyone else in the family reads
   // the same page without the controls — the details are shared, the account of them belongs to the person who gave it.
   const mine = canEditMedia(me, photo);
+  // What went wrong, in plain words, and what can be done from here: the buttons below for whoever sent it.
+  const failed = `${failureMessage(photo.error, me.role === "ADMIN")}${mine ? " Press \u201cTry again\u201d below, or move it to the trash." : ""}`;
   // A cover is the trip's decision, not the photograph's: it shows for whoever made the trip, however it got here.
   const ownsTrip = Boolean(photo.trip) && canEditContainer(me, photo.trip!);
   // What the rest of the trip says about an item whose own date was lost; null when its date is trustworthy.
@@ -117,8 +128,24 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
     <AppShell viewer={viewer}>
       <Container className="py-8">
         {photo.trashedAt && (
-          <div className="rounded-theme border border-amber-300 bg-amber-50 text-amber-900 p-3 mb-4 text-sm">
-            <b>In the trash.</b> Moved {photo.trashedBy ? `by ${uploaderLabel(photo.trashedBy.name, photo.trashedBy.email)} ` : ""}on {formatDateTime(photo.trashedAt, photo.trip?.timezone ?? "UTC", "MMMM d, yyyy")}: {trashReasonLabel(photo.trashReason, photo.trashNote)}. It is out of every gallery, the timeline, the map and any share link. An admin can restore it or delete it for good from <Link href="/admin/trash" className="underline underline-offset-2">the trash</Link>.
+          <div role="status" className="rounded-theme border border-amber-300 bg-amber-50 text-amber-900 p-3 mb-4 text-sm space-y-3" data-testid="trashed-banner">
+            <p>
+              <b>In the trash.</b> Moved {photo.trashedBy ? `by ${uploaderLabel(photo.trashedBy.name, photo.trashedBy.email)} ` : ""}on {formatDateTime(photo.trashedAt, photo.trip?.timezone ?? "UTC", "MMMM d, yyyy")}: {trashReasonLabel(photo.trashReason, photo.trashNote)}. It is out of every gallery, the timeline, the map and any share link.{" "}
+              {undoable
+                ? "Changed your mind? Press Undo to put it back."
+                : me.role === "ADMIN"
+                  ? null
+                  : "To put it back, ask whoever runs the album."}
+              {me.role === "ADMIN" && <> An admin can also restore it or delete it for good from <Link href="/admin/trash" className="underline underline-offset-2">the trash</Link>.</>}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {undoable && (
+                <form action={undo}>
+                  <Button type="submit" variant="secondary">Undo</Button>
+                </form>
+              )}
+              <ButtonLink href={photo.trip ? `/trips/${photo.trip.slug}/photos` : "/"} variant="ghost">{photo.trip ? `Back to ${photo.trip.title}` : "Back to the album"}</ButtonLink>
+            </div>
           </div>
         )}
         <div className="text-sm text-muted mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -145,7 +172,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
                 <video src={photoUrl(photo, "video")} poster={photoUrl(photo, "medium")} controls playsInline className="w-full rounded-theme bg-black" />
               ) : (
                 <div className="aspect-video rounded-theme bg-surface-alt flex items-center justify-center text-muted p-4 text-center">
-                  {photo.status === "FAILED" ? `Processing failed: ${photo.error}` : "Transcoding… a 90-second clip takes a few minutes on a small server."}
+                  {photo.status === "FAILED" ? failed : "Transcoding… a 90-second clip takes a few minutes on a small server."}
                 </div>
               )
             ) : isVideo && photo.externalId ? (
@@ -165,7 +192,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
                     format={photo.scanFormat}
                     posterUrl={photo.renditions ? photoUrl(photo, "medium") : null}
                     canPoster={mine}
-                    alt={photo.caption ?? photo.originalName}
+                    alt={alt}
                     className="w-full min-h-80"
                   />
                   <p className="text-sm text-muted">
@@ -183,7 +210,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
               <div className="space-y-2">
                 <PanoramaView
                   src={photoUrl(photo, "pano")}
-                  alt={photo.caption ?? photo.originalName}
+                  alt={alt}
                   wrap={photo.panoProjection === "EQUIRECTANGULAR_360"}
                   axis={(photo.width ?? 0) >= (photo.height ?? 0) ? "horizontal" : "vertical"}
                   className="h-[38vh] min-h-56 w-full rounded-theme bg-surface-alt"
@@ -201,7 +228,7 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
               <PhotoTagger
                 photoId={photo.id}
                 src={photoUrl(photo, "medium")}
-                alt={photo.caption ?? photo.originalName}
+                alt={alt}
                 canEdit={mine}
                 people={people}
                 tags={faces
@@ -209,8 +236,8 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
                   .map((f) => ({ id: f.id, personId: f.person!.id, name: f.person!.name, box: f.box, hand: f.hand }))}
               />
             ) : (
-              <div className="aspect-[4/3] rounded-theme bg-surface-alt flex items-center justify-center text-muted">
-                {photo.status === "FAILED" ? `Processing failed: ${photo.error}` : "Processing…"}
+              <div className="aspect-[4/3] rounded-theme bg-surface-alt flex items-center justify-center text-muted p-4 text-center" data-testid="photo-failed">
+                {photo.status === "FAILED" ? failed : "Processing…"}
               </div>
             )}
             {photo.edits ? (
@@ -225,8 +252,16 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
                 <PhotoEditorPanel photoId={photo.id} src={photoUrl(photo, photo.edits ? "source" : "medium")} initial={editsOf(photo.edits)} edited={Boolean(photo.edits)} />
               </div>
             )}
-            <div className="mt-3">
+            <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="photo-actions">
               <FavouriteButton kind="photo" id={photo.id} initial={(await favouritesFor("photo", [photo.id], viewer)).get(photo.id) ?? { mine: false, count: 0 }} withLabel />
+              {/* One photo to keep, email or print: a JPEG any computer opens, and the file exactly as it was sent. */}
+              {photo.kind === "PHOTO" && photo.status === "READY" && (
+                <>
+                  <a href={fullSizeUrl(photo, true)!} target="_blank" rel="noreferrer" className={buttonClasses("secondary", "md")}>See it full size</a>
+                  <a href={downloadUrl(photo, true)!} download className={buttonClasses("secondary", "md")} data-testid="photo-download">Download</a>
+                  <a href={originalFileUrl(photo)} download className={buttonClasses("ghost", "md")} data-testid="photo-download-original">Download original</a>
+                </>
+              )}
             </div>
             {readableTitle(photo, true) && <h1 className="mt-3 text-xl font-semibold font-display" data-testid="photo-title">{readableTitle(photo, true)}</h1>}
             {isClip && photo.durationS && <p className="mt-2 text-sm text-muted">{Math.round(photo.durationS)} second clip{photo.status === "READY" ? " · original kept" : ""}</p>}
@@ -378,10 +413,10 @@ export default async function PhotoPage({ params }: PageProps<"/photos/[id]">) {
               )}
               {mine && (
                 <form action={reprocess}>
-                  <Button type="submit" variant="secondary" size="sm">Re-process</Button>
+                  <Button type="submit" variant="secondary" size="sm">{photo.status === "FAILED" ? "Try again" : "Re-process"}</Button>
                 </form>
               )}
-              <TrashButton action={remove} />
+              {!photo.trashedAt && <TrashButton action={remove} />}
             </div>
           </div>
         </div>
