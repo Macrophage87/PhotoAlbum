@@ -23,13 +23,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -349,7 +347,6 @@ private fun CoroutineScope.launchBusy(isBusy: () -> Boolean, setBusy: (Boolean) 
     }
 }
 
-private val TileGrey = Color(0xFFE6E9EE)
 
 /**
  * The buttons a trip's or a collection's page gets: Settings, for whoever made it (or an admin), and adding photos
@@ -413,7 +410,7 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
     Line("Add from the album", "Put photos that are already in the album here as well.") { adding = true }
 }
 
-private enum class Page { MAIN, COVER, ORDER, TAKE_OUT, WHO, ZONE }
+private enum class Part { MAIN, COVER, ORDER, TAKE_OUT, WHO, ZONE }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -444,9 +441,11 @@ private fun arrangeDay(s: String): LocalDate = try {
 
 /** The whole screen, for arranging one trip or collection. */
 @Composable
-private fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+private fun FullScreen(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { content() }
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Page(title, onBack = onDismiss, wide = true) { Box(Modifier.weight(1f).fillMaxWidth()) { content() } }
+        }
     }
 }
 
@@ -458,7 +457,7 @@ private fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSettings) -> Unit, onChanged: () -> Unit, onDeleted: () -> Unit, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var a by remember { mutableStateOf(start) }
-    var page by remember { mutableStateOf(Page.MAIN) }
+    var page by remember { mutableStateOf(Part.MAIN) }
     var title by remember { mutableStateOf(start.title) }
     var description by remember { mutableStateOf(start.description) }
     var from by remember { mutableStateOf(arrangeDay(start.startDate)) }
@@ -506,16 +505,14 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
     }
 
     when (page) {
-        Page.COVER -> return CoverScreen(api, a, onChosen = { took(it, "Saved the cover."); page = Page.MAIN }, onBack = { page = Page.MAIN })
-        Page.ORDER -> return OrderScreen(api, a, onSaved = { said = "Saved the order."; onChanged(); page = Page.MAIN }, onBack = { page = Page.MAIN })
-        Page.TAKE_OUT -> return TakeOutScreen(api, a, onDone = { line -> said = line; onChanged(); page = Page.MAIN }, onChanged = onChanged, onBack = { page = Page.MAIN })
-        Page.WHO -> return FullScreen({ page = Page.MAIN }) {
+        Part.COVER -> return CoverScreen(api, a, onChosen = { took(it, "Saved the cover."); page = Part.MAIN }, onBack = { page = Part.MAIN })
+        Part.ORDER -> return OrderScreen(api, a, onSaved = { said = "Saved the order."; onChanged(); page = Part.MAIN }, onBack = { page = Part.MAIN })
+        Part.TAKE_OUT -> return TakeOutScreen(api, a, onDone = { line -> said = line; onChanged(); page = Part.MAIN }, onChanged = onChanged, onBack = { page = Part.MAIN })
+        Part.WHO -> return FullScreen("Who was on this trip?", { page = Part.MAIN }) {
             LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { page = Page.MAIN }) { Text("‹ Back") }
-                        Heading("Who was on this trip?")
-                        Text("Tap each one who was there. Choose nobody to mean everyone. Remember to tap Save changes after.", style = MaterialTheme.typography.bodySmall)
+                        Hint("Tap each one who was there. Choose nobody to mean everyone. Remember to tap Save changes after.")
                     }
                 }
                 items(a.members.size) { i ->
@@ -524,22 +521,20 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
                 }
             }
         }
-        Page.ZONE -> return FullScreen({ page = Page.MAIN }) {
+        Part.ZONE -> return FullScreen("Time zone of the destination", { page = Part.MAIN }) {
             LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { page = Page.MAIN }) { Text("‹ Back") }
-                        Heading("Time zone of the destination")
-                        Text("The album reads the trip's days and times in it. Remember to tap Save changes after.", style = MaterialTheme.typography.bodySmall)
+                        Hint("The album reads the trip's days and times in it. Remember to tap Save changes after.")
                     }
                 }
                 items(a.zones.size) { i ->
                     val z = a.zones[i]
-                    Line(z.replace('_', ' '), "", chosen = z == zone) { zone = z; page = Page.MAIN }
+                    Line(z.replace('_', ' '), "", chosen = z == zone) { zone = z; page = Part.MAIN }
                 }
             }
         }
-        Page.MAIN -> {}
+        Part.MAIN -> {}
     }
 
     if (confirmAddress) {
@@ -587,8 +582,8 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(Arranging.unsavedLine(a.kind))
-                    if (title.isBlank()) Text("It needs a title before it can be saved.", style = MaterialTheme.typography.bodySmall)
-                    problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                    if (title.isBlank()) Hint("It needs a title before it can be saved.")
+                    problem?.let { Problem(it) }
                     Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && title.isNotBlank(), onClick = { save { confirmLeave = false; onClose() } }) { Text(if (busy) "Saving…" else "Save changes") }
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { confirmLeave = false; onClose() }) { Text("Leave without saving") }
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { confirmLeave = false }) { Text("Keep editing") }
@@ -598,12 +593,10 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
         )
     }
 
-    FullScreen({ leave() }) {
+    FullScreen(Arranging.settingsName(a.kind), { leave() }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(enabled = !busy, onClick = { leave() }) { Text("‹ Back") }
-            Heading(Arranging.settingsName(a.kind))
-            said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
-            if (!confirmLeave) problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+            said?.let { Said(it) }
+            if (!confirmLeave) problem?.let { Problem(it) }
 
             Text(if (isTrip) "Trip details" else "Collection details", fontWeight = FontWeight.Bold)
             OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -611,19 +604,19 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
             if (isTrip) {
                 DayChoice("From", from, Modifier.fillMaxWidth()) { from = it; if (to.isBefore(it)) to = it }
                 DayChoice("To", to, Modifier.fillMaxWidth()) { to = it; if (from.isAfter(it)) from = it }
-                Line("Time zone", zone.replace('_', ' ')) { page = Page.ZONE }
-                if (a.members.size >= 2) Line("Who was there", Arranging.whoLine(who.size)) { page = Page.WHO }
+                Line("Time zone", zone.replace('_', ' ')) { page = Part.ZONE }
+                if (a.members.size >= 2) Line("Who was there", Arranging.whoLine(who.size)) { page = Part.WHO }
             }
             Button(
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !busy && dirty && title.isNotBlank(),
                 onClick = { save() },
             ) { Text(if (busy) "Saving…" else if (dirty) "Save changes" else "Nothing to save") }
-            Text("A description that names somebody is kept for the family until a member chooses to show it to everyone, as on the website.", style = MaterialTheme.typography.bodySmall)
+            Hint("A description that names somebody is kept for the family until a member chooses to show it to everyone, as on the website.")
 
             Text("Cover photo", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(80.dp).background(TileGrey)) {
+                Box(Modifier.size(80.dp).background(Pale)) {
                     a.coverThumb?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
                 }
                 Text(
@@ -637,14 +630,14 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
                     modifier = Modifier.weight(1f),
                 )
             }
-            OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { said = null; page = Page.COVER }) { Text("Choose a cover") }
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { said = null; page = Part.COVER }) { Text("Choose a cover") }
 
             Text("Photos", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-            if (!isTrip) OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && a.photos > 1, onClick = { said = null; page = Page.ORDER }) { Text("Put the photos in order") }
-            OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && a.photos > 0, onClick = { said = null; page = Page.TAKE_OUT }) { Text(if (isTrip) "Take photos off this trip" else "Take photos out of this collection") }
+            if (!isTrip) OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && a.photos > 1, onClick = { said = null; page = Part.ORDER }) { Text("Put the photos in order") }
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && a.photos > 0, onClick = { said = null; page = Part.TAKE_OUT }) { Text(if (isTrip) "Take photos off this trip" else "Take photos out of this collection") }
 
             Text("Web address", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-            Text("Made from the first title, and not changed when the title is. Links to the old address stop working.", style = MaterialTheme.typography.bodySmall)
+            Hint("Made from the first title, and not changed when the title is. Links to the old address stop working.")
             OutlinedTextField(value = address, onValueChange = { address = it.take(80) }, label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && address.isNotBlank() && address.trim() != a.slug, onClick = { confirmAddress = true }) { Text("Change address") }
 
@@ -657,7 +650,7 @@ private fun ArrangeDialog(api: AlbumApi, start: PlaceSettings, onSaved: (PlaceSe
                 )
                 Button(modifier = Modifier.fillMaxWidth(), enabled = !busy, colors = ButtonDefaults.buttonColors(containerColor = Rust), onClick = { confirmDelete = true }) { Text("Delete this $what") }
             } else {
-                Text("Only an admin can delete a $what. Photos are never deleted with it.", style = MaterialTheme.typography.bodySmall)
+                Hint("Only an admin can delete a $what. Photos are never deleted with it.")
             }
         }
     }
@@ -685,31 +678,29 @@ private fun CoverScreen(api: AlbumApi, a: PlaceSettings, onChosen: (PlaceSetting
             if (done != null) onChosen(done)
         }
     }
-    FullScreen({ if (!busy) onBack() }) {
+    FullScreen("Choose a cover", { if (!busy) onBack() }) {
         LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
+            columns = GridCells.Adaptive(minSize = tileSize()),
             modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = !busy, onClick = onBack) { Text("‹ Back") }
-                    Heading("Choose a cover")
-                    Text("Tap the photo this ${if (a.kind == "trip") "trip" else "collection"} should be known by. It leads on its card and wherever its link is shared.", style = MaterialTheme.typography.bodySmall)
+                    Hint("Tap the photo this ${if (a.kind == "trip") "trip" else "collection"} should be known by. It leads on its card and wherever its link is shared.")
                     if (a.coverChosen) OutlinedButton(enabled = !busy, onClick = { choose(null) }) { Text("Let the album choose") }
                     val wrong = problem
                     if (photos == null) {
                         if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the photos…")
                     } else if (wrong != null) {
-                        Text(wrong, color = Rust, modifier = Modifier.announced())
+                        Problem(wrong)
                     }
                     if (busy) Text("Saving…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
                     if (photos?.isEmpty() == true && wrong == null) Text("There is no finished photo to choose yet.")
                 }
             }
             items(photos ?: emptyList(), key = { it.id }) { p ->
-                Box(Modifier.aspectRatio(1f).background(TileGrey).clickable(enabled = !busy, onClickLabel = "choose this photo as the cover", role = Role.Button) { choose(p.id) }) {
+                Box(Modifier.photoTile().clickable(enabled = !busy, onClickLabel = "choose this photo as the cover", role = Role.Button) { choose(p.id) }) {
                     AlbumPicture(api, p.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = p.title?.let { "Photo, $it" } ?: "Photo")
                 }
             }
@@ -775,7 +766,7 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("You moved photos, and the new order is not saved yet.")
-                    problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                    problem?.let { Problem(it) }
                     Button(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { saveOrder() }) { Text(if (busy) "Saving…" else "Save this order") }
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { confirmLeave = false; onBack() }) { Text("Leave without saving") }
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { confirmLeave = false }) { Text("Keep editing") }
@@ -800,20 +791,18 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
         )
     }
     val list = order ?: emptyList()
-    FullScreen({ leave() }) {
+    FullScreen("Put in order", { leave() }) {
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !busy, onClick = { leave() }) { Text("‹ Back") }
-                        Heading("Put in order")
-                        Text("Move each photo Up or Down a step, or straight to the Top or the Bottom, then tap Save this order. The collection then opens in this order.", style = MaterialTheme.typography.bodySmall)
+                        Hint("Move each photo Up or Down a step, or straight to the Top or the Bottom, then tap Save this order. The collection then opens in this order.")
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && list.isNotEmpty(), onClick = { if (arranged) confirmDates = true else byDate() }) { Text("Put in date order and save") }
                         val wrong = problem
                         if (order == null) {
                             if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the order…")
                         } else if (wrong != null && !confirmLeave) {
-                            Text(wrong, color = Rust, modifier = Modifier.announced())
+                            Problem(wrong)
                         }
                     }
                 }
@@ -823,7 +812,7 @@ private fun OrderScreen(api: AlbumApi, a: PlaceSettings, onSaved: () -> Unit, on
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("${i + 1}", modifier = Modifier.padding(end = 2.dp), fontWeight = FontWeight.Bold)
-                            Box(Modifier.size(64.dp).background(TileGrey)) { AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = "Photo ${i + 1} of ${list.size}") }
+                            Box(Modifier.size(64.dp).background(Pale)) { AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = "Photo ${i + 1} of ${list.size}") }
                             Text(day, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -907,39 +896,34 @@ private fun TakeOutScreen(api: AlbumApi, a: PlaceSettings, onDone: (String) -> U
             dismissButton = { OutlinedButton(onClick = { confirming = false }) { Text("Cancel") } },
         )
     }
-    FullScreen({ if (!busy) onBack() }) {
+    FullScreen(if (isTrip) "Take photos off" else "Take photos out", { if (!busy) onBack() }) {
         Column(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Adaptive(minSize = tileSize()),
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !busy, onClick = onBack) { Text("‹ Back") }
-                        Heading(if (isTrip) "Take photos off" else "Take photos out")
-                        Text("Tap the photos to take out. They stay in the album.", style = MaterialTheme.typography.bodySmall)
-                        partly?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                        Hint("Tap the photos to take out. They stay in the album.")
+                        partly?.let { Problem(it) }
                         val wrong = problem
                         if (items == null) {
                             if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the photos…")
                         } else if (wrong != null) {
-                            Text(wrong, color = Rust, modifier = Modifier.announced())
+                            Problem(wrong)
                         }
                     }
                 }
                 items(items ?: emptyList(), key = { it.id }) { item ->
                     val picked = item.id in chosen
                     Box(
-                        Modifier.aspectRatio(1f).background(TileGrey)
+                        Modifier.photoTile()
                             .selectable(selected = picked, enabled = !busy, role = Role.Checkbox) { chosen = if (picked) chosen - item.id else chosen + item.id },
                     ) {
                         AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(item))
-                        if (picked) {
-                            Box(Modifier.fillMaxSize().background(Color(0x661F3A5F)))
-                            Text("✓ Chosen", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
-                        }
+                        if (picked) PickedOverlay()
                     }
                 }
             }
@@ -1012,7 +996,7 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
             title = { Text("More people will see these") },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (line in lines) Text(line, color = Rust)
+                    for (line in lines) Problem(line)
                 }
             },
             confirmButton = {
@@ -1026,28 +1010,26 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
         )
     }
     val list = items ?: emptyList()
-    FullScreen({ if (!busy) onClose() }) {
+    FullScreen("Add from the album", { if (!busy) onClose() }) {
         Column(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Adaptive(minSize = tileSize()),
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !busy, onClick = onClose) { Text("‹ Back") }
-                        Heading(if (isTrip) "Put album photos on ${show.title}" else "Add album photos to ${show.title}")
-                        Text("Photos already in the album. Anything already here is not shown. Only photos you added can be put here, unless you are an admin.", style = MaterialTheme.typography.bodySmall)
+                        Hint("Photos already in the album. Anything already here is not shown. Only photos you added can be put here, unless you are an admin.")
                         OutlinedTextField(value = words, onValueChange = { words = it }, label = { Text("Words, a place, or a file name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Line("Only photos on no trip and in no collection", if (loose) "Yes" else "No", chosen = loose) { if (!busy) { loose = !loose; chosen = emptySet(); asked++ } }
                         val wrong = problem
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && (items != null || wrong != null), onClick = { chosen = emptySet(); asked++ }) { Text("Search") }
-                        said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+                        said?.let { Said(it) }
                         if (items == null) {
                             if (wrong != null) TryAgain(wrong) { asked++ } else Progress("Looking through the album…")
                         } else if (wrong != null) {
-                            Text(wrong, color = Rust, modifier = Modifier.announced())
+                            Problem(wrong)
                         }
                         if (items != null && list.isEmpty() && wrong == null) Text("Nothing matches that. Try fewer words.")
                     }
@@ -1055,20 +1037,19 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
                 items(list, key = { it.id }) { item ->
                     val picked = item.id in chosen
                     Box(
-                        Modifier.aspectRatio(1f).background(TileGrey)
+                        Modifier.photoTile()
                             .selectable(selected = picked, enabled = item.mine && !busy, role = Role.Checkbox) { chosen = if (picked) chosen - item.id else chosen + item.id },
                     ) {
                         AlbumPicture(api, item.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(item))
-                        if (picked) Box(Modifier.fillMaxSize().background(Color(0x661F3A5F)))
-                        if (!item.mine) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
+                        if (picked) PickedOverlay()
+                        if (!item.mine) DimOverlay()
                         val mark = when {
-                            picked -> "✓ Chosen"
                             !item.mine -> "Not yours"
                             item.video -> "Video"
                             else -> null
                         }
                         if (mark != null) {
-                            Text(mark, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
+                            TileMark(mark, Modifier.align(Alignment.BottomStart))
                         }
                     }
                 }

@@ -31,14 +31,11 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TimePicker
@@ -88,6 +85,11 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
 
 /*
  * One of a trip's activities, as its page on the website shows it: its figures (distance, time, climb, speed), its
@@ -368,7 +370,6 @@ private suspend fun <T> askAlbum(say: (String?) -> Unit, what: () -> T): T? = tr
     null
 }
 
-private val PaleBox = Color(0xFFE6E9EE)
 
 /**
  * The route as a line on a plain background, with a green dot marked S where it set off and a rust one marked E where
@@ -380,17 +381,21 @@ private fun TrackShape(line: List<Pair<Double, Double>>, modifier: Modifier = Mo
     val letter = TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     val startMark = remember(measurer) { measurer.measure("S", letter) }
     val endMark = remember(measurer) { measurer.measure("E", letter) }
-    Canvas(modifier.background(PaleBox)) {
+    // Fixed colours for the dots, the same in the light and the dark: white letters are on both.
+    val lineColor = Navy
+    val endColor = Color(0xFFA3311A)
+    val startColor = Color(0xFF1E6B3A)
+    Canvas(modifier.clip(MaterialTheme.shapes.medium).background(Pale)) {
         val points = ActivityText.fit(line, size.width, size.height, 14.dp.toPx())
         if (points.isEmpty()) return@Canvas
         val path = Path()
         points.forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(x, y) else path.lineTo(x, y) }
-        drawPath(path, Navy, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, lineColor, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         val (sx, sy) = points.first()
         val (ex, ey) = points.last()
-        drawCircle(Rust, radius = 10.dp.toPx(), center = Offset(ex, ey))
+        drawCircle(endColor, radius = 10.dp.toPx(), center = Offset(ex, ey))
         drawText(endMark, topLeft = Offset(ex - endMark.size.width / 2f, ey - endMark.size.height / 2f))
-        drawCircle(Good, radius = 10.dp.toPx(), center = Offset(sx, sy))
+        drawCircle(startColor, radius = 10.dp.toPx(), center = Offset(sx, sy))
         drawText(startMark, topLeft = Offset(sx - startMark.size.width / 2f, sy - startMark.size.height / 2f))
     }
 }
@@ -434,13 +439,7 @@ private fun OutingTimeButton(hour: Int, minute: Int, onChange: (Int, Int) -> Uni
 
 @Composable
 private fun KindChip(label: String, chosen: Boolean, onClick: () -> Unit) {
-    // One of a group of which one is chosen: said so to TalkBack, and tall enough for any finger.
-    Box(
-        Modifier.heightIn(min = 48.dp).background(if (chosen) Navy else PaleBox).selectable(selected = chosen, role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(if (chosen) "✓ $label" else label, color = if (chosen) Color.White else Navy, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal)
-    }
+    ChoiceChip(label, chosen, onClick = onClick)
 }
 
 /** Changes an activity as the website's edit form does: title, kind, times, who was there and its description. */
@@ -471,26 +470,26 @@ private fun EditActivityDialog(api: AlbumApi, page: ActivityPage, onSaved: (Acti
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (page.kinds.isNotEmpty()) {
-                    Text("Kind of activity", fontWeight = FontWeight.Bold)
+                    SectionTitle("Kind of activity")
                     // Wraps onto as many rows as it needs, so every kind can be seen without scrolling sideways.
                     FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (k in page.kinds) KindChip(k.label, k.type == kind) { kind = k.type }
                     }
                 }
-                Text("Starts", fontWeight = FontWeight.Bold)
+                SectionTitle("Starts")
                 // The day and the time sit side by side when there is room, and one under the other at a large text size.
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutingDayButton(startDay) { startDay = it; if (endDay.isBefore(it)) endDay = it }
                     OutingTimeButton(startHour, startMinute) { h, m -> startHour = h; startMinute = m }
                 }
-                Text("Ends", fontWeight = FontWeight.Bold)
+                SectionTitle("Ends")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutingDayButton(endDay) { endDay = it }
                     OutingTimeButton(endHour, endMinute) { h, m -> endHour = h; endMinute = m }
                 }
-                Text("Times are the clock's where the trip was (${page.timezone}). Photos taken in these hours are put on the activity.", style = MaterialTheme.typography.bodySmall)
+                Hint("Times are the clock's where the trip was (${page.timezone}). Photos taken in these hours are put on the activity.")
                 if (page.members.isNotEmpty()) {
-                    Text("Who was there", fontWeight = FontWeight.Bold)
+                    SectionTitle("Who was there")
                     Text(
                         if (there.isEmpty()) "Nobody ticked means everybody on the trip." else "Only photos taken by the people ticked are put on it.",
                         style = MaterialTheme.typography.bodySmall,
@@ -508,7 +507,7 @@ private fun EditActivityDialog(api: AlbumApi, page: ActivityPage, onSaved: (Acti
                     }
                 }
                 OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                problem?.let { Problem(it) }
             }
         },
         confirmButton = {
@@ -553,9 +552,9 @@ private fun DeleteActivityDialog(api: AlbumApi, page: ActivityPage, onDeleted: (
                         Checkbox(checked = withTrack, onCheckedChange = null)
                         Text("Also delete its route", modifier = Modifier.padding(start = 8.dp))
                     }
-                    if (withTrack) Text("Photos placed on the map by this route are placed again from the trip's other routes.", style = MaterialTheme.typography.bodySmall)
+                    if (withTrack) Hint("Photos placed on the map by this route are placed again from the trip's other routes.")
                 }
-                problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+                problem?.let { Problem(it) }
             }
         },
         confirmButton = {
@@ -581,13 +580,15 @@ private fun DeleteActivityDialog(api: AlbumApi, page: ActivityPage, onDeleted: (
 private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, problem: String?, onAdd: () -> Unit, onShare: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(listOf(shown.label, shown.tripTitle).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-        Heading(shown.title)
+        Hint(listOf(shown.label, shown.tripTitle).filter { it.isNotBlank() }.joinToString(" · "))
         Text(ActivityText.whenLine(shown.start, shown.end))
         // Wraps onto as many rows as it needs, so no button is ever off the side of the screen.
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onAdd) { Text("Add photos") }
-            OutlinedButton(onClick = onShare) { Text("Share this activity") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAdd) {
+                ButtonIcon(AlbumIcons.Add)
+                Text("Add photos")
+            }
+            OutlinedButton(onClick = onShare) { Text("Share") }
             if (shown.canEdit) OutlinedButton(onClick = onEdit) { Text("Change") }
             if (shown.canEdit) OutlinedButton(onClick = onDelete) { Text("Delete") }
             if (shown.page.isNotEmpty()) {
@@ -600,8 +601,8 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
                 }) { Text("Open on the website") }
             }
         }
-        said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
-        problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+        said?.let { Said(it) }
+        problem?.let { Problem(it) }
         if (shown.stats.isNotEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -609,8 +610,8 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
                         Row(Modifier.fillMaxWidth()) {
                             for (stat in pair) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(stat.label, style = MaterialTheme.typography.bodySmall)
-                                    Text(stat.value, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                    Hint(stat.label)
+                                    Text(stat.value, style = MaterialTheme.typography.titleMedium)
                                 }
                             }
                             if (pair.size == 1) Box(Modifier.weight(1f))
@@ -621,12 +622,12 @@ private fun ActivityHeader(baseUrl: String, shown: ActivityPage, said: String?, 
         }
         if (shown.line.size >= 2) {
             TrackShape(shown.line, Modifier.fillMaxWidth().aspectRatio(1.3f))
-            Text("The route, with north at the top. The green dot marked S is where it set off, and the orange dot marked E is where it ended.", style = MaterialTheme.typography.bodySmall)
+            Hint("The route, with north at the top. The green dot marked S is where it set off, and the orange dot marked E is where it ended.")
         } else if (!shown.hasTrack) {
-            Text("This activity has no route. Importing a route file (GPX, FIT or TCX) from a watch or phone app into the trip adds the route and its figures. " + if (shown.canEdit) "On the trip's page, tap More…, then Import a route file." else "Whoever made this trip, or an admin, can import one.", style = MaterialTheme.typography.bodySmall)
+            Hint("This activity has no route. Importing a route file (GPX, FIT or TCX) from a watch or phone app into the trip adds the route and its figures. " + if (shown.canEdit) "On the trip's page, tap More…, then Import a route file." else "Whoever made this trip, or an admin, can import one.")
         }
         Text(shown.description ?: if (shown.canEdit) "No description yet. Tap Change to write one." else "No description yet.")
-        Text(if (shown.items.size == 1) "1 photo" else "${shown.items.size} photos", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+        SectionTitle(if (shown.items.size == 1) "1 photo" else "${shown.items.size} photos")
         if (shown.items.isEmpty()) Text("No photos on this activity yet. Photos taken during these hours are put on it automatically.")
     }
 }
@@ -663,15 +664,15 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
         if (sharing) ShareDialog(api, "activity", shown.tripSlug, shown.id, onClose = { sharing = false })
     }
 
+    Page(shown?.title ?: "Activity", onBack = { onBack(null) }, wide = true) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
-        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        columns = GridCells.Adaptive(minSize = tileSize()),
+        modifier = Modifier.fillMaxSize().padding(horizontal = ScreenEdge),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onBack(null) }) { Text("‹ Back") }
+            Column(Modifier.widthIn(max = ReadingWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (shown == null) {
                     val failed = problem
                     if (failed == null) Progress("Fetching the activity…") else TryAgain(failed) { again++ }
@@ -682,13 +683,14 @@ internal fun ActivityScreen(api: AlbumApi, baseUrl: String, activityId: String, 
         }
         val list = shown?.items ?: emptyList()
         items(list, key = { it.id }) { entry ->
-            Box(Modifier.aspectRatio(1f).background(PaleBox).clickable(onClickLabel = "open", role = Role.Button) { viewing = list.indexOfFirst { it.id == entry.id }.coerceAtLeast(0) }) {
+            Box(Modifier.photoTile().clickable(onClickLabel = "open", role = Role.Button) { viewing = list.indexOfFirst { it.id == entry.id }.coerceAtLeast(0) }) {
                 AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = tileDescription(entry))
                 if (entry.video) {
-                    Text("Video", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
+                    TileMark("Video", Modifier.align(Alignment.BottomStart))
                 }
             }
         }
+    }
     }
 }
 
@@ -856,16 +858,16 @@ internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Un
                             else "Heart rate, cadence and power are taken out before the file goes to the album. You can change this in Settings, under Advanced.",
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        Text("How long it takes: sending the file takes as long as your connection needs. The album then reads it, which is usually under a minute for a route file, and can be several minutes for a large Google export. The album reads one file at a time, so it may wait a little behind someone else's.", style = MaterialTheme.typography.bodySmall)
-                        Text("KML files are not read: export a GPX file instead.", style = MaterialTheme.typography.bodySmall)
+                        Hint("How long it takes: sending the file takes as long as your connection needs. The album then reads it, which is usually under a minute for a route file, and can be several minutes for a large Google export. The album reads one file at a time, so it may wait a little behind someone else's.")
+                        Hint("KML files are not read: export a GPX file instead.")
                     }
                     is Importing.Sending -> {
                         Progress("Sending ${now.name} to the album…")
-                        Text("Keep this open until it has gone. A big file on a slow connection can take a few minutes.", style = MaterialTheme.typography.bodySmall)
+                        Hint("Keep this open until it has gone. A big file on a slow connection can take a few minutes.")
                     }
                     is Importing.Reading -> {
                         Progress(if (now.trouble) "The album is reading ${now.name}… (trying to reach it again)" else "The album is reading ${now.name}…")
-                        Text("This is usually under a minute for a route file, and can be several minutes for a large Google export. The file is safely at the album now: if you close this, the import carries on and its activities appear on the trip when it is done.", style = MaterialTheme.typography.bodySmall)
+                        Hint("This is usually under a minute for a route file, and can be several minutes for a large Google export. The file is safely at the album now: if you close this, the import carries on and its activities appear on the trip when it is done.")
                     }
                     is Importing.Done -> {
                         Text("Imported ${now.name}", fontWeight = FontWeight.Bold, color = Good, modifier = Modifier.announced())
@@ -879,8 +881,8 @@ internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Un
                                 if (made != null) OutlinedButton(onClick = { onOpen(made) }, modifier = Modifier.fillMaxWidth()) { Text("Open: ${ActivityText.importedLine(t)}") }
                                 else Text(ActivityText.importedLine(t))
                             }
-                            for (skipped in summary.skipped) Text(skipped, color = Rust)
-                            if (summary.tracks.isNotEmpty()) Text("Photos are placed on the map from the new route over the next few minutes.", style = MaterialTheme.typography.bodySmall)
+                            for (skipped in summary.skipped) Problem(skipped)
+                            if (summary.tracks.isNotEmpty()) Hint("Photos are placed on the map from the new route over the next few minutes.")
                         }
                     }
                     is Importing.StillReading -> {
@@ -889,7 +891,7 @@ internal fun TrackImportDialog(api: AlbumApi, trip: Trip, onOpen: (String) -> Un
                     }
                     is Importing.Failed -> {
                         Text(now.name?.let { "Could not import $it" } ?: "Could not import that file", fontWeight = FontWeight.Bold)
-                        Text(now.message, color = Rust, modifier = Modifier.announced())
+                        Problem(now.message)
                     }
                 }
             }

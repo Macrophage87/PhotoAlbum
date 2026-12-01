@@ -97,7 +97,7 @@ internal fun WeeklyEmailSwitch(api: AlbumApi) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Weekly email of what's new", fontWeight = FontWeight.Bold)
+            SectionTitle("Weekly email of what's new")
             Text(
                 when (on) {
                     null -> if (problem == null) "Asking the album…" else "The album has not said yet whether this is on."

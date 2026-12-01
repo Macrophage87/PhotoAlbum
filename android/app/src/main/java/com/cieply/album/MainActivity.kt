@@ -46,17 +46,13 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -89,11 +85,24 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 
 /** Where the app is. A handful of places, and no need of a navigation library. */
 private sealed interface Screen {
     data object Setup : Screen
     data object Home : Screen
+
+    /** The bottom bar's "More": everything the app does that has no tab of its own, and the settings. */
+    data object Menu : Screen
     /** Choosing from this phone what to send. `filing` is where it goes to begin with; `back` is where Back goes. */
     data class Pick(val filing: Filing = Filing(), val back: Screen = Home) : Screen
     /**
@@ -111,8 +120,8 @@ private sealed interface Screen {
     /** The album's people and pets, and the photos each is in. */
     data object People : Screen
 
-    /** One trip or one collection, and its photos. `fromHome` is where Back goes. */
-    data class Place(val show: Show, val fromHome: Boolean = false) : Screen
+    /** One trip or one collection, and its photos. */
+    data class Place(val show: Show) : Screen
 
     /** A map of the whole album, a trip or a collection. `back` is where Back goes. */
     data class OnMap(val of: MapOf, val back: Screen = Home) : Screen
@@ -133,8 +142,11 @@ private sealed interface Screen {
     /** Photos or videos another app shared to this one, to send to the album. */
     data class Incoming(val uris: List<Uri>) : Screen
 
-    /** One of the ways through the whole album: the timeline, search, favorites, photos without a trip, on this day. */
-    data class Explore(val kind: ExploreKind) : Screen
+    /**
+     * One of the ways through the whole album: the timeline (the bottom bar's "Photos"), search, favorites, photos
+     * without a trip, on this day.
+     */
+    data class Explore(val kind: ExploreKind, val words: String = "") : Screen
     /** Recording an activity's route, and adding it to a trip. */
     data object Record : Screen
 
@@ -202,6 +214,22 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
     val finishing = remember(handedBack) { Helpers.codeFrom(handedBack) != null && store.pending() != null }
     var screen by remember { mutableStateOf<Screen>(if (signIn == null || finishing) Screen.Setup else Screen.Home) }
     LaunchedEffect(finishing) { if (finishing) screen = Screen.Setup }
+    // The page of the bottom bar that was open last: Back from anything opened from it returns there.
+    var hub by remember { mutableStateOf<Screen>(Screen.Home) }
+    val go: (Tab) -> Unit = { tab ->
+        val to = when (tab) {
+            Tab.HOME -> Screen.Home
+            Tab.PHOTOS -> Screen.Explore(ExploreKind.TIMELINE)
+            Tab.TRIPS -> Screen.Browse
+            Tab.MORE -> Screen.Menu
+            // Adding is not a page of its own: it opens the phone's photos, and Back returns to where it was tapped.
+            Tab.ADD -> null
+        }
+        if (to == null) screen = Screen.Pick(back = hub) else {
+            hub = to
+            screen = to
+        }
+    }
     // The album has stopped taking this phone's sign-in (AlbumApi says so on any 401).
     val refused by AlbumApi.signedOut.collectAsState()
     // Asking "are you sure?" before signing out of this phone.
@@ -280,12 +308,12 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
     val current = signIn
     if (current == null || screen == Screen.Setup) {
         // Signing in again after the album signed this phone out: Back returns to saying so.
-        if (current != null) BackHandler { screen = Screen.Home }
+        if (current != null) BackHandler { screen = hub }
         SetupScreen(
             store = store,
             handedBack = handedBack,
             onHandled = onHandled,
-            onBack = if (current != null) ({ screen = Screen.Home }) else null,
+            onBack = if (current != null) ({ screen = hub }) else null,
             onSignedIn = { saved, who ->
                 // The same member back on the same album finds everything as it was: what was waiting to be added,
                 // adding new photos by itself, the Garmin key. Anyone else starts with nothing of theirs.
@@ -302,6 +330,7 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
                 AlbumApi.signedOut.value = false
                 signIn = saved
                 member = who
+                hub = Screen.Home
                 screen = Screen.Home
                 if (same && UploadQueue.get(context).state.value.items.any { it.state == ItemState.WAITING }) UploadWorker.kick(context)
             },
@@ -362,33 +391,32 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             QueueScreen(current.baseUrl, onBack = { screen = at.back }, onPickMore = { screen = Screen.Pick(at.filing, at) }, onYouTube = { screen = Screen.YouTube(it, at) })
         }
         Screen.Shows -> {
-            BackHandler { screen = Screen.Home }
-            ShowsScreen(api, onBack = { screen = Screen.Home }, onChoose = { screen = Screen.Remote(it) })
+            BackHandler { screen = hub }
+            ShowsScreen(api, onBack = { screen = hub }, onChoose = { screen = Screen.Remote(it) })
         }
         is Screen.Remote -> {
             BackHandler { screen = at.from }
             RemoteScreen(api, current.baseUrl, at.show, onBack = { screen = at.from })
         }
         Screen.People -> {
-            BackHandler { screen = Screen.Home }
-            PeopleScreen(api, current.baseUrl, onBack = { screen = Screen.Home })
+            BackHandler { screen = hub }
+            PeopleScreen(api, current.baseUrl, onBack = { screen = hub })
         }
         Screen.Browse -> {
-            BackHandler { screen = Screen.Home }
-            BrowseScreen(api, onBack = { screen = Screen.Home }, onOpen = { screen = Screen.Place(it) })
+            BackHandler { go(Tab.HOME) }
+            BrowseScreen(api, onOpen = { screen = Screen.Place(it) }, frame = { TabFrame(Tab.TRIPS, go, it) })
         }
         is Screen.Place -> {
             // Its own back handling comes first: leaving a photo, then leaving selecting, then this.
-            val back = { screen = if (at.fromHome) Screen.Home else Screen.Browse }
-            PlaceScreen(api, current.baseUrl, at.show, onBack = back, onTv = { screen = Screen.Remote(it, at) }, onAdd = { screen = Screen.Pick(it, at) }, onMap = { screen = Screen.OnMap(MapOf(it.kind, it.slug, it.title), at) }, onReopen = { screen = Screen.Place(it, at.fromHome) })
+            PlaceScreen(api, current.baseUrl, at.show, onBack = { screen = hub }, onTv = { screen = Screen.Remote(it, at) }, onAdd = { screen = Screen.Pick(it, at) }, onMap = { screen = Screen.OnMap(MapOf(it.kind, it.slug, it.title), at) }, onReopen = { screen = Screen.Place(it) })
         }
         is Screen.OnMap -> {
             BackHandler { screen = at.back }
             MapScreen(api, current.baseUrl, at.of, onBack = { screen = at.back })
         }
         Screen.More -> {
-            BackHandler { screen = Screen.Home }
-            MoreScreen(api, onBack = { screen = Screen.Home }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = { confirmingSignOut = true }, onPhones = { screen = Screen.Phones })
+            BackHandler { screen = hub }
+            MoreScreen(api, onBack = { screen = hub }, onPick = { uri, origin -> screen = Screen.Item(uri, origin) }, onSignOut = { confirmingSignOut = true }, onPhones = { screen = Screen.Phones })
         }
         Screen.Phones -> {
             BackHandler { screen = Screen.More }
@@ -396,50 +424,68 @@ private fun App(store: TokenStore, handedBack: String?, onHandled: () -> Unit, s
             PhonesScreen(api, onBack = { screen = Screen.More }, onSignedOut = signedOutLocally)
         }
         is Screen.Incoming -> {
-            BackHandler { screen = Screen.Home }
-            IncomingScreen(api, at.uris, onBack = { screen = Screen.Home }, onQueued = { where -> screen = Screen.Queue(filing = where); askToNotify() })
+            BackHandler { screen = hub }
+            IncomingScreen(api, at.uris, onBack = { screen = hub }, onQueued = { where -> screen = Screen.Queue(hub, where); askToNotify() })
         }
         Screen.Outings -> {
-            BackHandler { screen = Screen.Home }
-            OutingsScreen(api, onBack = { screen = Screen.Home })
+            BackHandler { screen = hub }
+            OutingsScreen(api, onBack = { screen = hub })
         }
         is Screen.SharedTracks -> {
-            BackHandler { screen = Screen.Home }
-            SharedTracksScreen(api, at.uris, onBack = { screen = Screen.Home })
+            BackHandler { screen = hub }
+            SharedTracksScreen(api, at.uris, onBack = { screen = hub })
         }
         is Screen.YouTube -> {
             BackHandler { screen = at.back }
             YouTubeScreen(api, at.itemId, onBack = { screen = at.back })
         }
-        // Its own back handling comes first: leaving a photo, then leaving choosing, then this.
-        is Screen.Explore -> ExploreScreen(api, current.baseUrl, at.kind, onBack = { screen = Screen.Home })
+        // Its own back handling comes first: leaving a photo, then leaving choosing, then this. The timeline is the
+        // bottom bar's "Photos", so it carries the bar and Back leaves it for the front page.
+        is Screen.Explore -> if (at.kind == ExploreKind.TIMELINE) {
+            ExploreScreen(api, current.baseUrl, at.kind, onBack = { go(Tab.HOME) }, frame = { TabFrame(Tab.PHOTOS, go, it) })
+        } else {
+            ExploreScreen(api, current.baseUrl, at.kind, onBack = { screen = hub }, words = at.words)
+        }
         Screen.Record -> {
-            BackHandler { screen = Screen.Home }
-            RecordScreen(api, onBack = { screen = Screen.Home })
+            BackHandler { screen = hub }
+            RecordScreen(api, onBack = { screen = hub })
+        }
+        Screen.Menu -> {
+            BackHandler { go(Tab.HOME) }
+            val queue by UploadQueue.get(context).state.collectAsState()
+            MenuScreen(
+                waiting = summaryOf(queue),
+                onExplore = { screen = Screen.Explore(it) },
+                onPeople = { screen = Screen.People },
+                onMap = { screen = Screen.OnMap(MapOf("album"), hub) },
+                onUpload = { screen = Screen.Pick(back = hub) },
+                onQueue = { screen = Screen.Queue(hub) },
+                onRecord = { screen = Screen.Record },
+                onOutings = { screen = Screen.Outings },
+                onSlideshow = { screen = Screen.Shows },
+                onSettings = { screen = Screen.More },
+                frame = { TabFrame(Tab.MORE, go, it) },
+            )
         }
         else -> HomeScreen(
             api = api,
             baseUrl = current.baseUrl,
             member = member,
             onMember = { member = it; store.saveMember(current.baseUrl, it.email) },
-            onUpload = { screen = Screen.Pick() },
-            onQueue = { screen = Screen.Queue() },
+            onUpload = { screen = Screen.Pick(back = hub) },
+            onQueue = { screen = Screen.Queue(hub) },
             onSlideshow = { screen = Screen.Shows },
-            onBrowse = { screen = Screen.Browse },
+            onBrowse = { go(Tab.TRIPS) },
             onPeople = { screen = Screen.People },
-            onOpen = { screen = Screen.Place(it, fromHome = true) },
-            onMore = { screen = Screen.More },
+            onOpen = { screen = Screen.Place(it) },
             onExplore = { screen = Screen.Explore(it) },
             onRecord = { screen = Screen.Record },
-            onMap = { screen = Screen.OnMap(MapOf("album")) },
+            onMap = { screen = Screen.OnMap(MapOf("album"), hub) },
             onOutings = { screen = Screen.Outings },
+            onSearch = { screen = Screen.Explore(ExploreKind.SEARCH, it) },
+            frame = { TabFrame(Tab.HOME, go, it) },
         )
     }
-}
-
-@Composable
-internal fun Heading(text: String) {
-    Text(text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Navy)
 }
 
 /**
@@ -449,15 +495,24 @@ internal fun Heading(text: String) {
 @Composable
 private fun SignedOutScreen(onSignIn: () -> Unit, onSignOut: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        AlbumMark()
         Heading("Family Album")
-        Text(AlbumApi.SIGNED_OUT, fontWeight = FontWeight.Bold, modifier = Modifier.announced())
+        Problem(AlbumApi.SIGNED_OUT)
         Text("This happens when the phone is signed out from the album's website or from another phone, or when the app has not been used for a long time. Photos and videos waiting to be added are still here, and carry on once you have signed in again.")
         Button(modifier = Modifier.fillMaxWidth(), onClick = onSignIn) { Text("Sign in again") }
-        Text("Or, if this phone is to be used by someone else:", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = onSignOut) { Text("Sign out of this phone") }
+        Hint("Or, if this phone is to be used by someone else:")
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onSignOut) { Text("Sign out of this phone") }
+    }
+}
+
+/** The app's mark, at the top of the screens that come before the album itself. */
+@Composable
+private fun AlbumMark() {
+    Box(Modifier.size(72.dp).clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+        Icon(AlbumIcons.Albums, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(40.dp))
     }
 }
 
@@ -511,11 +566,13 @@ internal fun SetupScreen(
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        if (onBack != null) OutlinedButton(onClick = onBack) { Text("‹ Back") }
+    Column(Modifier.fillMaxSize()) {
+      if (onBack != null) TopBar("Sign in", onBack)
+      Column(
+        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
+        AlbumMark()
         Heading("Family Album")
         Text("Sign in the same way you do on the album's website. Your browser will open, and then bring you back here.")
         if (builtIn == null) {
@@ -529,7 +586,7 @@ internal fun SetupScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+        problem?.let { Problem(it) }
         if (busy) {
             Progress("Finishing sign-in…")
         } else {
@@ -554,23 +611,23 @@ internal fun SetupScreen(
                 },
             ) { Text(if (waiting) "Sign in again" else "Sign in") }
             if (waiting) {
-                Text("Waiting for you to finish in the browser. When the page says so, tap \"Back to the Family Album app\".")
+                Hint("Waiting for you to finish in the browser. When the page says so, tap \"Back to the Family Album app\".")
             }
         }
+      }
     }
 }
 
-/** A big button for the front page: what it does, and a line about it. */
+/** One of the album's trips on the front page: its cover, large, with its name and days under it. */
 @Composable
-private fun HomeCard(title: String, detail: String, strong: Boolean = false, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = if (strong) CardDefaults.cardColors(containerColor = Navy, contentColor = Color.White) else CardDefaults.cardColors(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(detail, style = MaterialTheme.typography.bodySmall)
+private fun TripCard(api: AlbumApi, show: Show, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(modifier.clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "open", role = Role.Button, onClick = onClick), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(MaterialTheme.shapes.medium).background(Pale)) {
+            // The title is written underneath, so the picture itself has nothing more to say.
+            show.cover?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
         }
+        Text(show.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+        if (show.detail.isNotEmpty()) Hint(show.detail, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp))
     }
 }
 
@@ -580,7 +637,10 @@ private var queueTakenUp = false
 /** How long signing out waits for the album to be told, before the phone is cleared anyway. */
 private const val SIGN_OUT_WAIT_MS = 8_000L
 
-/** The front page: the album's latest trips to open, and the few things the app does. */
+/**
+ * The front page: adding photos, the album's latest trips to open, and the ways into the album used most. Everything
+ * else the app does is under "More" on the bar along the bottom.
+ */
 @Composable
 internal fun HomeScreen(
     api: AlbumApi,
@@ -593,14 +653,16 @@ internal fun HomeScreen(
     onBrowse: () -> Unit,
     onPeople: () -> Unit,
     onOpen: (Show) -> Unit,
-    onMore: () -> Unit,
     onExplore: (ExploreKind) -> Unit = {},
     onRecord: () -> Unit = {},
     onMap: () -> Unit = {},
     onOutings: () -> Unit = {},
+    onSearch: (String) -> Unit = {},
+    frame: @Composable (@Composable () -> Unit) -> Unit = { it() },
 ) {
     val context = LocalContext.current
     val queue by UploadQueue.get(context).state.collectAsState()
+    var words by remember { mutableStateOf("") }
     // Anything left waiting from last time (the phone was restarted, say) is taken up again: once each time the app
     // is started, not on every visit to this page, which would start the sender and its notification over each time.
     LaunchedEffect(Unit) {
@@ -636,44 +698,104 @@ internal fun HomeScreen(
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Heading("Family Album")
-        Text(
-            if (member != null) "Hello, ${member.name ?: member.email}." else "Signed in to ${baseUrl.removePrefix("https://")}.",
-        )
-        problem?.let { TryAgain(it) { asked++ } }
+    frame {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Family Album", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.semantics { heading() })
+                Text(
+                    if (member != null) "Hello, ${member.name ?: member.email}." else "Signed in to ${baseUrl.removePrefix("https://")}.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            problem?.let { Column(Modifier.padding(horizontal = ScreenEdge)) { TryAgain(it) { asked++ } } }
 
-        if (latest.isNotEmpty()) {
-            Text("Latest trips", fontWeight = FontWeight.Bold)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (show in latest) {
-                    Column(Modifier.width(150.dp).clickable { onOpen(show) }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(Color(0xFFE6E9EE))) {
-                            // The title is written underneath, so the picture itself has nothing more to say.
-                            show.cover?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
-                        }
-                        Text(show.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (show.detail.isNotEmpty()) Text(show.detail, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Finding a photo comes first: it is what most of the family open the app for.
+            Row(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SearchField(words, { words = it }, "Find a photo", Modifier.weight(1f)) { if (words.isNotBlank()) onSearch(words.trim()) }
+                Button(enabled = words.isNotBlank(), onClick = { onSearch(words.trim()) }) { Text("Find") }
+            }
+
+            // Adding comes straight after: one big button, and what is still on its way to the album under it.
+            Column(Modifier.padding(horizontal = ScreenEdge).widthIn(max = ReadingWidth), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp), onClick = onUpload) {
+                    ButtonIcon(AlbumIcons.Add)
+                    Text("Add photos and videos")
+                }
+                summaryOf(queue)?.let { Line("Waiting to be added", it, icon = AlbumIcons.Upload, onClick = onQueue) }
+            }
+
+            if (latest.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(start = ScreenEdge, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Latest trips", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
+                    TextButton(onClick = onBrowse) {
+                        Text("See all trips")
+                        Icon(AlbumIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(22.dp))
                     }
                 }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = ScreenEdge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (show in latest) TripCard(api, show, Modifier.width(232.dp)) { onOpen(show) }
+                }
             }
-        }
 
-        HomeCard("Browse the album", "Trips, collections and their photos. Make a new trip, activity or collection, and put photos on them.", strong = true, onClick = onBrowse)
-        ExploreButtons(onExplore)
-        HomeCard("People and pets", "Everybody named on the album's photos, and the photos each is in.", onClick = onPeople)
-        HomeCard("Add photos and videos", "Choose from this phone, and say which trip, activity or collection they go to.", onClick = onUpload)
-        summaryOf(queue)?.let { summary ->
-            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onQueue) { Text(summary) }
+            Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionTitle("Look through the album")
+                // The simple ways of looking. Recording a route, Garmin and the television are under "More".
+                Row(Modifier.widthIn(max = ReadingWidth), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ShortcutTile(AlbumIcons.Heart, "Favorites", Modifier.weight(1f)) { onExplore(ExploreKind.FAVOURITES) }
+                    ShortcutTile(AlbumIcons.People, "People and pets", Modifier.weight(1f), onClick = onPeople)
+                }
+                Row(Modifier.widthIn(max = ReadingWidth), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ShortcutTile(AlbumIcons.Today, "On this day", Modifier.weight(1f)) { onExplore(ExploreKind.ON_THIS_DAY) }
+                    ShortcutTile(AlbumIcons.Map, "Album map", Modifier.weight(1f), onClick = onMap)
+                }
+            }
+
         }
-        HomeCard("Record a route", "Record the route of a walk, a ride or a drive on this phone, then add it to a trip.", onClick = onRecord)
-        HomeCard("Album map", "Where the family's photos were taken, and the routes of walks and rides.", onClick = onMap)
-        OutingsButton(onOutings)
-        HomeCard("Show a slideshow on a TV", "Pictures on the television, with this phone as the remote control.", onClick = onSlideshow)
-        HomeCard("Settings", "Adding new photos by themselves, Wi-Fi only, the weekly email, Garmin, the phones signed in, and signing out.", onClick = onMore)
+    }
+}
+
+/**
+ * The bottom bar's "More": everything the app does, by name, with a line on each. What is on the front page is here
+ * too, so nobody has to remember which page a thing lives on.
+ */
+@Composable
+internal fun MenuScreen(
+    waiting: String?,
+    onExplore: (ExploreKind) -> Unit,
+    onPeople: () -> Unit,
+    onMap: () -> Unit,
+    onUpload: () -> Unit,
+    onQueue: () -> Unit,
+    onRecord: () -> Unit,
+    onOutings: () -> Unit,
+    onSlideshow: () -> Unit,
+    onSettings: () -> Unit,
+    frame: @Composable (@Composable () -> Unit) -> Unit,
+) {
+    frame {
+      Page("More", onBack = null) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = ScreenEdge, end = ScreenEdge, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SectionTitle("Find photos", Modifier.padding(bottom = 4.dp))
+            Line("Search", "Look for a place, a food, a year or somebody's name.", icon = AlbumIcons.Search) { onExplore(ExploreKind.SEARCH) }
+            Line("Favorites", "Photos you or the family marked with a heart.", icon = AlbumIcons.Heart) { onExplore(ExploreKind.FAVOURITES) }
+            Line("On this day", "Photos taken on this day in earlier years.", icon = AlbumIcons.Today) { onExplore(ExploreKind.ON_THIS_DAY) }
+            Line("People and pets", "Everybody named on the album's photos.", icon = AlbumIcons.People, onClick = onPeople)
+            Line("Album map", "Where photos were taken, and the routes of walks and rides.", icon = AlbumIcons.Map, onClick = onMap)
+            Line("Photos without a trip", "Put them on a trip or in a collection.", icon = AlbumIcons.Inbox) { onExplore(ExploreKind.UNASSIGNED) }
+
+            SectionTitle("Add to the album", Modifier.padding(top = 10.dp, bottom = 4.dp))
+            Line("Add photos and videos", "Choose from this phone, and say where they go.", icon = AlbumIcons.Add, onClick = onUpload)
+            if (waiting != null) Line("Waiting to be added", waiting, icon = AlbumIcons.Upload, onClick = onQueue)
+
+            SectionTitle("More to do", Modifier.padding(top = 10.dp, bottom = 4.dp))
+            Line("Show a slideshow on a TV", "Pictures on the television, with this phone as the remote control.", icon = AlbumIcons.Tv, onClick = onSlideshow)
+            Line("Record a route", "A walk, a ride or a drive, then add it to a trip.", icon = AlbumIcons.Walk, onClick = onRecord)
+            OutingsButton(onOutings)
+
+            SectionTitle("This app", Modifier.padding(top = 10.dp, bottom = 4.dp))
+            Line("Settings", "Adding new photos by themselves, Wi-Fi only, the weekly email, Garmin, the phones signed in, and signing out.", icon = AlbumIcons.Settings, onClick = onSettings)
+        }
+      }
     }
 }
 
@@ -700,24 +822,26 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
         value = withContext(Dispatchers.IO) { Media.recent(context) }
     }
 
+    Page("Settings", onBack) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
-        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        columns = GridCells.Adaptive(minSize = 104.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = ScreenEdge),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                Heading("Settings")
-
-                Text("Adding photos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Navy)
-                AutoUploadSwitch()
-                WifiOnlySwitch()
-                BatteryNote()
+            Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionTitle("Adding photos")
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("What Android allows this app", fontWeight = FontWeight.Bold)
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AutoUploadSwitch()
+                        WifiOnlySwitch()
+                        BatteryNote()
+                    }
+                }
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("What Android allows this app", style = MaterialTheme.typography.titleSmall)
                         Text(
                             when (access) {
                                 LibraryAccess.ALL -> "Photos and videos: all of them."
@@ -725,29 +849,25 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                                 LibraryAccess.NONE -> "Photos and videos: none yet."
                             },
                         )
-                        Text(
-                            if (location) "Location inside photos: allowed."
-                            else "Location inside photos: not allowed, so Android will blank it out.",
-                            color = if (location) Good else Rust,
-                        )
-                        OutlinedButton(onClick = { permissions.launch(Media.wantedPermissions()) }) {
+                        if (location) Said("Location inside photos: allowed.") else Problem("Location inside photos: not allowed, so Android will blank it out.")
+                        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) {
                             Text(if (access == LibraryAccess.NONE) "Allow access" else "Change what is allowed")
                         }
                     }
                 }
 
-                Text("Email", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Navy, modifier = Modifier.padding(top = 8.dp))
-                WeeklyEmailSwitch(api)
+                SectionTitle("Email")
+                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) { WeeklyEmailSwitch(api) } }
 
-                Text("Account", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Navy, modifier = Modifier.padding(top = 8.dp))
-                OutlinedButton(onClick = onPhones) { Text("Phones signed in") }
-                OutlinedButton(onClick = onSignOut) { Text("Sign out of this phone") }
+                SectionTitle("Account")
+                Line("Phones signed in", "See them, and sign one out.", icon = AlbumIcons.Person, onClick = onPhones)
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onSignOut) { Text("Sign out of this phone") }
 
-                Text("Advanced", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Navy, modifier = Modifier.padding(top = 8.dp))
-                Text("Most people never need anything below here.", style = MaterialTheme.typography.bodySmall)
+                SectionTitle("Advanced")
+                Hint("Most people never need anything below here.")
                 GarminSettings()
-                Text("Testing one file", fontWeight = FontWeight.Bold)
-                Text("Pick one thing to see what Android hands over and what the album makes of it. Each way of picking is tested separately, because Android treats them differently.")
+                Text("Testing one file", style = MaterialTheme.typography.titleSmall)
+                Hint("Pick one thing to see what Android hands over and what the album makes of it. Each way of picking is tested separately, because Android treats them differently.")
                 OutlinedButton(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { systemPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
@@ -756,25 +876,19 @@ internal fun MoreScreen(api: AlbumApi, onBack: () -> Unit, onPick: (Uri, Origin)
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { fileChooser.launch(arrayOf("image/*", "video/*")) },
                 ) { Text("Pick with Android's file chooser") }
-                Text("Or tap one from this phone's library:", fontWeight = FontWeight.Bold)
+                Text("Or tap one from this phone's library:", style = MaterialTheme.typography.titleSmall)
                 if (library.isEmpty()) {
-                    Text(if (access == LibraryAccess.NONE) "Allow access above to see the library here." else "Nothing to show yet.")
+                    Hint(if (access == LibraryAccess.NONE) "Allow access above to see the library here." else "Nothing to show yet.")
                 }
             }
         }
         items(library, key = { it.uri.toString() }) { entry ->
-            Box(Modifier.aspectRatio(1f).background(Color(0xFFE6E9EE)).clickable { onPick(entry.uri, Origin.LIBRARY) }) {
-                Thumbnail(entry.uri, Modifier.fillMaxSize())
-                if (entry.video) {
-                    Text(
-                        "Video",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
-                }
+            Box(Modifier.photoTile().clickable(onClickLabel = "try this one", role = Role.Button) { onPick(entry.uri, Origin.LIBRARY) }) {
+                Thumbnail(entry.uri, Modifier.fillMaxSize(), description = if (entry.video) "Video" else "Photo")
+                if (entry.video) TileMark("Video", Modifier.align(Alignment.BottomStart))
             }
         }
+    }
     }
 }
 
@@ -797,21 +911,40 @@ private fun WifiOnlySwitch() {
         val waiting = UploadQueue.get(context).state.value.items.any { item -> item.state == ItemState.WAITING || item.state == ItemState.SENDING }
         if (waiting) UploadWorker.restart(context)
     }
-    // The whole row is the switch, so TalkBack reads what it is for with "on" or "off".
-    Row(Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = change), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Photos I choose: add on Wi-Fi only", fontWeight = FontWeight.Bold)
-            Text(
-                if (on) "Photos and videos wait until this phone is on Wi-Fi." else "Photos you choose are added on mobile data too. Photos added by themselves wait for Wi-Fi unless you allow mobile data in Settings.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        Switch(checked = on, onCheckedChange = null)
-    }
+    SwitchRow(
+        "Photos I choose: add on Wi-Fi only",
+        if (on) "Photos and videos wait until this phone is on Wi-Fi." else "Photos you choose are added on mobile data too. Photos added by themselves wait for Wi-Fi unless you allow mobile data in Settings.",
+        on,
+        onChange = change,
+    )
 }
 
 @Composable
-private fun TripLine(title: String, detail: String, chosen: Boolean, onClick: () -> Unit) = Line(title, detail, chosen, onClick)
+private fun TripLine(title: String, detail: String, chosen: Boolean, onClick: () -> Unit) = Line(title, detail, chosen, onClick = onClick)
+
+/** Where what is chosen will go, as a row to tap to change it: kept beside the button that sends it. */
+@Composable
+internal fun WhereRow(words: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = MaterialTheme.shapes.medium
+    Row(
+        modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow).border(1.dp, MaterialTheme.colorScheme.outline, shape)
+            .clickable(onClickLabel = "change where they go", role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(AlbumIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+        Text(words, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** The foot of a screen where things are chosen and then sent: it sits above the page, set off by a line. */
+@Composable
+internal fun BottomPanel(content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = ScreenEdge, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
 
 private fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
 
@@ -845,98 +978,93 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
     val days = remember(all) { (all ?: emptyList()).groupBy { dayOf(it.takenMs) }.toList() }
     val busy = remember(queue) { queue.items.filter { it.state == ItemState.WAITING || it.state == ItemState.SENDING }.map { it.key }.toSet() }
 
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onBack) { Text("‹ Back") }
-            Heading("Choose what to add")
+    Page("Choose what to add", onBack) {
+        Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 access == LibraryAccess.NONE -> {
                     Text("The app needs to see this phone's photos to show them here.")
-                    Button(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow access") }
+                    Button(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow access") }
                 }
                 !location -> {
-                    Text("Android is not letting the app read the location inside photos. Adding them without their place would defeat the point, so nothing is added until that is allowed.", color = Rust)
-                    Button(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow location in photos") }
+                    Problem("Android is not letting the app read the location inside photos. Adding them without their place would defeat the point, so nothing is added until that is allowed.")
+                    Button(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow location in photos") }
                 }
                 access == LibraryAccess.SELECTED -> {
-                    Text("Android is only showing the app the photos you selected, so this list is short.")
-                    OutlinedButton(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Choose which photos") }
+                    Hint("Android is only showing the app the photos you selected, so this list is short.")
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Choose which photos") }
                 }
+                else -> Hint("Tap photos to choose them. A tick means it is chosen.")
             }
         }
         if (all == null) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { CircularProgressIndicator() }
+            Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { Progress("Looking through this phone's photos…") }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                columns = GridCells.Adaptive(minSize = 92.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ScreenEdge),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 if (all.isEmpty() && access != LibraryAccess.NONE) {
-                    item(span = { GridItemSpan(maxLineSpan) }) { Text("No photos or videos found on this phone.") }
+                    item(span = { GridItemSpan(maxLineSpan) }) { Text("No photos or videos found on this phone.", modifier = Modifier.padding(vertical = 16.dp)) }
                 }
                 for ((day, ofDay) in days) {
                     // Only what can still be chosen: not what the album has, and not what is already waiting to go.
                     val open = ofDay.filter { it.key !in queue.sent && it.key !in busy }.map { it.uri.toString() }
                     val allChosen = open.isNotEmpty() && open.all { it in chosen }
                     item(key = "day-$day", span = { GridItemSpan(maxLineSpan) }, contentType = "day") {
-                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(dayText(day), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            if (open.isNotEmpty()) {
-                                OutlinedButton(onClick = { chosen = if (allChosen) chosen - open.toSet() else chosen + open }) {
-                                    Text(if (allChosen) "Clear day" else "Select day")
-                                }
-                            }
-                        }
+                        DayRow(dayText(day), if (open.isEmpty()) null else if (allChosen) "Clear day" else "Select day") { chosen = if (allChosen) chosen - open.toSet() else chosen + open }
                     }
                     items(ofDay, key = { it.uri.toString() }, contentType = { "item" }) { entry ->
                         val id = entry.uri.toString()
                         val sent = entry.key in queue.sent
                         val waiting = entry.key in busy
                         val picked = id in chosen
+                        // Said whole to a screen reader: what it is, when, and whether it is chosen or already there.
+                        val says = listOf(if (entry.video) "Video" else "Photo", dayText(day)) + listOfNotNull(if (sent) "already in the album" else if (waiting) "waiting to be added" else null)
                         Box(
-                            Modifier.aspectRatio(1f).background(Color(0xFFE6E9EE)).clickable(enabled = !sent && !waiting && location) {
+                            Modifier.photoTile().selectable(selected = picked, enabled = !sent && !waiting && location, role = Role.Checkbox) {
                                 chosen = if (picked) chosen - id else chosen + id
                             },
                         ) {
-                            Thumbnail(entry.uri, Modifier.fillMaxSize())
-                            if (picked) Box(Modifier.fillMaxSize().background(Color(0x661F3A5F)))
-                            if (sent || waiting) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
+                            Thumbnail(entry.uri, Modifier.fillMaxSize(), description = says.joinToString(", "))
+                            if (picked) PickedOverlay()
+                            if (sent || waiting) DimOverlay()
                             val mark = when {
                                 sent -> "✓ In the album"
                                 waiting -> "Waiting"
-                                picked -> "✓ Chosen"
                                 entry.video -> "Video"
                                 else -> null
                             }
-                            if (mark != null) {
-                                Text(
-                                    mark,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.align(Alignment.BottomStart).background(if (sent) Good else Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp),
-                                )
-                            }
+                            if (mark != null) TileMark(mark, Modifier.align(Alignment.BottomStart), good = sent)
                         }
                     }
                 }
             }
         }
-        OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
-            Text(Helpers.filingLine(filing, byDate = true), maxLines = 3, overflow = TextOverflow.Ellipsis)
+        BottomPanel {
+            WhereRow(Helpers.filingLine(filing, byDate = true)) { choosingWhere = true }
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = chosen.isNotEmpty() && location,
+                onClick = {
+                    val picked = (all ?: emptyList()).filter { it.uri.toString() in chosen }
+                    UploadQueue.get(context).add(picked.map { queueItem(it, filing) })
+                    UploadWorker.kick(context)
+                    chosen = emptySet()
+                    onQueued(filing)
+                },
+            ) { Text(if (chosen.isEmpty()) "Choose photos to add" else "Add ${chosen.size} to the album") }
         }
-        Button(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            enabled = chosen.isNotEmpty() && location,
-            onClick = {
-                val picked = (all ?: emptyList()).filter { it.uri.toString() in chosen }
-                UploadQueue.get(context).add(picked.map { queueItem(it, filing) })
-                UploadWorker.kick(context)
-                chosen = emptySet()
-                onQueued(filing)
-            },
-        ) { Text(if (chosen.isEmpty()) "Choose photos to add" else "Add ${chosen.size} to the album") }
+    }
+}
+
+/** A day's heading in a grid of photos, with the button that chooses or lets go of the whole day when there is one. */
+@Composable
+internal fun DayRow(day: String, action: String? = null, onAction: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(day, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { heading() })
+        if (action != null) TextButton(onClick = onAction) { Text(action) }
     }
 }
 
@@ -982,58 +1110,53 @@ private fun IncomingScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit, o
     if (choosingWhere) {
         FilingDialog(api, filing, byDate = true, span = Helpers.span(shown.map { it.takenMs }), onChange = { filing = it }, onClose = { choosingWhere = false })
     }
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onBack) { Text("‹ Back") }
-            Heading("Add to the album")
+    Page("Add to the album", onBack) {
+        Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!location) {
-                Text("Android is not letting the app read the location inside photos, so nothing is added until that is allowed.", color = Rust)
-                Button(onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow location in photos") }
+                Problem("Android is not letting the app read the location inside photos, so nothing is added until that is allowed.")
+                Button(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Allow location in photos") }
             }
             val others = found?.second ?: 0
             if (others > 0) {
-                Text(
+                Problem(
                     (if (others == 1) "One of these is" else "$others of these are") +
                         " not on this phone as a photo or video of its own (it may be in the cloud, or a copy from a message), so it would reach the album without its place. Add it from the phone's Gallery, or download it to the phone first.",
-                    color = Rust,
                 )
             }
-            if (found != null && shown.isNotEmpty() && fresh.isEmpty()) Text("The album already has all of these.", color = Good)
+            if (found != null && shown.isNotEmpty() && fresh.isEmpty()) Said("The album already has all of these.")
         }
         if (found == null) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { CircularProgressIndicator() }
+            Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { Progress("Looking at what was shared…") }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                columns = GridCells.Adaptive(minSize = 92.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = ScreenEdge, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 items(shown, key = { it.uri.toString() }) { entry ->
-                    Box(Modifier.aspectRatio(1f).background(Color(0xFFE6E9EE))) {
-                        Thumbnail(entry.uri, Modifier.fillMaxSize())
+                    Box(Modifier.photoTile()) {
                         val sent = entry.key in queue.sent
-                        if (sent) Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
+                        Thumbnail(entry.uri, Modifier.fillMaxSize(), description = (if (entry.video) "Video" else "Photo") + if (sent) ", already in the album" else "")
+                        if (sent) DimOverlay()
                         val mark = if (sent) "✓ In the album" else if (entry.video) "Video" else null
-                        if (mark != null) {
-                            Text(mark, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.BottomStart).background(if (sent) Good else Color(0xCC000000)).padding(horizontal = 4.dp, vertical = 2.dp))
-                        }
+                        if (mark != null) TileMark(mark, Modifier.align(Alignment.BottomStart), good = sent)
                     }
                 }
             }
         }
-        OutlinedButton(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), onClick = { choosingWhere = true }) {
-            Text(Helpers.filingLine(filing, byDate = true), maxLines = 3, overflow = TextOverflow.Ellipsis)
+        BottomPanel {
+            WhereRow(Helpers.filingLine(filing, byDate = true)) { choosingWhere = true }
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = fresh.isNotEmpty() && location,
+                onClick = {
+                    UploadQueue.get(context).add(fresh.map { queueItem(it, filing) })
+                    UploadWorker.kick(context)
+                    onQueued(filing)
+                },
+            ) { Text(if (fresh.isEmpty()) "Nothing to add" else if (fresh.size == 1) "Add it to the album" else "Add ${fresh.size} to the album") }
         }
-        Button(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            enabled = fresh.isNotEmpty() && location,
-            onClick = {
-                UploadQueue.get(context).add(fresh.map { queueItem(it, filing) })
-                UploadWorker.kick(context)
-                onQueued(filing)
-            },
-        ) { Text(if (fresh.isEmpty()) "Nothing to add" else if (fresh.size == 1) "Add it to the album" else "Add ${fresh.size} to the album") }
     }
 }
 
@@ -1048,22 +1171,21 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
     // The one whose "Open on the website" found no browser on this phone, to say so beside it.
     var notOpened by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Page("Waiting to be added", onBack) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                Heading("Waiting to be added")
-                Text(summaryOf(queue) ?: "Nothing has been chosen yet.")
+                Text(summaryOf(queue) ?: "Nothing has been chosen yet.", style = MaterialTheme.typography.titleSmall)
                 if (lines.any { it.state == ItemState.WAITING || it.state == ItemState.SENDING }) {
-                    Text("These keep going with the app closed, whenever the phone has a connection. The album then takes a moment to read each one.")
+                    Hint("These keep going with the app closed, whenever the phone has a connection. The album then takes a moment to read each one.")
                 }
                 WifiOnlySwitch()
-                Button(onClick = onPickMore) { Text("Choose more") }
+                Button(modifier = Modifier.fillMaxWidth(), onClick = onPickMore) { ButtonIcon(AlbumIcons.Add); Text("Choose more") }
                 if (failed > 0) {
-                    OutlinedButton(onClick = { UploadQueue.get(context).retryFailed(); UploadWorker.kick(context) }) { Text("Try the $failed again") }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { UploadQueue.get(context).retryFailed(); UploadWorker.kick(context) }) { Text("Try the $failed again") }
                 }
                 if (finished > 0) {
-                    OutlinedButton(onClick = { UploadQueue.get(context).clearFinished() }) { Text("Clear the $finished that are done") }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { UploadQueue.get(context).clearFinished() }) { Text("Clear the $finished that are done") }
                 }
             }
         }
@@ -1071,20 +1193,20 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
         val order = listOf(ItemState.TOO_BIG, ItemState.FAILED, ItemState.SENDING, ItemState.WAITING, ItemState.SENT, ItemState.ALREADY, ItemState.LINKED)
         listItems(lines.sortedBy { order.indexOf(it.state) }, key = { it.id }) { item ->
             Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(56.dp).background(Color(0xFFE6E9EE))) { Thumbnail(Uri.parse(item.uri), Modifier.fillMaxSize()) }
-                    Column(Modifier.padding(start = 10.dp).weight(1f)) {
-                        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.small).background(Pale)) { Thumbnail(Uri.parse(item.uri), Modifier.fillMaxSize()) }
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         val (label, color) = when (item.state) {
-                            ItemState.WAITING -> "Waiting" to Color.Unspecified
+                            ItemState.WAITING -> "Waiting" to MaterialTheme.colorScheme.onSurface
                             ItemState.SENDING -> "Adding…" to Navy
-                            ItemState.SENT -> "In the album" to Good
-                            ItemState.ALREADY -> "Already in the album" to Good
+                            ItemState.SENT -> "✓ In the album" to Good
+                            ItemState.ALREADY -> "✓ Already in the album" to Good
                             ItemState.FAILED -> "Not added" to Rust
                             ItemState.TOO_BIG -> "Too big for the album" to Rust
-                            ItemState.LINKED -> "Linked from YouTube" to Good
+                            ItemState.LINKED -> "✓ Linked from YouTube" to Good
                         }
-                        Text(label, color = color, fontWeight = FontWeight.Bold)
+                        Text(label, color = color, style = MaterialTheme.typography.titleSmall)
+                        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Helpers.filingLine(Filing(item.tripTitle?.let { t -> Trip("", t, "", "") }, item.outingTitle?.let { t -> Outing("", t, "", "", "") }, item.collectionTitle?.let { t -> CollectionName("", t) }), byDate = false).takeIf { item.tripTitle != null || item.outingTitle != null || item.collectionTitle != null }?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                         item.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (notOpened == item.id) Text("This phone has no browser to open the album's website.", color = Rust, style = MaterialTheme.typography.bodySmall, modifier = Modifier.announced())
@@ -1108,6 +1230,7 @@ private fun QueueScreen(baseUrl: String, onBack: () -> Unit, onPickMore: () -> U
             }
         }
     }
+    }
 }
 
 /**
@@ -1124,18 +1247,17 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    Page("Too big for the album", onBack) {
+      Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = ScreenEdge, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        OutlinedButton(onClick = onBack) { Text("‹ Back") }
+      ) {
         if (item == null || item.state != ItemState.TOO_BIG) {
             // Dealt with (or cleared) while this screen was open.
             Text("There is nothing more to do for this video.")
             return@Column
         }
-        Heading("Too big for the album")
-        Text(item.name, fontWeight = FontWeight.Bold)
+        Text(item.name, style = MaterialTheme.typography.titleSmall)
         item.message?.let { Text(it) }
         Text("The album keeps short videos itself. A longer video lives on YouTube, and the album shows it from there:")
         Text("1. Tap the button below and choose YouTube.")
@@ -1176,7 +1298,7 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
             item.tripTitle?.let { "It will go on the trip $it." } ?: "The album will put it on the day it was filmed.",
             style = MaterialTheme.typography.bodySmall,
         )
-        problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+        problem?.let { Problem(it) }
         if (busy) {
             Progress("Adding it to the album…")
         } else {
@@ -1201,8 +1323,9 @@ private fun YouTubeScreen(api: AlbumApi, itemId: String, onBack: () -> Unit) {
                     }
                 },
             ) { Text("Add the link to the album") }
-            OutlinedButton(onClick = { UploadQueue.get(context).remove(item.id); onBack() }) { Text("Leave this video out") }
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { UploadQueue.get(context).remove(item.id); onBack() }) { Text("Leave this video out") }
         }
+      }
     }
 }
 
@@ -1224,17 +1347,13 @@ internal fun ShowsScreen(api: AlbumApi, onBack: () -> Unit, onChoose: (Show) -> 
         }
     }
     val list = shows
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Page("Slideshow on a TV", onBack) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                Heading("Slideshow on a TV")
                 Text("Choose what to show. The TV shows the pictures; this phone is the remote control.")
                 problem?.let { TryAgain(it) { asked++ } }
-                Button(modifier = Modifier.fillMaxWidth(), onClick = { onChoose(Show(Helpers.ALL, "", "Search the whole album", "", 0)) }) {
-                    Text("Search the whole album")
-                }
-                Text("Find a person, a theme or a year across every trip, and show what matches.", style = MaterialTheme.typography.bodySmall)
+                Line("Search the whole album", "Find a person, a theme or a year across every trip, and show what matches.", icon = AlbumIcons.Search) { onChoose(Show(Helpers.ALL, "", "Search the whole album", "", 0)) }
                 if (list == null) Progress("Fetching the album's trips and collections…")
                 if (list != null && list.isEmpty() && problem == null) Text("The album has no trips or collections yet.")
             }
@@ -1243,20 +1362,11 @@ internal fun ShowsScreen(api: AlbumApi, onBack: () -> Unit, onChoose: (Show) -> 
             for (kind in listOf("trip", "collection")) {
                 val ofKind = list.filter { it.kind == kind }
                 if (ofKind.isEmpty()) continue
-                item(key = "heading-$kind") {
-                    Text(if (kind == "trip") "Trips" else "Collections", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-                }
-                listItems(ofKind, key = { "${it.kind}-${it.slug}" }) { show ->
-                    Card(Modifier.fillMaxWidth().clickable { onChoose(show) }) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(show.title, fontWeight = FontWeight.Bold)
-                            val count = if (show.items == 1) "1 item" else "${show.items} items"
-                            Text(if (show.detail.isEmpty()) count else "${show.detail} · $count", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
+                item(key = "heading-$kind") { SectionTitle(if (kind == "trip") "Trips" else "Collections") }
+                listItems(ofKind, key = { "${it.kind}-${it.slug}" }) { show -> PlaceCard(api, show) { onChoose(show) } }
             }
         }
+    }
     }
 }
 
@@ -1387,43 +1497,41 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
         return
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = onBack) { Text("‹ Back") }
-            Text(show.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        }
+    Page(show.title, onBack, wide = true) {
+    Column(Modifier.fillMaxSize().padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         problem?.let { TryAgain(it) { asked++ } }
         if (!caster.available) {
-            Text("This phone cannot cast: it needs Google Play services, which it does not have or which are out of date.", color = Rust)
+            Problem("This phone cannot cast: it needs Google Play services, which it does not have or which are out of date.")
         } else if (connected == null) {
-            Text("Choose a TV", fontWeight = FontWeight.Bold)
-            castProblem?.let { Text(it, color = Rust) }
+            SectionTitle("Choose a TV")
+            castProblem?.let { Problem(it) }
             if (screens.isEmpty()) {
-                Text("Looking for TVs… The TV needs Chromecast or Google TV, to be switched on, and to be on the same Wi-Fi as this phone.", style = MaterialTheme.typography.bodySmall)
+                Hint("Looking for TVs… The TV needs Chromecast or Google TV, to be switched on, and to be on the same Wi-Fi as this phone.")
             }
             for (tv in screens) {
-                Button(modifier = Modifier.fillMaxWidth(), onClick = { caster.connect(tv.id) }) { Text(tv.name) }
+                Button(modifier = Modifier.fillMaxWidth(), onClick = { caster.connect(tv.id) }) { ButtonIcon(AlbumIcons.Tv); Text(tv.name) }
             }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Showing on $connected", color = Good, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(AlbumIcons.Tv, contentDescription = null, tint = Good, modifier = Modifier.size(26.dp))
+                Text("Showing on $connected", color = Good, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 OutlinedButton(onClick = { ShowPlayer.stopShow() }) { Text("Stop") }
             }
             if (Caster.OWN_PAGE) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(Helpers.musicLine(songs, tvMusic?.index, tvMusic?.playing), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Hint(Helpers.musicLine(songs, tvMusic?.index, tvMusic?.playing), Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = { choosingMusic = true }) { ButtonIcon(AlbumIcons.Music); Text("Music") }
                     if (songs.isNotEmpty()) {
-                        if (tvMusic?.playing == false) OutlinedButton(onClick = { ShowPlayer.resumeMusic() }) { Text("▶") } else OutlinedButton(onClick = { ShowPlayer.pauseMusic() }) { Text("❚❚") }
+                        if (tvMusic?.playing == false) OutlinedButton(onClick = { ShowPlayer.resumeMusic() }) { Text("Play music") } else OutlinedButton(onClick = { ShowPlayer.pauseMusic() }) { Text("Pause music") }
                         if (songs.size > 1) OutlinedButton(onClick = { ShowPlayer.nextSong() }) { Text("Next song") }
                     }
-                    OutlinedButton(onClick = { choosingMusic = true }) { Text("Music") }
                 }
             }
         }
 
         if (slide != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(96.dp).background(Color(0xFFE6E9EE))) {
+                Box(Modifier.size(96.dp).clip(MaterialTheme.shapes.small).background(Pale)) {
                     // A photo another phone put up, from a slideshow this one has not opened, may come without its small picture.
                     if (slide.thumb.isNotEmpty()) AlbumPicture(api, slide.thumb, Modifier.fillMaxSize(), description = "The photo on the TV")
                 }
@@ -1434,11 +1542,11 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                             connected != null -> "On the TV, but not in the list below"
                             else -> "First up, but not in the list below"
                         },
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall,
                     )
-                    (slide.title ?: slide.caption)?.let { Text((if (slide.video != null) "▶ Video: " else "") + it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    (slide.title ?: slide.caption)?.let { Text((if (slide.video != null) "Video: " else "") + it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     listOfNotNull(slide.day, slide.place).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Hint(it)
                     }
                 }
             }
@@ -1447,9 +1555,14 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
         // chosen yet they move the outline, and the television picks up from there.
         if (shown.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(modifier = Modifier.weight(1f).height(56.dp), onClick = { ShowPlayer.step(-1) }) { Text("‹ Previous") }
-                Button(modifier = Modifier.weight(1.3f).height(56.dp), onClick = { ShowPlayer.setPlaying(!(playing || elsewhere)) }) { Text(if (playing || elsewhere) "❚❚ Pause" else "▶ Play") }
-                OutlinedButton(modifier = Modifier.weight(1f).height(56.dp), onClick = { ShowPlayer.step(1) }) { Text("Next ›") }
+                val tight = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                OutlinedButton(modifier = Modifier.weight(1f).heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(-1) }) { Icon(AlbumIcons.Previous, contentDescription = null); Text("Previous", maxLines = 1) }
+                Button(modifier = Modifier.weight(1f).heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.setPlaying(!(playing || elsewhere)) }) {
+                    Icon(if (playing || elsewhere) AlbumIcons.Pause else AlbumIcons.Play, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (playing || elsewhere) "Pause" else "Play", maxLines = 1)
+                }
+                OutlinedButton(modifier = Modifier.weight(1f).heightIn(min = 64.dp), contentPadding = tight, onClick = { ShowPlayer.step(1) }) { Text("Next", maxLines = 1); Icon(AlbumIcons.Next, contentDescription = null) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1461,30 +1574,15 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                 )
                 OutlinedButton(onClick = { ShowPlayer.setSeconds(Helpers.nextPace(seconds)) }) { Text("Change speed") }
             }
-            // The whole row is the switch, here and below, so TalkBack reads what it is for with "on" or "off".
-            Row(Modifier.fillMaxWidth().toggleable(value = shuffle, role = Role.Switch, onValueChange = { ShowPlayer.setShuffle(it) }), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (shuffle) "Shuffle is on: Next and Play pick photos in a mixed-up order." else "Shuffle: mix up the order.",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(checked = shuffle, onCheckedChange = null)
-            }
+            SwitchRow("Shuffle", if (shuffle) "On: Next and Play pick photos in a mixed-up order." else "Mix up the order.", shuffle) { ShowPlayer.setShuffle(it) }
             if (Caster.OWN_PAGE) {
-                Row(Modifier.fillMaxWidth().toggleable(value = clips, role = Role.Switch, onValueChange = { clips = it }), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (clips) "Videos are included: each plays through, then the slideshow moves on." else "Videos: play the family's videos among the photos.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(checked = clips, onCheckedChange = null)
-                }
+                SwitchRow("Videos", if (clips) "Included: each plays through, then the slideshow moves on." else "Play the family's videos among the photos.", clips) { clips = it }
             }
         }
 
         if (loaded != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { narrowing = true }) { Text(if (filter.active) "Search and narrow ✓" else "Search and narrow") }
+                OutlinedButton(onClick = { narrowing = true }) { ButtonIcon(AlbumIcons.Tune); Text(if (filter.active) "Search and narrow ✓" else "Search and narrow") }
                 Text(
                     when {
                         loading -> "Fetching…"
@@ -1507,9 +1605,9 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    DayChip("All days", picked.isEmpty()) { picked = emptySet() }
+                    ChoiceChip("All days", picked.isEmpty()) { picked = emptySet() }
                     for (day in days) {
-                        DayChip("${day.label} (${day.slides.size})", day.key in picked) {
+                        ChoiceChip("${day.label} (${day.slides.size})", day.key in picked, multi = true) {
                             picked = if (day.key in picked) picked - day.key else picked + day.key
                         }
                     }
@@ -1527,7 +1625,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                 modifier = Modifier.weight(1f),
             )
             else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
+                columns = GridCells.Adaptive(minSize = 92.dp),
                 state = grid,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -1539,18 +1637,13 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     span = { if (it is GridLine.Day) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
                 ) { line ->
                     when (line) {
-                        is GridLine.Day -> Text(
-                            "${line.day.label} · ${Helpers.shownLine(line.day.slides.size, line.day.slides.size)}",
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
-                        )
+                        is GridLine.Day -> DayRow("${line.day.label} · ${Helpers.shownLine(line.day.slides.size, line.day.slides.size)}")
                         is GridLine.Photo -> {
                             val onTv = line.slide.id == slide?.id
                             Box(
                                 Modifier
-                                    .aspectRatio(1f)
-                                    .background(Color(0xFFE6E9EE))
-                                    .then(if (onTv) Modifier.border(4.dp, Rust) else Modifier)
+                                    .photoTile()
+                                    .then(if (onTv) Modifier.border(4.dp, MaterialTheme.colorScheme.tertiary, RoundedCornerShape(6.dp)) else Modifier)
                                     .clickable(onClickLabel = "Show it on the TV", role = Role.Button) { ShowPlayer.show(line.slide) },
                             ) {
                                 AlbumPicture(
@@ -1558,12 +1651,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                                     description = listOfNotNull(if (line.slide.video != null) "Video" else "Photo", line.slide.title ?: line.slide.caption, line.slide.day).joinToString(", "),
                                 )
                                 if (onTv) {
-                                    Text(
-                                        if (connected != null) "On TV" else "First",
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.align(Alignment.BottomStart).background(Rust).padding(horizontal = 4.dp, vertical = 1.dp),
-                                    )
+                                    TileMark(if (connected != null) "On TV" else "First", Modifier.align(Alignment.BottomStart))
                                 }
                             }
                         }
@@ -1572,20 +1660,7 @@ private fun RemoteScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
             }
         }
     }
-}
-
-/** A day in the row of days: filled when it is picked. */
-@Composable
-private fun DayChip(label: String, chosen: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        color = if (chosen) Color.White else Navy,
-        fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
-        modifier = Modifier
-            .background(if (chosen) Navy else Color(0xFFE6E9EE))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    )
+    }
 }
 
 /**
@@ -1605,12 +1680,11 @@ private fun NarrowScreen(
 ) {
     var draft by remember { mutableStateOf(filter) }
     var all by remember { mutableStateOf(everywhere) }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    Page("Search and narrow", onClose) {
+      Column(
+        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = ScreenEdge, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        OutlinedButton(onClick = onClose) { Text("‹ Back") }
-        Heading("Search and narrow")
+      ) {
         OutlinedTextField(
             value = draft.words,
             onValueChange = { draft = draft.copy(words = it.take(200)) },
@@ -1619,21 +1693,7 @@ private fun NarrowScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         if (canStayHere) {
-            Row(Modifier.fillMaxWidth().toggleable(value = all, role = Role.Switch, onValueChange = { all = it }), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Search every trip and collection", fontWeight = FontWeight.Bold)
-                    Text(
-                        if (all) "Looking through the whole album. It needs words, a person or a year to go on."
-                        else "Off: looking only in $hereTitle.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Switch(checked = all, onCheckedChange = null)
-            }
-        }
-        Button(modifier = Modifier.fillMaxWidth(), onClick = { onApply(draft.copy(words = draft.words.trim()), all) }) { Text("Show these photos") }
-        if (draft.active) {
-            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { draft = ShowFilter() }) { Text("Clear everything") }
+            SwitchRow("Search every trip and collection", if (all) "Looking through the whole album. It needs words, a person or a year to go on." else "Off: looking only in $hereTitle.", all) { all = it }
         }
         OutlinedTextField(
             value = draft.year?.toString() ?: "",
@@ -1645,8 +1705,8 @@ private fun NarrowScreen(
         )
 
         if (choices.people.isNotEmpty() || choices.pets.isNotEmpty()) {
-            Text("Who is in it", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-            Text("Choose several for the photos they are all in.", style = MaterialTheme.typography.bodySmall)
+            SectionTitle("Who is in it")
+            Hint("Choose several for the photos they are all in.")
             for (person in choices.people + choices.pets) {
                 val on = person.id in draft.personIds
                 // The album answers for up to ten names at once.
@@ -1656,20 +1716,26 @@ private fun NarrowScreen(
             }
         }
         if (choices.activities.isNotEmpty() && !all) {
-            Text("Part of the trip", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            SectionTitle("Part of the trip")
             TripLine("Any activity", "", draft.activityId == null) { draft = draft.copy(activityId = null) }
             for (activity in choices.activities) {
                 TripLine(activity.label, "", draft.activityId == activity.id) { draft = draft.copy(activityId = activity.id) }
             }
         }
         if (choices.members.size > 1) {
-            Text("Added by", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            SectionTitle("Added by")
             TripLine("Anyone", "", draft.uploaderId == null) { draft = draft.copy(uploaderId = null) }
             for (member in choices.members) {
                 TripLine(member.label, "", draft.uploaderId == member.id) { draft = draft.copy(uploaderId = member.id) }
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(8.dp))
+      }
+      // Always in view, however long the lists above are.
+      BottomPanel {
+        Button(modifier = Modifier.fillMaxWidth(), onClick = { onApply(draft.copy(words = draft.words.trim()), all) }) { Text("Show these photos") }
+        if (draft.active) TextButton(modifier = Modifier.fillMaxWidth(), onClick = { draft = ShowFilter() }) { Text("Clear everything") }
+      }
     }
 }
 
@@ -1697,13 +1763,12 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
             problem = reachProblem(e)
         }
     }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    Page("Music for the slideshow", onClose) {
+      Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = ScreenEdge, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        OutlinedButton(onClick = onClose) { Text("‹ Back") }
-        Heading("Music for the slideshow")
-        Text("The TV plays these under the photos, one after another, and starts again at the end. Add songs on the album's website, under Music.", style = MaterialTheme.typography.bodySmall)
+      ) {
+        Hint("The TV plays these under the photos, one after another, and starts again at the end. Add songs on the album's website, under Music.")
         problem?.let { TryAgain(it) { asked++ } }
         val all = songs
         when {
@@ -1718,10 +1783,7 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
                 if (playing.isNotEmpty()) {
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onPlay(emptyList()) }) { Text("Stop the music") }
                 }
-                Row(Modifier.fillMaxWidth().toggleable(value = mix, role = Role.Switch, onValueChange = { mix = it }), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Mix up the order", modifier = Modifier.weight(1f))
-                    Switch(checked = mix, onCheckedChange = null)
-                }
+                SwitchRow("Mix up the order", "", mix) { mix = it }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { chosen = all.map { it.id }.toSet() }) { Text("Tick all") }
                     OutlinedButton(onClick = { chosen = emptySet() }) { Text("Tick none") }
@@ -1733,6 +1795,7 @@ private fun MusicScreen(api: AlbumApi, playing: List<Song>, onClose: () -> Unit,
             }
         }
         Spacer(Modifier.height(24.dp))
+      }
     }
 }
 
@@ -1784,13 +1847,20 @@ private fun loadThumbnail(context: Context, uri: Uri): Bitmap? = try {
     null
 }
 
+/**
+ * One of this phone's own pictures, small. `description` is what a screen reader says for it; left out, the picture
+ * is passed over, which is right only where words beside it say what it is.
+ */
 @Composable
-private fun Thumbnail(uri: Uri, modifier: Modifier = Modifier) {
+private fun Thumbnail(uri: Uri, modifier: Modifier = Modifier, description: String? = null) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(initialValue = null, uri) {
         value = withContext(Dispatchers.IO) { loadThumbnail(context, uri) }
     }
-    bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier) }
+    val drawn = bitmap
+    if (drawn != null) Image(drawn.asImageBitmap(), contentDescription = description, contentScale = ContentScale.Crop, modifier = modifier)
+    // Not drawn yet, or never: the words are still there for a screen reader to say.
+    else if (description != null) Box(modifier.semantics { contentDescription = description })
 }
 
 /** How far one item has got. */
@@ -1805,7 +1875,7 @@ private sealed interface Sending {
 @Composable
 private fun Fact(label: String, value: String, color: Color = Color.Unspecified) {
     Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFF5A6472))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, color = color)
     }
 }
@@ -1819,23 +1889,23 @@ private fun ItemScreen(api: AlbumApi, baseUrl: String, member: Member?, at: Scre
     }
     var sending by remember(at) { mutableStateOf<Sending>(Sending.NotYet) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+    Page("Testing one file", onBack) {
+      Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = ScreenEdge, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        OutlinedButton(onClick = onBack) { Text("‹ Back") }
+      ) {
         val found = inspection
         if (found == null) {
-            CircularProgressIndicator()
+            Progress("Reading the file…")
             return@Column
         }
-        Heading(found.name)
-        Box(Modifier.fillMaxWidth().height(220.dp).background(Color(0xFFE6E9EE))) {
+        Text(found.name, style = MaterialTheme.typography.titleMedium)
+        Box(Modifier.fillMaxWidth().height(220.dp).clip(MaterialTheme.shapes.medium).background(Pale)) {
             Thumbnail(at.uri, Modifier.fillMaxSize())
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("On this phone", fontWeight = FontWeight.Bold)
+                SectionTitle("On this phone")
                 Fact("Picked with", at.origin.label)
                 Fact(
                     "Kind and size",
@@ -1862,7 +1932,7 @@ private fun ItemScreen(api: AlbumApi, baseUrl: String, member: Member?, at: Scre
         when (val state = sending) {
             Sending.NotYet -> {
                 if (refusal != null) {
-                    Text(refusal, color = Rust)
+                    Problem(refusal)
                 } else {
                     Button(
                         modifier = Modifier.fillMaxWidth(),
@@ -1924,14 +1994,7 @@ private fun ItemScreen(api: AlbumApi, baseUrl: String, member: Member?, at: Scre
             }
         }
         Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-internal fun Progress(text: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CircularProgressIndicator()
-        Text(text)
+      }
     }
 }
 
@@ -1941,7 +2004,7 @@ private fun ResultCard(baseUrl: String, found: Inspection, done: Sending.Done) {
     val status = done.status
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("In the album", fontWeight = FontWeight.Bold)
+            SectionTitle("In the album")
             if (done.result.duplicate) Text("The album already had this exact file, so this is the copy it kept.")
             if (status.status == "FAILED") {
                 Fact("Processing", "Failed. ${status.error ?: ""}".trim(), Rust)

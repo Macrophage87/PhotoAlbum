@@ -29,10 +29,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +58,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
 
 /*
  * People and pets, as the website's People pages have them: everybody named and every pet, each opening the photos
@@ -222,21 +226,21 @@ private suspend fun <T> askAlbum(say: (String?) -> Unit, what: () -> T): T? = tr
     null
 }
 
-private val PeoplePale = Color(0xFFE6E9EE)
 
 @Composable
 private fun PersonRow(api: AlbumApi, person: PersonCard, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable(onClickLabel = "see the photos of ${person.name}", role = Role.Button, onClick = onClick)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(84.dp).background(PeoplePale)) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(72.dp).clip(CircleShape).background(Pale)) {
                 // The name beside it says who this is, so the picture itself is not read out.
                 person.picture?.let { AlbumPicture(api, it, Modifier.fillMaxSize(), ContentScale.Crop) }
             }
-            Column(Modifier.padding(12.dp)) {
-                Text(person.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text(person.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val count = PeopleJson.photoCount(person.photos)
-                Text(if (person.detail.isEmpty()) count else "${person.detail} · $count", style = MaterialTheme.typography.bodySmall)
+                Hint(if (person.detail.isEmpty()) count else "${person.detail} · $count")
             }
+            Icon(AlbumIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp))
         }
     }
 }
@@ -259,12 +263,11 @@ internal fun PeopleScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit) {
         return
     }
     val list = found
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Page("People and pets", onBack = onBack) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = ScreenEdge), state = listState, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                Heading("People and pets")
-                Text("Everybody the family has named on photos. To add somebody, open a photo and tap Who's in it.", style = MaterialTheme.typography.bodySmall)
+                Hint("Everybody the family has named on photos. To add somebody, open a photo and tap Who's in it.")
                 val wrong = problem
                 if (wrong != null) TryAgain(wrong) { again++ }
                 else if (list == null) Progress("Fetching the album's people…")
@@ -274,10 +277,11 @@ internal fun PeopleScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit) {
         if (list != null) {
             for ((heading, ofKind) in listOf("People" to list.people, "Pets" to list.pets)) {
                 if (ofKind.isEmpty()) continue
-                item(key = "heading-$heading") { Text(heading, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+                item(key = "heading-$heading") { SectionTitle(heading) }
                 listItems(ofKind, key = { it.id }) { p -> PersonRow(api, p) { open = p } }
             }
         }
+    }
     }
 }
 
@@ -357,18 +361,17 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
         return
     }
     BackHandler(onBack = onBack)
+    Page(person.name, onBack = onBack, wide = true) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        columns = GridCells.Adaptive(minSize = tileSize()),
         state = grid,
-        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = ScreenEdge),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-                OutlinedButton(onClick = onBack) { Text("‹ Back") }
-                Heading(person.name)
-                if (person.detail.isNotEmpty()) Text(person.detail)
+                if (person.detail.isNotEmpty()) Hint(person.detail)
                 val wrong = problem
                 if (items == null) {
                     if (wrong != null) TryAgain(wrong) { again++ } else Progress("Fetching the photos…")
@@ -379,11 +382,11 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
         }
         items(all, key = { it.id }) { entry ->
             Box(
-                Modifier.aspectRatio(1f).background(PeoplePale)
+                Modifier.photoTile()
                     .clickable(onClickLabel = "open", role = Role.Button) { viewing = all.indexOfFirst { it.id == entry.id }.coerceAtLeast(0) },
             ) {
                 AlbumPicture(api, entry.thumb, Modifier.fillMaxSize(), ContentScale.Crop, description = PeopleJson.tileWords(entry))
-                if (entry.video) Text("Video", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(4.dp))
+                if (entry.video) TileMark("Video", Modifier.align(Alignment.BottomStart))
             }
         }
         if (items != null && next != null) {
@@ -397,13 +400,14 @@ private fun PersonScreen(api: AlbumApi, baseUrl: String, person: PersonCard, onB
             }
         }
     }
+    }
 }
 
 /** The viewer's "Who's in it" button, for the photo showing. */
 @Composable
 internal fun WhoIsInItButton(api: AlbumApi, item: AlbumItem) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(border = BorderStroke(1.dp, Color.White), onClick = { open = true }) { Text("Who's in it", color = Color.White) }
+    ViewerAction(AlbumIcons.People, "Who's in it") { open = true }
     if (open) WhoIsInItDialog(api, item.id, onClose = { open = false })
 }
 
@@ -416,7 +420,7 @@ private fun TagPicture(api: AlbumApi, found: PhotoPeople, placed: List<Double>?,
     val tapping = if (onTap != null) Modifier.pointerInput(found.photoId) {
         detectTapGestures { at -> onTap((at.x / size.width).toDouble().coerceIn(0.0, 1.0), (at.y / size.height).toDouble().coerceIn(0.0, 1.0)) }
     } else Modifier
-    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(ratio).background(PeoplePale).then(tapping)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(ratio).background(Pale).then(tapping)) {
         // Stretched to the frame, so that a place in the frame is the same place in the picture.
         AlbumPicture(api, found.medium, Modifier.fillMaxSize(), ContentScale.FillBounds, description = "The photo being tagged")
         val frameW = maxWidth
@@ -535,7 +539,7 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
                                 Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PERSON }) { Text("＋ Tag somebody") }
                                 OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { said = null; mode = Tagging.PET }) { Text("＋ Tag a pet") }
                             } else {
-                                Text("Only the family member who added this photo, or an admin, can change who is tagged on it.", style = MaterialTheme.typography.bodySmall)
+                                Hint("Only the family member who added this photo, or an admin, can change who is tagged on it.")
                             }
                         }
                         Tagging.PERSON -> {
@@ -573,8 +577,8 @@ private fun WhoIsInItDialog(api: AlbumApi, photoId: String, onClose: () -> Unit)
                     }
                 }
                 // Kept out of the part that scrolls, so what went wrong, or what was done, is seen beside the buttons.
-                if (now != null && wrong != null) Text(wrong, color = Rust, modifier = Modifier.announced())
-                said?.let { Text(it, color = Good, modifier = Modifier.announced()) }
+                if (now != null && wrong != null) Problem(wrong)
+                said?.let { Said(it) }
             }
         },
         confirmButton = {

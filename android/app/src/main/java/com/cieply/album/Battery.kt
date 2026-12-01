@@ -12,9 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,15 +68,15 @@ internal fun BatteryNote() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Battery saving", fontWeight = FontWeight.Bold)
+            SectionTitle("Battery saving")
             if (unrestricted) {
-                Text("Android is letting this app run in the background, so adding photos and slideshows on the television carry on with the screen off.", color = Good)
+                Said("Android is letting this app run in the background, so adding photos and slideshows on the television carry on with the screen off.")
             } else {
                 Text("To save battery, Android may pause this app in the background. Photos then wait to be added to the album until you open the app, and a slideshow on the television may stop when the phone's screen goes off.")
                 Text("To stop that, let the app use the battery without limits.")
             }
             if (Battery.samsung) {
-                Text("On a Samsung Galaxy phone:", fontWeight = FontWeight.Bold)
+                SectionTitle("On a Samsung Galaxy phone:")
                 Text(
                     "1. Tap \"Open this app's settings\" below, then Battery, and choose Unrestricted.\n" +
                         "2. In the phone's Settings, open Battery (on some Galaxy phones, Device care and then Battery), then Background usage limits. Make sure Family Album is not under Sleeping apps or Deep sleeping apps. You can also add it to Never sleeping apps.",
@@ -90,7 +88,7 @@ internal fun BatteryNote() {
             }
             if (!unrestricted) {
                 OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { open(Battery.optimisationList()) }) { Text("Open Android's battery list") }
-                Text("In that list, choose All apps, find Family Album and choose Don't optimize.", style = MaterialTheme.typography.bodySmall)
+                Hint("In that list, choose All apps, find Family Album and choose Don't optimize.")
             }
         }
     }

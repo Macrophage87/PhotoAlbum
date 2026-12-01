@@ -25,6 +25,9 @@ import com.cieply.album.ExploreScreen
 import com.cieply.album.HomeScreen
 import com.cieply.album.Limits
 import com.cieply.album.Member
+import com.cieply.album.MenuScreen
+import com.cieply.album.Tab
+import com.cieply.album.TabFrame
 import com.cieply.album.MoreScreen
 import com.cieply.album.PeopleScreen
 import com.cieply.album.PlaceScreen
@@ -79,11 +82,11 @@ class ScreenshotsTest {
     }
 
     /** The app as the phone shows it; `fontScale` is the "Font size" setting, 1 being the phone's usual. */
-    private fun show(fontScale: Float = 1f, content: @Composable () -> Unit) {
+    private fun show(fontScale: Float = 1f, dark: Boolean = false, content: @Composable () -> Unit) {
         rule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-                AlbumTheme { Surface(Modifier.fillMaxSize()) { content() } }
+                AlbumTheme(dark = dark) { Surface(Modifier.fillMaxSize()) { content() } }
             }
         }
         settle()
@@ -116,29 +119,81 @@ class ScreenshotsTest {
         File(folder, "$name.txt").writeText(said)
     }
 
+    private val photos = (0 until 12).map { AlbumItem("ph-$it", "/pic/$it/thumb.jpg", "2026-08-1${it % 9}", false, true, medium = "/pic/$it/medium.jpg", caption = "Sunset from the dunes", place = "Wellfleet, Massachusetts", page = "/photos/ph-$it") }
+
+    @Composable
+    private fun Home() = HomeScreen(api, album.url, anna, onMember = {}, onUpload = {}, onQueue = {}, onSlideshow = {}, onBrowse = {}, onPeople = {}, onOpen = {}, frame = { TabFrame(Tab.HOME, {}, it) })
+
+    @Composable
+    private fun Photos() = ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}, frame = { TabFrame(Tab.PHOTOS, {}, it) })
+
+    @Composable
+    private fun Trips() = BrowseScreen(api, onOpen = {}, frame = { TabFrame(Tab.TRIPS, {}, it) })
+
+    @Composable
+    private fun More() = MenuScreen(waiting = null, onExplore = {}, onPeople = {}, onMap = {}, onUpload = {}, onQueue = {}, onRecord = {}, onOutings = {}, onSlideshow = {}, onSettings = {}, frame = { TabFrame(Tab.MORE, {}, it) })
+
     @Test
     fun home() {
-        show { HomeScreen(api, album.url, anna, onMember = {}, onUpload = {}, onQueue = {}, onSlideshow = {}, onBrowse = {}, onPeople = {}, onOpen = {}, onMore = {}) }
+        show { Home() }
         capture("home")
     }
 
     @Test
+    fun homeLargeText() {
+        show(fontScale = 1.5f) { Home() }
+        capture("home-large-text")
+    }
+
+    @Test
+    fun homeDark() {
+        show(dark = true) { Home() }
+        capture("home-dark")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun homeTablet() {
+        show { Home() }
+        capture("tablet-home")
+    }
+
+    @Test
     fun timeline() {
-        show { ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}) }
+        show { Photos() }
         capture("timeline")
     }
 
     @Test
     fun timelineLargeText() {
-        show(fontScale = 1.5f) { ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}) }
+        show(fontScale = 1.5f) { Photos() }
         capture("timeline-large-text")
     }
 
     @Test
+    fun timelineDark() {
+        show(dark = true) { Photos() }
+        capture("timeline-dark")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun timelineTablet() {
+        show { Photos() }
+        capture("tablet-timeline")
+    }
+
+    @Test
     fun timelineFilters() {
-        show { ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}) }
-        tap("Narrow it down")
+        show { Photos() }
+        tap("Filter")
         capture("timeline-filters")
+    }
+
+    @Test
+    fun search() {
+        show { ExploreScreen(api, album.url, ExploreKind.SEARCH, onBack = {}, words = "beach") }
+        capture("search")
     }
 
     @Test
@@ -149,8 +204,21 @@ class ScreenshotsTest {
 
     @Test
     fun browse() {
-        show { BrowseScreen(api, onBack = {}, onOpen = {}) }
+        show { Trips() }
         capture("browse")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun browseTablet() {
+        show { Trips() }
+        capture("tablet-browse")
+    }
+
+    @Test
+    fun more() {
+        show { More() }
+        capture("more")
     }
 
     @Test
@@ -160,10 +228,35 @@ class ScreenshotsTest {
     }
 
     @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun tripTablet() {
+        show { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("tablet-trip")
+    }
+
+    @Test
+    fun tripDark() {
+        show(dark = true) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("trip-dark")
+    }
+
+    @Test
     fun photo() {
-        val items = (0 until 12).map { AlbumItem("ph-$it", "/pic/$it/thumb.jpg", "2026-08-1${it % 9}", false, true, medium = "/pic/$it/medium.jpg", caption = "Sunset from the dunes", place = "Wellfleet, Massachusetts", page = "/photos/ph-$it") }
-        show { Viewer(api, album.url, items, 3, "Cape Cod, summer 2026", onClose = {}) }
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
         capture("photo")
+    }
+
+    @Test
+    fun photoLargeText() {
+        show(fontScale = 1.5f) { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("photo-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun photoTablet() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("tablet-photo")
     }
 
     @Test
@@ -176,6 +269,12 @@ class ScreenshotsTest {
     fun settings() {
         show { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
         capture("settings")
+    }
+
+    @Test
+    fun settingsDark() {
+        show(dark = true) { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
+        capture("settings-dark")
     }
 
     @Test

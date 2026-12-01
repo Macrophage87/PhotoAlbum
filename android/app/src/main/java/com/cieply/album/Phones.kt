@@ -9,10 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -163,14 +160,13 @@ internal fun PhonesScreen(api: AlbumApi, onBack: () -> Unit, onSignedOut: () -> 
         )
     }
 
+    Page("Phones signed in", onBack = onBack) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = ScreenEdge, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        OutlinedButton(onClick = onBack) { Text("‹ Back") }
-        Heading("Phones signed in")
         Text("Each phone signed in to the album's app as you. Sign one out if it is lost or no longer yours; the others carry on. The album's website lists the same phones under Your account.")
-        problem?.let { Text(it, color = Rust, modifier = Modifier.announced()) }
+        problem?.let { Problem(it) }
         val list = phones
         val failed = notFetched
         when {
@@ -181,14 +177,15 @@ internal fun PhonesScreen(api: AlbumApi, onBack: () -> Unit, onSignedOut: () -> 
                 Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(if (phone.thisPhone) "${phone.name} (this phone)" else phone.name, fontWeight = FontWeight.Bold)
+                            Text(if (phone.thisPhone) "${phone.name} (this phone)" else phone.name, style = MaterialTheme.typography.titleSmall)
                             val detail = PhonesJson.detail(phone, zone)
-                            if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall)
+                            if (detail.isNotEmpty()) Hint(detail)
                         }
                         OutlinedButton(onClick = { confirming = phone }) { Text("Sign out") }
                     }
                 }
             }
         }
+    }
     }
 }
