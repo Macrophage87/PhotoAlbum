@@ -39,7 +39,7 @@ const nextConfig: NextConfig = {
       {
         // Everything but member-uploaded media (below). Next applies these before a route runs, and a route cannot
         // replace a header already set here, so the two policies must be split by path rather than overridden.
-        source: "/((?!api/photos/).*)",
+        source: "/((?!api/(?:photos|music)(?:/|$)).*)",
         headers: [
           // Frame-related directives only for everything the proxy does not cover (API routes, static files);
           // pages get the full nonce-based policy from src/proxy.ts. Browsers enforce the intersection of both.
@@ -53,6 +53,12 @@ const nextConfig: NextConfig = {
           // Kept equal to MEDIA_CSP in src/lib/security/csp.ts (the media route sends it too; a unit test compares them).
           { key: "Content-Security-Policy", value: "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
         ],
+      },
+      {
+        // Member-uploaded songs, the same: the route's own copy of this policy would otherwise be dropped for the
+        // catch-all one above.
+        source: "/api/music/:path*",
+        headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'; object-src 'none'; base-uri 'self'" }],
       },
     ];
   },
