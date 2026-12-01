@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Slide } from "@/lib/photos/slideshow";
+import { prefersReducedMotion } from "@/lib/motion";
 
 /** Seconds a picture stays up. "Slow" is the default: there is time to read the caption and to talk about it. */
 export const SPEEDS = [
@@ -28,7 +29,8 @@ type WakeLock = { release: () => Promise<void> };
  */
 export function Slideshow({ title, slides, closeHref }: { title: string; slides: Slide[]; closeHref: string }) {
   const [index, setIndex] = useState(0);
-  const [playing, setPlaying] = useState(slides.length > 1);
+  // It waits for Play for whoever asked their device for less motion: pictures changing by themselves are motion too.
+  const [playing, setPlaying] = useState(() => slides.length > 1 && !prefersReducedMotion());
   // The speed someone chose is kept on this device: whoever turned it down will want it down next time too.
   const [speed, setSpeed] = useState<number>(() => {
     try {
