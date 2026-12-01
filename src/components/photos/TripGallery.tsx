@@ -13,6 +13,7 @@ import { addToCollection } from "@/app/collections/actions";
 import { ContainerPicker, type Container } from "@/components/containers/ContainerPicker";
 import { previewAddToCollection, previewMoveToTrip } from "@/app/photos/exposure-actions";
 import { bulkFollowTime } from "@/app/photos/activity-actions";
+import { TrashUndoNotice } from "./TrashUndo";
 
 type Option = { id: string; title: string };
 
@@ -64,6 +65,7 @@ export function TripGallery({ photos: initialPhotos, activities, editable, empty
 
   return (
     <div className="space-y-3">
+      <TrashUndoNotice />
       {editable && photos.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {!selecting ? (
@@ -166,7 +168,7 @@ export function TripGallery({ photos: initialPhotos, activities, editable, empty
                   Take off this trip
                 </Button>
               )}
-              <BulkTrashControl count={ids.length} disabled={!ids.length || pending} onTrash={async (reason, note) => { await bulkTrash(ids, reason, note); setSelected(new Set()); }} />
+              <BulkTrashControl ids={ids} count={ids.length} disabled={!ids.length || pending} onTrash={async (reason, note) => { await bulkTrash(ids, reason, note); setSelected(new Set()); }} />
               <Button variant="ghost" size="sm" onClick={() => { setSelecting(false); setSelected(new Set()); }}>
                 Done
               </Button>

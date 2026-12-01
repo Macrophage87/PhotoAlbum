@@ -599,11 +599,14 @@ test("a photograph can be moved to the trash from an activity's own page", async
     await page.getByRole("button", { name: "Move to trash" }).click();
     await page.getByLabel("Why is it going to the trash?").selectOption("BLURRY");
     await page.getByRole("button", { name: "Move to trash" }).click();
-    await expect(page.getByRole("status")).toContainText("1 moved to the trash");
+    await expect(page.getByTestId("trash-undo")).toContainText("Moved 1 photo to the trash");
     await expect(page.locator(`li.tile-lazy:has(img[src*='/api/photos/${onIt}/'])`)).toHaveCount(0);
     const after = await withDb((c) => c.query(`SELECT "trashedAt", "trashReason" FROM "Photo" WHERE id = $1`, [onIt]));
     expect(after.rows[0].trashedAt).not.toBeNull();
     expect(after.rows[0].trashReason).toBe("BLURRY");
+    // Changed their mind: Undo puts it straight back.
+    await page.getByTestId("trash-undo").getByRole("button", { name: "Undo" }).click();
+    await expect.poll(async () => (await withDb((c) => c.query(`SELECT "trashedAt" FROM "Photo" WHERE id = $1`, [onIt]))).rows[0].trashedAt, { timeout: 20_000 }).toBeNull();
   } finally {
     await withDb((c) => c.query(`UPDATE "Photo" SET "activityId" = NULL, "trashedAt" = NULL, "trashedById" = NULL, "trashReason" = NULL, "trashNote" = NULL WHERE id = $1`, [onIt]));
   }
