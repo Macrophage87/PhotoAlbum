@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import { prefersReducedMotion } from "@/lib/motion";
 
 /** m:ss, rounded as a whole so 59.7s reads 1:00 rather than 0:60. */
 export const formatClipDuration = (s: number) => {
@@ -15,7 +16,7 @@ export const formatClipDuration = (s: number) => {
 export function ClipTile({ src, poster, alt, durationS }: { src: string; poster: string; alt: string; durationS: number | null }) {
   const ref = useRef<HTMLVideoElement>(null);
   const play = () => {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (prefersReducedMotion()) return;
     void ref.current?.play().catch(() => {});
   };
   const stop = () => {

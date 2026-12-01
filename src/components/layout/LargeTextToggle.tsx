@@ -2,6 +2,7 @@
 
 import { useTransition } from "react";
 import { setLargeText } from "@/app/reading/actions";
+import { Button } from "@/components/ui/Button";
 
 /**
  * The switch for larger text and stronger contrast, at the top of every page (TextSizeBar) and on the account page. It
@@ -11,19 +12,22 @@ import { setLargeText } from "@/app/reading/actions";
 export function LargeTextToggle({ on, short = false }: { on: boolean; short?: boolean }) {
   const [pending, start] = useTransition();
   return (
-    <button
+    <Button
       type="button"
+      variant="secondary"
       onClick={() => start(() => setLargeText(!on))}
       disabled={pending}
+      // The short one keeps its name and says "on" by Button's tick and aria-pressed; the long one says what it will do.
+      pressed={short ? on : undefined}
       aria-pressed={on}
-      className={`inline-flex min-h-11 items-center gap-2 rounded-theme border border-control bg-surface ${short ? "px-3 py-1.5" : "px-4 py-2"} font-medium text-text hover:bg-surface-alt disabled:opacity-60`}
       data-testid={short ? "large-text-toggle-top" : "large-text-toggle"}
     >
-      <span aria-hidden="true" className="font-display font-bold">
-        {short && on ? "✓" : on ? "A" : "A+"}
-      </span>
-      {/* The short one keeps its name and says "on" by its tick and aria-pressed; the long one says what it will do. */}
+      {!(short && on) && (
+        <span aria-hidden="true" className="font-display font-bold">
+          {on ? "A" : "A+"}
+        </span>
+      )}
       {pending ? "Changing…" : short ? "Bigger text" : on ? "Use the usual text size" : "Make the text bigger and clearer"}
-    </button>
+    </Button>
   );
 }
