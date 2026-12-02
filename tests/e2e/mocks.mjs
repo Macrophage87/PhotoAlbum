@@ -86,13 +86,16 @@ function seeded(seed, dim) {
 
 /**
  * What a picture looks like, coarsely: its colours on an 8 by 8 grid. A real model sees the same face in two copies of
- * a photograph a pixel apart, and the tests send exactly that (each upload is the fixture with one pixel nudged, as
- * the album folds a picture it already has into that one), so the stand-in must too. Anything that is not a picture
- * is hashed as it is.
+ * a photograph that differ in a corner, and the tests send exactly that: each upload is the fixture with a strip of
+ * random blocks along its top edge (`newPicture` in album.spec.ts), as the album folds a picture it already has into
+ * that one. So the top 16 rows, which hold that strip and the JPEG blocks it shares, are left out of the look.
+ * Anything that is not a picture is hashed as it is.
  */
 async function looks(bytes) {
   try {
-    const { data } = await sharp(bytes).resize(8, 8, { fit: "fill" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const { width, height } = await sharp(bytes).metadata();
+    const rest = height > 32 ? sharp(bytes).extract({ left: 0, top: 16, width, height: height - 16 }) : sharp(bytes);
+    const { data } = await rest.resize(8, 8, { fit: "fill" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     return `look:${hash(Buffer.from(data.map((v) => v >> 5)))}`;
   } catch {
     return hash(bytes);
