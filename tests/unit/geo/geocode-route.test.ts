@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => { process.env.GEOCODER_URL = "https://geo.test/search"; process.env.APP_URL = "https://album.example"; });
 const viewer = vi.hoisted(() => ({ kind: "user" as "user" | "anonymous" }));
-vi.mock("@/lib/auth/viewer", () => ({ getViewer: async () => (viewer.kind === "user" ? { kind: "user", user: { id: "u" } } : { kind: "anonymous", user: null }) }));
+vi.mock("@/lib/auth/viewer", () => ({ getApiViewer: async () => (viewer.kind === "user" ? { kind: "user", user: { id: "u" } } : { kind: "anonymous", user: null }) }));
 
 import { GET } from "@/app/api/geocode/route";
 

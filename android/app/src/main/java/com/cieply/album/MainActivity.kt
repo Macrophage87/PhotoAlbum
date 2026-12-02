@@ -1111,6 +1111,34 @@ internal fun WhereRow(words: String, modifier: Modifier = Modifier, onClick: () 
     }
 }
 
+/** What the picker is showing, as a row to tap to narrow it, with the way back to everything when it is narrowed. */
+@Composable
+private fun FilterRow(filter: PickFilter, onChange: () -> Unit, onClear: () -> Unit) {
+    val shape = MaterialTheme.shapes.medium
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(shape)
+                .background(if (filter.active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+                .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+                .clickable(onClickLabel = "choose which photos are shown", role = Role.Button, onClick = onChange).heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(AlbumIcons.Today, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+            Text(
+                PickFilters.summary(filter),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (filter.active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(if (filter.active) "Change" else "Narrow", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+        if (filter.active) OutlinedButton(onClick = onClear) { Text("Show all photos") }
+    }
+}
+
 /** The foot of a screen where things are chosen and then sent: it sits above the page, set off by a line. */
 @Composable
 internal fun BottomPanel(content: @Composable ColumnScope.() -> Unit) {
@@ -1144,6 +1172,12 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
         value = withContext(Dispatchers.IO) { Media.library(context) }
     }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
+    // What is shown: started from a trip, only the trip's days, with "Show all photos" a tap away.
+    var filter by remember { mutableStateOf(PickFilters.tripDays(start.trip) ?: PickFilters.NONE) }
+    var filtering by remember { mutableStateOf(false) }
+    // Where each photo was taken, as far as it has been looked for (by its key; null when it has no place saved).
+    var places by remember { mutableStateOf<Map<String, LatLng?>>(emptyMap()) }
+    var placesLooked by remember { mutableIntStateOf(0) }
     // The tile ticked "in the album" that was tapped, to ask whether to choose it again.
     var again by remember { mutableStateOf<GridItem?>(null) }
     // Said when the button is tapped with nothing it can do yet.
@@ -1193,8 +1227,28 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
     }
 
     val all = library
-    val days = remember(all) { (all ?: emptyList()).groupBy { dayOf(it.takenMs) }.toList() }
+    // The days asked for first (quick, from the library's own dates), then the place (which means looking inside each).
+    val onDays = remember(all, filter.from, filter.to, filter.zone) { all?.filter { PickFilters.onDays(filter, it.takenMs) } }
+    LaunchedEffect(onDays, filter.near) {
+        placesLooked = 0
+        if (filter.near != null && onDays != null) {
+            PhotoPlaces.find(context, onDays) { batch, looked ->
+                places = places + batch
+                placesLooked = looked
+            }
+        }
+    }
+    val lookingForPlaces = filter.near != null && onDays != null && placesLooked < onDays.size
+    val shown = remember(onDays, filter.near, filter.miles, places) {
+        if (filter.near == null) onDays else onDays?.filter { places.containsKey(it.key) && PickFilters.nearEnough(filter, places[it.key]) }
+    }
+    val days = remember(shown) { (shown ?: emptyList()).groupBy { dayOf(it.takenMs) }.toList() }
     val busy = remember(queue) { queue.items.filter { it.state == ItemState.WAITING || it.state == ItemState.SENDING }.map { it.key }.toSet() }
+
+    if (filtering) {
+        PickFilterPage(api, filter, filing.trip, onApply = { filter = it; filtering = false }, onBack = { filtering = false })
+        return
+    }
 
     Page("Choose what to add", back) {
         Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1215,6 +1269,11 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
                 }
                 else -> Unit
             }
+            if (all != null && all.isNotEmpty()) FilterRow(filter, onChange = { filtering = true }, onClear = { filter = PickFilters.NONE })
+            if (lookingForPlaces) Progress("Looking for where they were taken: ${placesLooked} of ${onDays?.size ?: 0}…")
+            val shownIds = remember(shown) { shown?.map { it.uri.toString() }?.toSet() ?: emptySet() }
+            val hidden = if (filter.active && shown != null) chosen.count { it !in shownIds } else 0
+            if (hidden > 0) Hint(if (hidden == 1) "1 photo you chose is not shown here. It will still be added." else "$hidden photos you chose are not shown here. They will still be added.")
         }
         if (all == null) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(20.dp)) { Progress("Looking through this phone's photos…") }
@@ -1227,6 +1286,14 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
             ) {
                 if (all.isEmpty() && access != LibraryAccess.NONE) {
                     item(span = { GridItemSpan(maxLineSpan) }) { Text("No photos or videos found on this phone.", modifier = Modifier.padding(vertical = 16.dp)) }
+                }
+                if (all.isNotEmpty() && shown.isNullOrEmpty() && !lookingForPlaces) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("No photos or videos on this phone match what you chose.")
+                            OutlinedButton(onClick = { filter = PickFilters.NONE }) { Text("Show all photos") }
+                        }
+                    }
                 }
                 for ((day, ofDay) in days) {
                     // Only what can still be chosen: not what the album has, and not what is already waiting to go.
@@ -1264,7 +1331,19 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
                         }
                     }
                 }
-                if (all.isNotEmpty()) {
+                if (filter.active && !shown.isNullOrEmpty() && !lookingForPlaces) {
+                    // Narrowed: the end says how many matched, why some may be missing, and the way back to all.
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        val placeless = if (filter.near == null) 0 else onDays.orEmpty().count { places.containsKey(it.key) && places[it.key] == null }
+                        Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Hint(
+                                (if (shown!!.size == 1) "That is the 1 photo or video that matches." else "Those are the ${shown.size} photos and videos that match.") +
+                                    (if (placeless == 0) "" else if (placeless == 1) " 1 more from those days has no place saved in it, so it is not shown." else " $placeless more from those days have no place saved in them, so they are not shown."),
+                            )
+                            OutlinedButton(onClick = { filter = PickFilters.NONE }) { Text("Show all photos") }
+                        }
+                    }
+                } else if (all.isNotEmpty() && !filter.active) {
                     // The end of the grid says it is the end, and where else a photo might be.
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Hint(

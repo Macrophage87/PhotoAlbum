@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -185,6 +186,33 @@ class ScreenshotsTest {
 
     @Composable
     private fun More() = MenuScreen(waiting = null, onExplore = {}, onPeople = {}, onMap = {}, onUpload = {}, onQueue = {}, onRecord = {}, onOutings = {}, onSlideshow = {}, onSettings = {}, frame = { TabFrame(Tab.MORE, {}, it) })
+
+    private val capeCodTrip = com.cieply.album.Trip("t0", "Cape Cod, summer 2026", "2026-08-08", "2026-08-21", "America/New_York")
+
+    /** "Show only some photos" from a trip's "Add from this phone": the trip's days offered and chosen. */
+    @Test
+    fun pickFilter() {
+        show { com.cieply.album.PickFilterPage(api, com.cieply.album.PickFilters.tripDays(capeCodTrip)!!, capeCodTrip, onApply = {}, onBack = {}) }
+        capture("pick-filter")
+    }
+
+    /** The same with a place looked up and chosen, and the letters made large. */
+    @Test
+    fun pickFilterPlaceLargeText() {
+        val near = com.cieply.album.NamedPlace("Wellfleet, Barnstable County, Massachusetts, United States", 41.9376, -70.0328)
+        show(fontScale = 1.5f) { com.cieply.album.PickFilterPage(api, com.cieply.album.PickFilter(near = near, miles = 5), null, onApply = {}, onBack = {}) }
+        capture("pick-filter-place-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun pickFilterTablet() {
+        show { com.cieply.album.PickFilterPage(api, com.cieply.album.PickFilters.NONE, capeCodTrip, onApply = {}, onBack = {}) }
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).onFirst().performTextInput("Wellfleet")
+        settle()
+        tap("Look it up")
+        capture("tablet-pick-filter")
+    }
 
     @Test
     fun home() {

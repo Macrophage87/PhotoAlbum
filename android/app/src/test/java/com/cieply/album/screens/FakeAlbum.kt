@@ -59,6 +59,17 @@ class FakeAlbum : AutoCloseable {
                 ),
             )
             path == "/api/v1/me/digest" -> json(JSONObject().put("weeklyDigest", true))
+            path == "/api/geocode" -> json(
+                JSONObject().put(
+                    "hits",
+                    JSONArray(
+                        listOf(
+                            JSONObject().put("label", "Wellfleet, Barnstable County, Massachusetts, United States").put("lat", 41.9376).put("lng", -70.0328),
+                            JSONObject().put("label", "Wellfleet, Lincoln County, Nebraska, United States").put("lat", 40.7514).put("lng", -100.7268),
+                        ),
+                    ),
+                ),
+            )
             path == "/api/v1/album/trips" -> json(JSONObject().put("trips", JSONArray(TRIPS.mapIndexed { i, t -> show(i, t) })).put("next", JSONObject.NULL))
             path == "/api/v1/album/collections" -> json(JSONObject().put("collections", JSONArray(COLLECTIONS.mapIndexed { i, c -> show(40 + i, Trip(c.first, c.second, "", "", 24)) })).put("next", JSONObject.NULL))
             path.startsWith("/api/v1/album/trips/") || path.startsWith("/api/v1/album/collections/") -> items(27, seed = path.hashCode())

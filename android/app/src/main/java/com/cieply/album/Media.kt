@@ -186,6 +186,34 @@ object Media {
         }
     }
 
+    /**
+     * Where a photo or video in the library was taken, as saved inside it, for narrowing the picker to a place; null
+     * when it has none or it cannot be read. The original is asked for (the location is blanked out of anything else),
+     * and only the start of the file is read: a photo's location is in its first few kilobytes. Blocking.
+     */
+    fun placeOf(context: Context, item: GridItem): LatLng? = try {
+        val original = try {
+            MediaStore.setRequireOriginal(item.uri)
+        } catch (e: Exception) {
+            item.uri
+        }
+        if (item.video) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, original)
+                Helpers.parseIso6709(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION))
+            } finally {
+                retriever.release()
+            }
+        } else {
+            open(context, original).use { input ->
+                ExifInterface(input).latLong?.takeIf { !(it[0] == 0.0 && it[1] == 0.0) }?.let { LatLng(it[0], it[1]) }
+            }
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     fun open(context: Context, uri: Uri): InputStream =
         context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("The phone could not open this file.")
 

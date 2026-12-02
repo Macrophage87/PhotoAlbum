@@ -1,5 +1,5 @@
 import { env } from "@/lib/env";
-import { getViewer } from "@/lib/auth/viewer";
+import { getApiViewer } from "@/lib/auth/viewer";
 
 export type GeocodeHit = { label: string; lat: number; lng: number };
 
@@ -8,10 +8,11 @@ export type GeocodeHit = { label: string; lat: number; lng: number };
  * the server (never from the browser), with the album's own identification as that service's policy asks; nothing
  * about the photo travels with it. What was typed is often a home address, so the server keeps nothing of it: no
  * copy of the answer in its data cache (which is kept on disk, keyed by the address asked for). Only the member's
- * own browser keeps the answer, for five minutes.
+ * own browser keeps the answer, for five minutes. The app asks it too, with its phone's token, to narrow the photos it
+ * offers for adding to those taken near a place (android/.../PickFilter.kt).
  */
 export async function GET(request: Request) {
-  const viewer = await getViewer();
+  const viewer = await getApiViewer(request);
   if (viewer.kind !== "user") return Response.json({ error: "Unauthorized" }, { status: 401 });
   const e = env();
   if (!e.GEOCODER_ENABLED) return Response.json({ hits: [], disabled: true });
