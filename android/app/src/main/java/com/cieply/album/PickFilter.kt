@@ -22,7 +22,13 @@ data class NamedPlace(val label: String, val lat: Double, val lng: Double) {
 }
 
 /** Which days are shown. Each is worked out from today when it is applied, so "the last 7 days" stays true. */
-enum class Days { ANY, TODAY, WEEK, MONTH, TRIP, CHOSEN }
+enum class Days { ANY, TODAY, WEEK, MONTH, TRIP, CHOSEN, EVENT }
+
+/**
+ * An event in the phone's calendar (Google Calendar's, or any other the phone keeps): what it is called, when it starts
+ * and ends (`endMs` is when it is over, as calendars keep it), and whether it lasts whole days.
+ */
+data class CalendarEvent(val title: String, val beginMs: Long, val endMs: Long, val allDay: Boolean, val calendar: String = "")
 
 /**
  * What the picker is narrowed to. `from` and `to` are whole days on the phone's clock (or the trip's, for a trip's
@@ -35,6 +41,8 @@ data class PickFilter(
     val zone: String? = null,
     val near: NamedPlace? = null,
     val miles: Int = PickFilters.DEFAULT_MILES,
+    /** The calendar event the days came from, by name. */
+    val event: String? = null,
 ) {
     val active: Boolean get() = from != null || to != null || near != null
     val byDays: Boolean get() = from != null || to != null
@@ -61,16 +69,40 @@ object PickFilters {
 
     /** Today, the last 7 days or the last 30 days (today counted in each), on the phone's clock. */
     fun recent(days: Days, today: LocalDate, base: PickFilter = NONE): PickFilter = when (days) {
-        Days.TODAY -> base.copy(days = days, from = today, to = today, zone = null)
-        Days.WEEK -> base.copy(days = days, from = today.minusDays(6), to = today, zone = null)
-        Days.MONTH -> base.copy(days = days, from = today.minusDays(29), to = today, zone = null)
-        Days.ANY -> base.copy(days = days, from = null, to = null, zone = null)
+        Days.TODAY -> base.copy(days = days, from = today, to = today, zone = null, event = null)
+        Days.WEEK -> base.copy(days = days, from = today.minusDays(6), to = today, zone = null, event = null)
+        Days.MONTH -> base.copy(days = days, from = today.minusDays(29), to = today, zone = null, event = null)
+        Days.ANY -> base.copy(days = days, from = null, to = null, zone = null, event = null)
         else -> base
+    }
+
+    /**
+     * The days an event covers, as whole days on the phone's clock. An all-day event is kept by calendars in UTC and
+     * ends at the start of the day after its last, so its days are read in UTC and the end is taken back a moment.
+     */
+    fun eventDays(event: CalendarEvent, phone: ZoneId = ZoneId.systemDefault()): Pair<LocalDate, LocalDate> {
+        val zone = if (event.allDay) java.time.ZoneOffset.UTC else phone
+        val first = Instant.ofEpochMilli(event.beginMs).atZone(zone).toLocalDate()
+        val lastMs = if (event.endMs > event.beginMs) event.endMs - 1 else event.beginMs
+        val last = Instant.ofEpochMilli(lastMs).atZone(zone).toLocalDate()
+        return first to maxOf(first, last)
+    }
+
+    /** The photos of an event's days. */
+    fun fromEvent(event: CalendarEvent, base: PickFilter = NONE, phone: ZoneId = ZoneId.systemDefault()): PickFilter {
+        val (from, to) = eventDays(event, phone)
+        return base.copy(days = Days.EVENT, from = from, to = to, zone = null, event = event.title.ifBlank { "An event" })
+    }
+
+    /** Events whose name has all the words looked for, any case, newest first; with nothing looked for, all of them. */
+    fun matching(events: List<CalendarEvent>, words: String): List<CalendarEvent> {
+        val wanted = words.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return events.filter { e -> wanted.all { it in e.title.lowercase() } }.sortedByDescending { it.beginMs }
     }
 
     /** Days picked on the calendar, either way round. */
     fun chosen(from: LocalDate, to: LocalDate, base: PickFilter = NONE): PickFilter =
-        base.copy(days = Days.CHOSEN, from = minOf(from, to), to = maxOf(from, to), zone = null)
+        base.copy(days = Days.CHOSEN, from = minOf(from, to), to = maxOf(from, to), zone = null, event = null)
 
     private fun day(text: String): LocalDate? = try {
         LocalDate.parse(text.take(10))
@@ -139,6 +171,7 @@ object PickFilters {
         Days.MONTH -> "The last 30 days"
         Days.TRIP -> "The trip's days, ${daysText(filter.from, filter.to)}"
         Days.CHOSEN -> daysText(filter.from, filter.to)
+        Days.EVENT -> "${filter.event ?: "An event"}, ${daysText(filter.from, filter.to)}"
     }
 
     /** One line saying what the picker shows: "Showing: The last 7 days, within 25 miles of Jordan Pond". */

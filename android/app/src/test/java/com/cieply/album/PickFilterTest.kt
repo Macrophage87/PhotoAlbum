@@ -125,4 +125,40 @@ class PickFilterTest {
         assertNull(PickFilters.readPlaceLine("key\tx\ty"))
         assertNull(PickFilters.readPlaceLine(""))
     }
+
+    @Test
+    fun `an all-day event's days are its own, wherever the phone is`() {
+        // Calendars keep "Aug 12 to 14, all day" as midnight UTC on the 12th to midnight UTC on the 15th.
+        val beach = CalendarEvent("Beach week", at("2025-08-12T00:00", ZoneId.of("UTC")), at("2025-08-15T00:00", ZoneId.of("UTC")), allDay = true)
+        assertEquals(LocalDate.parse("2025-08-12") to LocalDate.parse("2025-08-14"), PickFilters.eventDays(beach, newYork))
+        assertEquals(LocalDate.parse("2025-08-12") to LocalDate.parse("2025-08-14"), PickFilters.eventDays(beach, ZoneId.of("Asia/Tokyo")))
+        val f = PickFilters.fromEvent(beach, PickFilter(near = NamedPlace("Wellfleet", 41.9, -70.0)), newYork)
+        assertEquals(Days.EVENT, f.days)
+        assertEquals("Showing: Beach week, Aug 12 – 14, 2025, within 25 miles of Wellfleet", PickFilters.summary(f))
+        // Choosing other days forgets the event.
+        assertNull(PickFilters.recent(Days.WEEK, LocalDate.of(2026, 1, 1), f).event)
+    }
+
+    @Test
+    fun `a timed event covers the days it runs on the phone's clock`() {
+        val party = CalendarEvent("Party", at("2025-12-31T20:00"), at("2026-01-01T01:00"), allDay = false)
+        assertEquals(LocalDate.parse("2025-12-31") to LocalDate.parse("2026-01-01"), PickFilters.eventDays(party, newYork))
+        // Ending exactly at midnight does not reach into the next day; an event with no length is its start day.
+        val lunch = CalendarEvent("Lunch", at("2025-05-01T12:00"), at("2025-05-02T00:00"), allDay = false)
+        assertEquals(LocalDate.parse("2025-05-01") to LocalDate.parse("2025-05-01"), PickFilters.eventDays(lunch, newYork))
+        val blip = CalendarEvent("Blip", at("2025-05-01T12:00"), at("2025-05-01T12:00"), allDay = false)
+        assertEquals(LocalDate.parse("2025-05-01") to LocalDate.parse("2025-05-01"), PickFilters.eventDays(blip, newYork))
+    }
+
+    @Test
+    fun `events are found by the words of their name, newest first`() {
+        val events = listOf(
+            CalendarEvent("Grandma's 90th birthday", 1_000, 2_000, false),
+            CalendarEvent("Dentist", 3_000, 4_000, false),
+            CalendarEvent("Birthday at the lake", 5_000, 6_000, false),
+        )
+        assertEquals(listOf("Birthday at the lake", "Grandma's 90th birthday"), PickFilters.matching(events, "  BIRTHDAY ").map { it.title })
+        assertEquals(listOf("Grandma's 90th birthday"), PickFilters.matching(events, "grandma birthday").map { it.title })
+        assertEquals(3, PickFilters.matching(events, "").size)
+    }
 }

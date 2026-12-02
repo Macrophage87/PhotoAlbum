@@ -101,6 +101,7 @@ object PhotoPlaces {
 internal fun PickFilterPage(api: AlbumApi, start: PickFilter, trip: Trip?, onApply: (PickFilter) -> Unit, onBack: () -> Unit) {
     var draft by remember { mutableStateOf(start) }
     var calendar by remember { mutableStateOf(false) }
+    var choosingEvent by remember { mutableStateOf(false) }
     var words by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<NamedPlace>?>(null) }
     var looking by remember { mutableStateOf(false) }
@@ -136,6 +137,11 @@ internal fun PickFilterPage(api: AlbumApi, start: PickFilter, trip: Trip?, onApp
         DaysDialog(draft.from ?: tripDays?.from, draft.to ?: tripDays?.to, onChosen = { from, to -> draft = PickFilters.chosen(from, to, draft) }, onClose = { calendar = false })
     }
 
+    if (choosingEvent) {
+        EventsPage(onPick = { draft = PickFilters.fromEvent(it, draft); choosingEvent = false }, onBack = { choosingEvent = false })
+        return
+    }
+
     Page("Show only some photos", onBack) {
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = ScreenEdge, vertical = 8.dp),
@@ -145,7 +151,7 @@ internal fun PickFilterPage(api: AlbumApi, start: PickFilter, trip: Trip?, onApp
             Line("Any day", chosen = draft.days == Days.ANY) { draft = PickFilters.recent(Days.ANY, today, draft) }
             if (tripDays != null) {
                 Line("The trip's days", PickFilters.daysText(tripDays.from, tripDays.to), chosen = draft.days == Days.TRIP) {
-                    draft = draft.copy(days = Days.TRIP, from = tripDays.from, to = tripDays.to, zone = tripDays.zone)
+                    draft = draft.copy(days = Days.TRIP, from = tripDays.from, to = tripDays.to, zone = tripDays.zone, event = null)
                 }
             }
             Line("Today", chosen = draft.days == Days.TODAY) { draft = PickFilters.recent(Days.TODAY, today, draft) }
@@ -156,6 +162,11 @@ internal fun PickFilterPage(api: AlbumApi, start: PickFilter, trip: Trip?, onApp
                 if (draft.days == Days.CHOSEN) PickFilters.daysText(draft.from, draft.to) + ". Tap to change." else "Pick the first and the last day.",
                 chosen = draft.days == Days.CHOSEN,
             ) { calendar = true }
+            Line(
+                "From an event in my calendar",
+                if (draft.days == Days.EVENT) PickFilters.daysWords(draft) + ". Tap to change." else "A birthday, a holiday or a visit in your calendar: its days.",
+                chosen = draft.days == Days.EVENT,
+            ) { choosingEvent = true }
 
             SectionTitle("Where were they taken?", Modifier.padding(top = 12.dp))
             Line("Anywhere", chosen = draft.near == null) { draft = draft.copy(near = null) }

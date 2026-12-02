@@ -187,7 +187,6 @@ class ScreenshotsTest {
     @Composable
     private fun More() = MenuScreen(waiting = null, onExplore = {}, onPeople = {}, onMap = {}, onUpload = {}, onQueue = {}, onRecord = {}, onOutings = {}, onSlideshow = {}, onSettings = {}, frame = { TabFrame(Tab.MORE, {}, it) })
 
-
     /** "Show only some photos" from a trip's "Add from this phone": the trip's days offered and chosen. */
     @Test
     fun pickFilter() {
