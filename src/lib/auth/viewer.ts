@@ -35,7 +35,7 @@ export const getViewer = cache(async (): Promise<Viewer> => {
 /**
  * Who is calling one of the routes the album's app uses: the browser's session as everywhere else, or failing that a
  * phone's token in the Authorization header (src/lib/auth/device-token.ts). Only those routes call this, so a phone's
- * token opens the upload, its status, the songs (/api/music), /api/v1 and the pictures themselves (/api/photos/[id]/[size], for the app's
+ * token opens the upload, its status, the songs (/api/music), the place-name lookup (/api/geocode), /api/v1 and the pictures themselves (/api/photos/[id]/[size], for the app's
  * browsing screens) and nothing else. A phone carries no share cookies.
  *
  * The viewer answered for a token has its member's role, so on those routes an admin's phone has an admin's powers:
