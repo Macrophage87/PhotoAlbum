@@ -43,7 +43,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "sharp": "^0.35.4",
-    "sigma": "^3.0.3",
+    "sigma": "^4.0.6",
     "stream-chain": "^4.2.5",
     "stream-json": "^3.6.0",
     "tz-lookup": "^6.1.25",
