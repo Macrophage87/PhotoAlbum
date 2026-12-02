@@ -2,8 +2,9 @@ import Link from "next/link";
 import { photoUrl } from "@/lib/photos/urls";
 import { RELATION_LABEL } from "@/lib/photos/relations";
 import type { PhotoRelation } from "@/generated/prisma/enums";
+import { altFor, type AltSource } from "./toGrid";
 
-export type LinkedPhoto = { linkId: string; relation: PhotoRelation; note: string | null; other: { id: string; caption: string | null; originalName: string; imageVersion: number; status: string } };
+export type LinkedPhoto = { linkId: string; relation: PhotoRelation; note: string | null; other: AltSource & { id: string; originalName: string; imageVersion: number; status: string } };
 
 export function LinkedPhotos({ links, unlink }: { links: LinkedPhoto[]; unlink?: (linkId: string) => Promise<void> }) {
   if (!links.length) return null;
@@ -14,7 +15,7 @@ export function LinkedPhotos({ links, unlink }: { links: LinkedPhoto[]; unlink?:
           <Link href={`/photos/${l.other.id}`} className="block aspect-square rounded overflow-hidden bg-surface-alt border border-border">
             {l.other.status === "READY" && (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={photoUrl(l.other, "thumb")} alt={l.other.caption ?? l.other.originalName} className="w-full h-full object-cover" />
+              <img src={photoUrl(l.other, "thumb")} alt={altFor(l.other, true)} className="w-full h-full object-cover" />
             )}
           </Link>
           <div className="mt-1 flex items-start justify-between gap-1">

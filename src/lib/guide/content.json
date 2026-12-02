@@ -24,23 +24,27 @@
           "kind": "steps",
           "items": [
             "Go to the album's web address. Somebody in the family will have sent it to you.",
-            "Type your email address and press the button.",
-            "Look in your email. There will be a message with a link in it.",
-            "Press that link. The album opens with one big **Sign in** button.",
-            "Press **Sign in**. You are in."
+            "Type your email address and press **Email me a sign-in link**.",
+            "The page now says **Check your email**, with your address in big letters. If the address is wrong, press **Not right? Change it**.",
+            "Look in your email. There will be a message from the album with a link and a code of six numbers in it.",
+            "Either type the six numbers into the box under **Type the code from the email** and press **Sign in with the code**, or press the link in the email and then the big **Sign in** button. You are in."
           ]
         },
         {
+          "kind": "note",
+          "text": "**Reading your email on a different phone or computer?** Use the code. The code signs in the screen where you asked for it, whichever device you read the email on. The link signs in whichever phone or computer you press it on."
+        },
+        {
           "kind": "p",
-          "text": "The link only works once, and only for about fifteen minutes. That is what keeps it safe. If you take too long, just ask for another one."
+          "text": "The link and the code only work once, and only for about fifteen minutes. That is what keeps them safe. If you take too long, just ask for another email."
         },
         {
           "kind": "note",
-          "text": "**No email arrived?** Only people the family has invited can get in, so the album will not send a link to an address it does not know. Ask whoever runs the album to invite you. Also look in your junk folder. If the album says a link was sent in the last few minutes, use the newest email from the album. If it says too many links were asked for, wait ten minutes and try again."
+          "text": "**No email arrived?** It can take a minute or two, and sometimes it lands in the Junk or Spam folder, so look there too. Check the address on the screen is yours. Only people the family has invited can get in, so the album will not send anything to an address it does not know: ask whoever runs the album to invite you. If the album says emails were sent in the last few minutes, use the newest one. If it says too many were asked for, wait ten minutes and try again."
         },
         {
           "kind": "p",
-          "text": "Once you are in, it remembers you on that phone or computer. As long as you look in at least every few months, you will not have to do this again."
+          "text": "Once you are in, it remembers you on that phone or computer. As long as you look in at least every few months, you will not have to do this again. There is no need to sign out on your own phone or computer; if you do, **Sign out** is under **More** (on a phone, under **Menu**), and it asks you first."
         }
       ]
     },
@@ -77,8 +81,28 @@
           "text": "Lists have the same kind of switch. A trip's **Activities** can be listed **Oldest first** or **Newest first**. A trip's or a collection's **Photos**, and the **Trips** on the front page, start **Favorites first** and can be put in date order either way. Each list remembers its own choice on that phone or computer."
         },
         {
+          "kind": "h3",
+          "text": "Looking at one photograph"
+        },
+        {
           "kind": "p",
-          "text": "Press any photograph to see it big. Press it again to see it at full size. The arrow keys, or a swipe, move to the next one."
+          "text": "Press any photograph to see it big. **Next** and **Previous**, under the photograph, move through the others; it says which one you are on, such as _3 of 20_. On a phone or tablet you can also swipe left or right. On a computer the arrow keys do the same. **Close**, at the top left, takes you back, and so does your phone's or browser's Back button."
+        },
+        {
+          "kind": "p",
+          "text": "To look closer, press **Bigger** (and **Smaller** to go back), at the bottom right of the photograph. On a phone you can also pinch, or tap twice. **Full size**, at the top right, opens the photograph as large as it was taken."
+        },
+        {
+          "kind": "p",
+          "text": "Beside the photograph on a computer, or under **Details** on a phone, are the date, the place, who is in it, the family's comments and the downloads."
+        },
+        {
+          "kind": "h3",
+          "text": "Family comments"
+        },
+        {
+          "kind": "p",
+          "text": "Under **Family comments** anyone in the family can write a line about a photograph — who that is on the left, what happened next — and press **Add comment**. Only the family sees them. You can change or remove your own."
         },
         {
           "kind": "h3",
@@ -87,6 +111,22 @@
         {
           "kind": "p",
           "text": "Every photograph has a heart. Press **Add to favorites** while you are looking at it big, or the ♡ on its little square in a grid. To find them again, press **Favorites** in the menu for every favorite in the album, or the **Favorites** tab on a trip or a collection for just that one. **Mine** is the ones you marked, newest first; **Everyone's** is the whole family's, with the ones most of us marked at the top."
+        },
+        {
+          "kind": "h3",
+          "text": "Keeping a copy"
+        },
+        {
+          "kind": "p",
+          "text": "While looking at a photograph, **Download** saves a copy to your phone or computer, and **Download original** saves the file exactly as it was added. On a trip, **Download all** saves every photo and clip in it as one zip file."
+        },
+        {
+          "kind": "h3",
+          "text": "On this day"
+        },
+        {
+          "kind": "p",
+          "text": "At the top of the front page, **On this day** shows photographs taken on today's date in years gone by. Press one to see it big, and **Next** to go on through them. On a day the family took no photographs in any earlier year, it does not show."
         },
         {
           "kind": "h3",
@@ -108,6 +148,10 @@
               "Where photographs were taken. Useful for “where was that beach?” Use **Color by** to ring each photograph in the color of its day, its outing or the person who added it. Days go from dark purple on the first day to yellow on the last."
             ],
             [
+              "Slideshow",
+              "One photograph at a time, filling the screen, moving on by itself. See “A slideshow, and showing photographs on a TV”."
+            ],
+            [
               "Activities",
               "The walks, rides and outings, with how far and how long."
             ],
@@ -120,6 +164,32 @@
               "A few numbers and a handful of photographs picked at random."
             ]
           ]
+        },
+        {
+          "kind": "small",
+          "text": "On a phone the row of tabs (Timeline, Map, Slideshow and the rest) goes onto two lines, so every one of them is in sight."
+        }
+      ]
+    },
+    {
+      "id": "new",
+      "heading": "What is new",
+      "blocks": [
+        {
+          "kind": "p",
+          "text": "Press **New photos** in the menu at the top to see everything the family added this week, trip by trip, newest first. **Show the last 30 days** looks further back. Photographs that did not match any trip are there too, in their own group, so nothing new is missed."
+        },
+        {
+          "kind": "h3",
+          "text": "The weekly email"
+        },
+        {
+          "kind": "p",
+          "text": "Once a week, the album can send you a short email of what the family added: new trips, collections and photographs, and a few pictures. Its button, **See what is new**, opens that same page. Nothing is sent in a week with nothing new."
+        },
+        {
+          "kind": "p",
+          "text": "To have it, open **Your account** (under **More**, or **Menu** on a phone) and press **Send me the weekly email**. Whoever runs the album can also switch it on for you. Every email has a link at the bottom to stop it."
         }
       ]
     },
@@ -129,11 +199,27 @@
       "blocks": [
         {
           "kind": "p",
-          "text": "Every timeline, every map and every grid has a search box. Type a word or two and press **Search**."
+          "text": "There are two kinds of search, and both are simple."
+        },
+        {
+          "kind": "h3",
+          "text": "Searching the whole album"
         },
         {
           "kind": "p",
-          "text": "The good part: it does not send you to a separate list of results. It narrows the page you are already on. So the photograph you were after comes back still sitting under the day it was taken, with that day around it."
+          "text": "At the top of every page there is a box that says **Search photos** (on a phone, press **Search** at the top). Type a word or two and press Enter. You get a page of every photograph that matches, from every trip."
+        },
+        {
+          "kind": "p",
+          "text": "The box on the front page is different: it finds a trip or a collection by its name. If no trip is called that, it offers to search the photographs for the same word instead."
+        },
+        {
+          "kind": "h3",
+          "text": "Narrowing the page you are on"
+        },
+        {
+          "kind": "p",
+          "text": "Every timeline, every map and every grid also has its own search box. Type a word and press **Search**, and it narrows that page instead of sending you elsewhere. So the photograph you were after comes back still sitting under the day it was taken, with that day around it."
         },
         {
           "kind": "h3",
@@ -154,7 +240,7 @@
         },
         {
           "kind": "p",
-          "text": "Under the search box there is **More ways to narrow**. Press it and you can also ask for:"
+          "text": "Under the search box there is **More ways to narrow**. Press it and you can also ask for the questions below. You do not have to type a word as well: choose, say, **Who is in it: Grandma**, press **Search**, and you get every photograph she is in, newest first."
         },
         {
           "kind": "table",
@@ -172,6 +258,10 @@
               "A person or a pet. Choose two names and you get the ones they are _both_ in. On a computer, hold **Ctrl** (**Command** on a Mac) as you click each name; without it, each click replaces the name before. On a phone or tablet, just tap each name."
             ],
             [
+              "Trip or Collection",
+              "Only photographs from that one."
+            ],
+            [
               "Part of the trip",
               "Only photographs from one walk or outing."
             ],
@@ -181,7 +271,7 @@
             ],
             [
               "Type",
-              "Photographs, video clips, YouTube links, or 3D scans."
+              "Photographs, video clips, or YouTube videos."
             ]
           ]
         },
@@ -198,9 +288,9 @@
         {
           "kind": "steps",
           "items": [
-            "Press **Upload** in the menu at the top.",
-            "Choose the photographs, or drag them onto the page.",
-            "Wait. Each one says when it is done."
+            "Press **Upload** in the menu at the top, or **Add photos** on the front page.",
+            "Press the big **Choose photos** button and pick them, or drag them onto the page. On a phone, **Browse files** reaches your downloads and other folders as well.",
+            "Wait. Each one says when it is done, and at the end the page says where they went."
           ]
         },
         {
@@ -229,7 +319,15 @@
         },
         {
           "kind": "p",
-          "text": "The album reads the date the camera wrote and puts each photograph on the trip that was happening then. If no trip matches, it waits in **Photos without a trip** until somebody files it."
+          "text": "The album reads the date the camera wrote and puts each photograph on the trip that was happening then. When they are all done, the page says where they went — for example _14 are on Maine 2024_ and _6 matched no trip by date and are waiting in Photos without a trip_ — and each line is a link straight there."
+        },
+        {
+          "kind": "p",
+          "text": "**Photos without a trip** is also under **More** in the menu (on a phone, **Menu**), with how many are waiting. Open it, press **Select photos**, tick them and choose a trip to put them on."
+        },
+        {
+          "kind": "p",
+          "text": "To send a batch to one particular trip, outing or collection instead, press **More choices** above the **Choose photos** button first, and pick it there."
         },
         {
           "kind": "h3",
@@ -316,6 +414,18 @@
         },
         {
           "kind": "h3",
+          "text": "A day on the wrong trip"
+        },
+        {
+          "kind": "p",
+          "text": "If a day of one trip ends up on another — a day of Italy on the Scotland trip, say — the album notices: the dates are not that trip's, or the photographs were taken a long way from the rest of it, and another trip fits them better. Whoever made the trip (and an admin) then sees a note at the top of its timeline, for example _34 photos from August 3, 2025 look like they are from Italy 2025, not this trip._"
+        },
+        {
+          "kind": "p",
+          "text": "Press **Move them to Italy 2025** and the photographs go there, with that day's outings and routes. The album asks first and says who will be able to see them there. Photographs somebody else added are only moved where they will be seen by no more people than now — to no trip, to a trip only the family sees, or from a public trip to one shared by link — and the rest stay, with a note saying why. Straight afterwards, **Undo** puts everything back. If they really do belong, press **They belong here** and the album will not ask about them again. **Choose another trip** lets you pick a different trip, or no trip. When you move photographs onto a trip by hand and they look like another trip's, the album asks before moving them too. A road trip or a trip through several countries is not mistaken for this."
+        },
+        {
+          "kind": "h3",
           "text": "Saying what it was"
         },
         {
@@ -398,7 +508,11 @@
         },
         {
           "kind": "p",
-          "text": "You can share a whole trip, a collection, or just one outing. Press **Share**, and the link is there ready to copy. Paste it into a message and it carries the title and a picture with it."
+          "text": "**One outing:** open it and press **Share this activity**. The link is there ready to copy."
+        },
+        {
+          "kind": "p",
+          "text": "**A whole trip or collection:** whoever made it opens its **Settings** and chooses who can see it. Once it is a secret link or public, a **Share** button appears under its title for everyone in the family. Paste the link into a message and it carries the title and a picture with it."
         },
         {
           "kind": "p",
@@ -410,11 +524,29 @@
         },
         {
           "kind": "p",
-          "text": "Changed your mind? Press **New link** and the old one stops working straight away, or **Stop sharing** to close it altogether."
+          "text": "Changed your mind? **Replace the link** makes a new one, and the old one stops working straight away; **Stop sharing** closes it altogether. Both ask you first, because anyone you already sent the link to will need a new one. Whoever opens an old link is told it was switched off and to ask you for the new one."
         },
         {
           "kind": "p",
           "text": "Whoever you share with can write back. **Send the family a note** is at the foot of every page, and **Send a note about this photo** is beside each photograph. Their notes go to whoever runs the album, and nobody else sees them."
+        }
+      ]
+    },
+    {
+      "id": "slideshow",
+      "heading": "A slideshow, and showing photographs on a TV",
+      "blocks": [
+        {
+          "kind": "p",
+          "text": "Open a trip or a collection and press **Slideshow**. The photographs fill the screen one at a time and move on by themselves. **Pause** and **Play** stop and start it, **Previous** and **Next** step through by hand, and **Speed** chooses **Slow**, **Medium** or **Fast**."
+        },
+        {
+          "kind": "h3",
+          "text": "On the television"
+        },
+        {
+          "kind": "p",
+          "text": "With the Family Album app on an Android phone, the slideshow can go on a TV that has Chromecast or Google TV. In the app, press **Show a slideshow on a TV**, choose what to show, and choose the TV. The pictures appear on the television and the phone becomes the remote control. The TV needs to be switched on and on the same Wi-Fi as the phone."
         }
       ]
     },
@@ -510,11 +642,11 @@
             ],
             [
               "On the wrong trip, or no trip",
-              "Select it in any grid and use the bulk actions to put it on the right one."
+              "Press **Select photos** on the timeline, the trip's **Photos** tab or **Photos without a trip**, tick them, choose the trip under **Move to trip…** and press **Move**. The page then says how many moved. A photograph somebody else added can only be moved by them or an admin, and the page says whose it is."
             ],
             [
               "A photograph that should not be there",
-              "Press **Trash** and say why. It leaves the album at once but is not gone: an admin can put it back. Anyone in the family can do this."
+              "Open the photograph (from the viewer, **More about this photo**, or **Edit details** on a photograph you added) and press **Move to trash**, and say why. It leaves the album at once but is not gone: an admin can put it back. Anyone in the family can do this."
             ],
             [
               "The same photograph twice",
@@ -525,6 +657,42 @@
               "Just edit it. What you write is yours and the album will not overwrite it."
             ]
           ]
+        }
+      ]
+    },
+    {
+      "id": "phone",
+      "heading": "The phone app, and the album on your home screen",
+      "blocks": [
+        {
+          "kind": "p",
+          "text": "On an Android phone or tablet there is a Family Album app. It opens straight to the photographs, adds photographs from the phone, and puts slideshows on the TV."
+        },
+        {
+          "kind": "p",
+          "text": "It is not in the Play Store's search yet, so ask whoever runs the album to send you the invitation to it. Then open the app and press **Sign in**. It opens the album's sign-in page in your phone's browser; type your email address there as usual, and use the code or the link from the email."
+        },
+        {
+          "kind": "p",
+          "text": "On an iPhone, an iPad or a computer, you can keep the website on your home screen instead, so it opens with one press like an app. The box at the end of this guide shows how, and offers a button where your browser can do it for you. On an iPhone: press Safari's **Share** button, then **Add to Home Screen**, then **Add**."
+        },
+        {
+          "kind": "small",
+          "text": "Phones signed in to the app are listed on **Your account**, where you can sign one out if it is lost."
+        }
+      ]
+    },
+    {
+      "id": "bigger-text",
+      "heading": "Bigger, clearer writing",
+      "blocks": [
+        {
+          "kind": "p",
+          "text": "If the writing is hard to read, press **Bigger text** (marked **A+**) at the top of any page, or **Make the text bigger and clearer** on **Your account**. Everything gets larger and darker. The album remembers it for you, on every phone and computer you sign in on. Press it again to go back."
+        },
+        {
+          "kind": "p",
+          "text": "Your phone's or computer's own zoom works too: on a computer, hold **Ctrl** (**Command** on a Mac) and press **+**."
         }
       ]
     },
@@ -552,7 +720,7 @@
         },
         {
           "kind": "p",
-          "text": "The **Graph** page is a different trick: it draws photographs that look alike near each other. It is a good way to find the four nearly identical shots of the same puddle."
+          "text": "**Look-alike photos** (under **More**, and the **Look-alikes** tab on a trip) is a different trick: it draws photographs that look alike near each other. It is a good way to find the four nearly identical shots of the same puddle. It is only there when that part of the album is switched on."
         }
       ]
     },
@@ -606,6 +774,14 @@
             [
               "Share link",
               "A secret web address that lets somebody see one thing without signing in."
+            ],
+            [
+              "Photos without a trip",
+              "Photographs that matched no trip's dates, waiting for somebody to put them on one."
+            ],
+            [
+              "Comment",
+              "A line anyone in the family writes under a photograph. Only the family sees it."
             ]
           ]
         }
@@ -617,7 +793,11 @@
       "blocks": [
         {
           "kind": "p",
-          "text": "Ask whoever set the album up. It is one of the family, not a company, and there is no support queue. Tell them what you pressed and what happened — that is usually enough to find it."
+          "text": "Ask whoever runs the album. It is one of the family, not a company, and there is no support queue. Tell them what you pressed and what happened — that is usually enough to find it."
+        },
+        {
+          "kind": "p",
+          "text": "You can also press **Send the family a note** at the foot of any page and say what went wrong. It goes straight to whoever runs the album."
         },
         {
           "kind": "small",

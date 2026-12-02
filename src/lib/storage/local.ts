@@ -65,6 +65,11 @@ export class LocalStorage implements StorageProvider {
     }
   }
 
+  async stat(key: string): Promise<{ size: number; mtimeMs: number } | null> {
+    const s = await stat(this.localPath(key)).catch(() => null);
+    return s?.isFile() ? { size: s.size, mtimeMs: s.mtimeMs } : null;
+  }
+
   async move(from: string, to: string): Promise<void> {
     const target = this.localPath(to);
     await mkdir(path.dirname(target), { recursive: true });

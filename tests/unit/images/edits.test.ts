@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { applyEdits, contrastTerms, editedSize, editsSchema, hasEdits, LEVELS_PERCENTILES, LEVELS_SAMPLE_WIDTH, levelsOfRegion, levelsStretch, tidyEdits, warmthChannels } from "@/lib/images/edits";
-import { EDITOR_SIZE, makeRenditions, WEBP_MAX_SIDE } from "@/lib/images/renditions";
+import { EDITOR_SIZE, makeRenditions } from "@/lib/images/renditions";
 
 /** A 200x100 image, left half red, right half blue, so a crop and a mirror are visible in the pixels. */
 async function twoTone(): Promise<Buffer> {
@@ -176,7 +176,7 @@ describe("rendering an edited item", () => {
     expect([edited.width, edited.height]).toEqual([100, 100]);
   });
 
-  it("edits a panorama longer than WebP allows, holding only the full-size copy to the limit", async () => {
+  it("edits a panorama longer than WebP allows as a JPEG at its whole size, which is written a strip at a time", async () => {
     const src = await sharp({ create: { width: 18000, height: 2000, channels: 3, background: { r: 90, g: 120, b: 160 } } }).jpeg().toBuffer();
     const sizes = new Map<string, [number, number]>();
     const put = async (key: string, buf: Buffer) => {
@@ -184,8 +184,10 @@ describe("rendering an edited item", () => {
       sizes.set(key, [m.width!, m.height!]);
     };
     const r = await makeRenditions(src, "p/2", put, { brightness: 1.2 });
-    expect(r.renditions.full).toMatchObject({ w: WEBP_MAX_SIDE, h: Math.round((2000 * WEBP_MAX_SIDE) / 18000) });
-    expect(sizes.get("p/2/edited.webp")).toEqual([r.renditions.full!.w, r.renditions.full!.h]);
+    // 36 million pixels: past WEBP_MAX_PIXELS, so a JPEG, and under the held limit, so not made smaller.
+    expect(r.renditions.full).toMatchObject({ key: "p/2/edited.jpg", w: 18000, h: 2000 });
+    expect(sizes.get("p/2/edited.jpg")).toEqual([18000, 2000]);
+    expect(sizes.has("p/2/edited.webp")).toBe(false);
     // The row still describes the whole picture.
     expect([r.width, r.height]).toEqual([18000, 2000]);
   }, 60_000);

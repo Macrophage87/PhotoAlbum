@@ -15,6 +15,7 @@ export function themeToCssVars(theme: Theme): CSSProperties {
     "--th-accent": p.accent,
     "--th-accent-fg": p.accentFg,
     "--th-border": p.border,
+    "--th-control-border": p.controlBorder,
     "--th-ring": p.ring,
     "--th-font-display": theme.fonts.display,
     "--th-font-body": theme.fonts.body,

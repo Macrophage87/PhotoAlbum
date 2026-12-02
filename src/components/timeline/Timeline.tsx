@@ -11,6 +11,8 @@ import { DayJump } from "./DayJump";
 import { TimelineDrop } from "./TimelineDrop";
 import { getViewer } from "@/lib/auth/viewer";
 import { photoFavourites } from "@/lib/favourites/queries";
+import { loadPrivatePlaces } from "@/lib/privacy/places";
+import { placeForVisitors, trackForViewer } from "@/lib/privacy/visitors";
 
 export type TimelineGroups = DayGroup<PhotoCard, ActivityCardData>[];
 
@@ -21,7 +23,10 @@ export async function Timeline({ groups: built, tripSlug, timezone, member, idPr
   // favorites they are, loaded for the whole page in two small queries. Members only — a favorite is a person's.
   const viewer = member ? await getViewer() : null;
   const hearts = viewer ? await photoFavourites(groups.flatMap((g) => g.items.flatMap((i) => i.photos.map((p) => p.id))), viewer) : new Map();
-  const tile = (p: PhotoCard) => toGridPhoto(p, null, viewer?.user ?? null, hearts.get(p.id) ?? (member ? { mine: false, count: 0 } : null));
+  // Anybody outside the family reads each outing's card with its line trimmed and no health figures (lib/privacy).
+  const places = member ? [] : await loadPrivatePlaces();
+  const card = (a: ActivityCardData): ActivityCardData => (member ? a : { ...a, track: trackForViewer(a.track, false, places) });
+  const tile = (p: PhotoCard) => toGridPhoto(member ? p : placeForVisitors(p, places), null, viewer?.user ?? null, hearts.get(p.id) ?? (member ? { mine: false, count: 0 } : null));
   const days = groups.map((g) => {
     const id = `${idPrefix}-${g.dayKey ?? "undated"}`;
     const activities = g.items.flatMap((i) => (i.kind === "activity" ? [{ id: `${id}-${i.activity.id}`, title: i.activity.title, count: i.photos.length }] : []));
@@ -54,7 +59,7 @@ export async function Timeline({ groups: built, tripSlug, timezone, member, idPr
                   ) : item.kind === "activity" ? (
                     // A photograph dropped on an activity card is filed there by hand, whatever the clock says.
                     <TimelineDrop kind="activity" target={item.activity.id} label={item.activity.title}>
-                      <ActivityCard activity={item.activity} tripSlug={tripSlug} timezone={timezone} hrefBase={activityHrefBase}>
+                      <ActivityCard activity={card(item.activity)} tripSlug={tripSlug} timezone={timezone} hrefBase={activityHrefBase}>
                         {item.photos.length > 0 && (
                           <div className="px-4 pb-4">
                             <PhotoGrid photos={item.photos.map(tile)} draggable={member} />

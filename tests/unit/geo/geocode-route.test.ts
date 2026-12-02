@@ -15,6 +15,9 @@ describe("the address lookup proxy", () => {
     vi.stubGlobal("fetch", async (url: URL | string, init?: RequestInit) => {
       calls.push(String(url));
       expect((init?.headers as Record<string, string>)["user-agent"]).toContain("album.example");
+      // A typed address is often a home's: the server keeps no copy of the answer in its data cache.
+      expect(init?.cache).toBe("no-store");
+      expect((init as { next?: unknown } | undefined)?.next).toBeUndefined();
       return new Response(JSON.stringify([{ display_name: "Jordan Pond, Maine", lat: "44.326", lon: "-68.253" }, { display_name: "bad", lat: "x", lon: "y" }]), { status: 200 });
     });
     const r = await GET(new Request("https://album.example/api/geocode?q=Jordan%20Pond"));

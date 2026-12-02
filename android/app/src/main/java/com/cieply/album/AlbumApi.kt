@@ -1,6 +1,12 @@
 package com.cieply.album
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import okhttp3.Cache
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -15,8 +21,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
-/** The album said no, or could not be understood. The message is written to be shown as it is. */
-class AlbumException(message: String, val status: Int = 0) : IOException(message)
+/**
+ * The album said no, or could not be understood. The message is written to be shown as it is. `code`, when the album
+ * sent one, says which kind of no it was for the app to act on ("trip-missing", "update-needed").
+ */
+class AlbumException(message: String, val status: Int = 0, val code: String? = null) : IOException(message)
 
 data class UploadResult(val photoId: String, val duplicate: Boolean)
 
@@ -31,7 +40,7 @@ data class PhotoStatus(
 )
 
 /** A file the album already holds, found by its hash. */
-data class Have(val photoId: String, val mine: Boolean)
+data class Have(val photoId: String, val mine: Boolean, val status: String? = null)
 
 /**
  * A trip the member can add to, as `/api/v1/trips` lists it. Dates are calendar days ("2025-08-10"). `timezone` is the
@@ -74,6 +83,8 @@ data class AlbumItem(
     val send: String? = null,
     val clip: String? = null,
     val youtubeId: String? = null,
+    /** The photo at full size, fetched only when it is made bigger in the viewer; null for a clip, and until it is ready. */
+    val full: String? = null,
 )
 
 /** One answer to "who can see this?": the album's word for it, what to call it, and what choosing it would open up. */
@@ -175,6 +186,8 @@ data class SlideShow(
     val choices: SlideChoices = SlideChoices(),
     /** Somebody put this collection in order, so it is shown in that order and not by day. */
     val arranged: Boolean = false,
+    /** When the television's addresses in it stop working (milliseconds), or null when the album did not say. */
+    val expiresAt: Long? = null,
 )
 
 /** The album's answers, read. Kept apart from the network so they are tested on the build machine. */
@@ -193,6 +206,10 @@ object AlbumJson {
                 imageTypes = strings(limits.getJSONArray("imageTypes")),
                 videoTypes = strings(limits.getJSONArray("videoTypes")),
             ),
+            // An album from before it said who looks after it says nothing here.
+            admin = root.optJSONObject("admin")?.let { a ->
+                a.optString("email").takeIf { it.isNotBlank() }?.let { Contact(a.optString("name").takeIf { n -> n.isNotBlank() && !a.isNull("name") }, it) }
+            },
         )
     }
 
@@ -224,7 +241,7 @@ object AlbumJson {
         val root = JSONObject(body)
         if (root.isNull("have")) return null
         val have = root.getJSONObject("have")
-        return Have(have.getString("id"), have.optBoolean("mine", false))
+        return Have(have.getString("id"), have.optBoolean("mine", false), if (have.isNull("status")) null else have.optString("status").takeIf { it.isNotBlank() })
     }
 
     fun trips(body: String): List<Trip> {
@@ -283,6 +300,7 @@ object AlbumJson {
                     send = text(o, "send") ?: if (o.optString("kind") == "PHOTO") text(o, "medium") else null,
                     clip = text(o, "video"),
                     youtubeId = text(o, "youtubeId"),
+                    full = text(o, "full"),
                 )
             },
             if (root.isNull("next")) null else root.get("next").toString(),
@@ -374,6 +392,7 @@ object AlbumJson {
             root.optInt("total", array.length()),
             slideChoices(root.optJSONObject("choices")),
             root.optBoolean("arranged", false),
+            root.optString("expiresAt").takeIf { it.isNotBlank() }?.let { at -> runCatching { java.time.Instant.parse(at).toEpochMilli() }.getOrNull() },
         )
     }
 
@@ -415,6 +434,13 @@ object AlbumJson {
         null
     }
 
+    /** Which kind of no it was, when the album said (see [AlbumException.code]). */
+    fun code(body: String?): String? = try {
+        JSONObject(body ?: "").optString("code").takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        null
+    }
+
     private fun strings(array: JSONArray): Set<String> = (0 until array.length()).map { array.getString(it) }.toSet()
 }
 
@@ -440,6 +466,9 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
             if (response.isSuccessful && body != null) return body
             refused(response.code)
             val said = AlbumJson.error(body)
+            val code = AlbumJson.code(body)
+            // This app is older than the album now answers: the whole app says so (see AppUpdate.kt).
+            if (response.code == 426 || code == UPDATE_NEEDED) updateNeeded.value = true
             throw AlbumException(
                 when {
                     response.code == 401 -> SIGNED_OUT
@@ -447,6 +476,7 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
                     else -> "The album answered with an error (${response.code})."
                 },
                 response.code,
+                code,
             )
         }
     }
@@ -536,6 +566,8 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
             filed += r.filed
             notYours += r.notYours
         }
+        // Moved: the album-wide pages' kept lists no longer stand (Kept.forgetPhotos).
+        Kept.forgetPhotos()
         Filed(filed, notYours)
     }
 
@@ -593,21 +625,23 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
 
     /** A trip's or a collection's slideshow, with the addresses a television can fetch. `clips` asks for the family's videos among the photos. */
     fun slideShow(kind: String, slug: String, filter: ShowFilter = ShowFilter(), clips: Boolean = false): SlideShow = try {
-        AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.showQuery(kind, slug, filter, clips)}").get().build()))
+        // `renew=1`: this app asks for fresh addresses before they run out, so the album gives short-lived ones.
+        AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.showQuery(kind, slug, filter, clips)}&renew=1").get().build()))
     } catch (e: org.json.JSONException) {
         throw AlbumException("The album's slideshow could not be read.")
     }
 
     /** These photos alone, in this order, with the addresses a television can fetch: a few dozen at most (see `Helpers.CAST_CHUNK`). */
     fun photoSlides(ids: List<String>, clips: Boolean = false): List<Slide> = try {
-        AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.photoQuery(ids, clips)}").get().build())).slides
+        AlbumJson.slideShow(send(request("/api/v1/album/slideshow?${Helpers.photoQuery(ids, clips)}&renew=1").get().build())).slides
     } catch (e: org.json.JSONException) {
         throw AlbumException("The album's photos could not be read.")
     }
 
     /** The album's songs, newest first. */
     fun songs(): List<Song> = try {
-        AlbumJson.songs(send(request("/api/v1/album/music").get().build()))
+        AlbumJson.songs(send(request("/api/v1/album/music?renew=1").get().build()))
+
     } catch (e: org.json.JSONException) {
         throw AlbumException("The album's music could not be read.")
     }
@@ -626,6 +660,34 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
             }
             return body
         }
+    }
+
+    /**
+     * As [bytes], for a picture on a screen: it waits its turn without holding a thread (a few at a time, as OkHttp
+     * allows one host), and is given up, download and all, as soon as nobody wants it any more: a tile scrolled away.
+     */
+    suspend fun picture(path: String): ByteArray = suspendCancellableCoroutine { waiting ->
+        val call = pictures().newCall(request(path).get().build())
+        waiting.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                waiting.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val got = runCatching {
+                    response.use {
+                        val body = if (it.isSuccessful) it.body?.bytes() else null
+                        if (body == null) {
+                            refused(it.code)
+                            throw AlbumException(if (it.code == 401) SIGNED_OUT else "The album would not give that picture (${it.code}).", it.code)
+                        }
+                        body
+                    }
+                }
+                got.fold({ waiting.resume(it) }, { waiting.resumeWithException(it) })
+            }
+        })
     }
 
     /** A file from one of the album's own paths, as this member, written to `to` as it comes: a clip may be large. */
@@ -657,6 +719,12 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
          * "Sign in again" from this, and sets it back to false when the member has signed in.
          */
         val signedOut = MutableStateFlow(false)
+
+        /** What the album answers (with HTTP 426) to an app older than it still works with. */
+        const val UPDATE_NEEDED = "update-needed"
+
+        /** True once the album has said this app is too old for it: the app then shows only "Update the app". */
+        val updateNeeded = MutableStateFlow(false)
 
         /** The sign-in the app is using now, once it has said so; a 401 to any other does not count. */
         @Volatile
@@ -714,7 +782,9 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
         }
 
         // One client for the app. No read timeout shorter than a slow phone upload of a clip would need.
+        // Every call says which build of the app is asking, so the album can tell an app too old for it to update.
         private val client: OkHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("X-App-Version", BuildConfig.VERSION_CODE.toString()).build()) }
             .connectTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)

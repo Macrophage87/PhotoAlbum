@@ -401,10 +401,11 @@ describe("a map kept from one view to the next", () => {
   });
 
   it("takes a deleted track's name and bounds off a visitor's map at once", async () => {
-    const track = await db.track.create({ data: { tripId, uploaderId, source: "GPX", name: "Home to the beach.gpx", startTime: new Date("2025-08-12T09:00:00Z"), endTime: new Date("2025-08-12T10:00:00Z"), pointCount: 2, minLat: 60, maxLat: 61, minLng: 60, maxLng: 61, simplified: [[60, 60], [61, 61]], pointsBlob: new Uint8Array() } });
+    const track = await db.track.create({ data: { tripId, uploaderId, source: "GPX", name: "Home to the beach.gpx", startTime: new Date("2025-08-12T09:00:00Z"), endTime: new Date("2025-08-12T10:00:00Z"), pointCount: 2, minLat: 60, maxLat: 61, minLng: 60, maxLng: 61, simplified: [[60, 60], [60.01, 60.01], [60.5, 60.5], [60.99, 60.99], [61, 61]], pointsBlob: new Uint8Array() } });
     const before = await buildMapPayload(stranger);
     expect(JSON.stringify(before)).toContain("Home to the beach");
-    expect(before.bounds![1]).toEqual([61, 61]);
+    // A visitor's box is drawn round the line as they are sent it, its ends trimmed.
+    expect(before.bounds![1]).toEqual([60.99, 60.99]);
     await db.track.delete({ where: { id: track.id } });
     const after = await buildMapPayload(stranger);
     expect(JSON.stringify(after)).not.toContain("Home to the beach");

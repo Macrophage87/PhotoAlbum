@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
 import { MapViewDynamic } from "./MapViewDynamic";
 import type { MapPhotoProps } from "./MapView";
 import { placePhotos, restorePlaces, type PlaceBefore } from "@/app/photos/bulk-actions";
@@ -63,6 +63,19 @@ export function PlaceStudio({ photos: initial, total, theme, tracks, bounds }: {
   const [lookupNote, setLookupNote] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const [looking, startLooking] = useTransition();
+  const mapBox = useRef<HTMLDivElement>(null);
+
+  // On a phone the trip's banner, its wrapped tabs and the Bigger text strip fill the first screen, leaving the map
+  // just under it. Opened at the top, the page moves up only as far as it takes for the whole map to show, so the
+  // photographs are chosen with it in view; a page already scrolled, or a wide screen with the map beside them, is left be.
+  useEffect(() => {
+    const el = mapBox.current;
+    if (!el || window.scrollY > 0 || window.matchMedia("(min-width: 1024px)").matches) return;
+    const box = el.getBoundingClientRect();
+    const header = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+    const by = Math.min(box.bottom - window.innerHeight, box.top - header);
+    if (by > 0) window.scrollTo({ top: by, behavior: "instant" });
+  }, []);
 
   const chosen = items.filter((p) => selected.has(p.id));
   const count = chosen.length;
@@ -214,7 +227,7 @@ export function PlaceStudio({ photos: initial, total, theme, tracks, bounds }: {
     // phone that pushed half the buttons off the right edge.
     <div className="grid gap-4 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-start">
       {/* The map: on a phone it stays at the top while the photographs scroll underneath it. */}
-      <div className="sticky top-14 z-30 -mx-4 sm:mx-0 bg-bg lg:order-2 lg:top-20" data-testid="place-map">
+      <div ref={mapBox} className="sticky top-14 z-30 -mx-4 sm:mx-0 bg-bg lg:order-2 lg:top-20" data-testid="place-map">
         <form onSubmit={lookup} className="flex gap-2 px-4 sm:px-0 py-2">
           <label htmlFor="place-lookup" className="sr-only">Find a town, landmark or address</label>
           <input id="place-lookup" name="q" type="search" placeholder="Find a town or landmark" className="h-11 min-w-0 flex-1 rounded-theme border border-border bg-surface px-3 text-base" />

@@ -8,6 +8,9 @@
 #   deploy/safety-copy-restore.sh request             # ask for the media and the newest database dump
 #   deploy/safety-copy-restore.sh status              # how many are ready
 #   deploy/safety-copy-restore.sh download /restore   # once all are ready: media to /restore/media, dump beside it
+#   deploy/restore-drill.sh /restore/db-….sql.gz /restore/media    # optional: check it all before using it
+#   APP_DIR=/path/to/checkout deploy/safety-copy-restore.sh put-back /restore
+#                                                     # into that checkout's photos volume, owned by the app's user
 #
 # Then follow docs/DEPLOY.md §9 "To restore on a new server" with what is in /restore.
 #
@@ -28,9 +31,13 @@ set -euo pipefail
 CONFIG="${SAFETY_COPY_CONFIG:-/etc/photoalbum-safety-copy.env}"
 # shellcheck disable=SC1090
 if [ -f "$CONFIG" ]; then set -a; . "$CONFIG"; set +a; fi
-: "${SAFETY_COPY_BUCKET:?set SAFETY_COPY_BUCKET}"
-: "${SAFETY_COPY_REGION:?set SAFETY_COPY_REGION}"
-: "${SAFETY_COPY_PREFIX:?set SAFETY_COPY_PREFIX, the instance folder in the bucket, e.g. PhotoAlbum-live}"
+# put-back works on the local download only, and needs no bucket.
+if [ "${1:-}" != put-back ]; then
+  : "${SAFETY_COPY_BUCKET:?set SAFETY_COPY_BUCKET}"
+  : "${SAFETY_COPY_REGION:?set SAFETY_COPY_REGION}"
+  : "${SAFETY_COPY_PREFIX:?set SAFETY_COPY_PREFIX, the instance folder in the bucket, e.g. PhotoAlbum-live}"
+fi
+SAFETY_COPY_BUCKET="${SAFETY_COPY_BUCKET:-}" SAFETY_COPY_REGION="${SAFETY_COPY_REGION:-}" SAFETY_COPY_PREFIX="${SAFETY_COPY_PREFIX:-}"
 TIER="${RESTORE_TIER:-Bulk}"
 DAYS="${RESTORE_DAYS:-7}"
 AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.31.0}"
@@ -105,9 +112,40 @@ case "${1:-}" in
       --force-glacier-transfer --no-progress --only-show-errors
     aws_in -v "$(cd "$TARGET" && pwd):/restore" -- s3 cp "s3://$B/$DUMP_KEY" "/restore/$(basename "$DUMP_KEY")" \
       --force-glacier-transfer --no-progress --only-show-errors
+    # The receipt of the last run, to check the count against (deploy/restore-drill.sh reads it). Kept in Standard.
+    aws_in -v "$(cd "$TARGET" && pwd):/restore" -- s3 cp "s3://$B/$P/last-success.json" /restore/last-success.json \
+      --no-progress --only-show-errors || echo "!! no last-success.json in the copy" >&2
+    # The CLI's container runs as root, so everything it wrote is root's. The album runs as node (uid 1000) and must
+    # be able to add photos, make renditions and delete; give it the files now, so a cp -a later keeps that.
+    aws_in -v "$(cd "$TARGET" && pwd):/restore" --entrypoint chown -- -R 1000:1000 /restore/media
     echo "== media in $TARGET/media ($(find "$TARGET/media" -type f | wc -l) files), database in $TARGET/$(basename "$DUMP_KEY") =="
-    echo "== next: docs/DEPLOY.md §9, 'To restore on a new server' =="
+    echo "== next: deploy/restore-drill.sh to check it, then APP_DIR=<checkout> $0 put-back $TARGET =="
+    ;;
+  put-back)
+    # Into the photos volume (or folder) of APP_DIR's own app container, asked of Docker rather than guessed: the
+    # volume is named after the checkout's folder (photoalbum-live_photos for PhotoAlbum-live), and a guessed name
+    # that is wrong would make a new, empty volume and leave the album with a database and no files.
+    FROM="${2:?say where the download went: $0 put-back /restore}"
+    : "${APP_DIR:?set APP_DIR, the checkout the album runs from}"
+    FROM=$(cd "$FROM/media" && pwd)
+    CID=$(cd "$APP_DIR" && docker compose ps -aq app | head -n 1)
+    if [ -z "$CID" ]; then
+      echo "!! no app container for $APP_DIR yet: run 'docker compose create' there first (DEPLOY.md §9)" >&2; exit 1
+    fi
+    MOUNT=$(docker inspect "$CID" --format '{{range .Mounts}}{{if eq .Destination "/data/photos"}}{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}')
+    if [ -z "$MOUNT" ]; then echo "!! the app container mounts nothing at /data/photos" >&2; exit 1; fi
+    if [ "$(docker inspect "$CID" --format '{{.State.Running}}')" = true ]; then
+      echo "!! the album is running; stop it first (docker compose stop app worker)" >&2; exit 1
+    fi
+    if docker run --rm -v "$MOUNT:/data" alpine sh -c 'ls -A /data | grep -qv "^\.album-install-id$"'; then
+      if [ "${FORCE:-}" != 1 ]; then
+        echo "!! $MOUNT already holds files; FORCE=1 to copy over them" >&2; exit 1
+      fi
+    fi
+    echo "== copying $FROM into $MOUNT (the app's /data/photos) =="
+    docker run --rm -v "$MOUNT:/data" -v "$FROM:/restore:ro" alpine sh -c 'cp -a /restore/. /data/ && chown -R 1000:1000 /data'
+    echo "== done: $(docker run --rm -v "$MOUNT:/data:ro" alpine sh -c 'find /data -type f | wc -l') files in $MOUNT =="
     ;;
   *)
-    sed -n '2,26p' "$0"; exit 2 ;;
+    sed -n '2,29p' "$0"; exit 2 ;;
 esac

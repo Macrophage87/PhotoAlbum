@@ -79,6 +79,21 @@ class FakeAlbum : AutoCloseable {
                         .put("pets", JSONArray(PEOPLE.mapIndexedNotNull { i, p -> if (p.second) card(i, p) else null })),
                 )
             }
+            path.startsWith("/api/v1/album/photos/") && path.endsWith("/comments") -> json(
+                JSONObject().put("photoId", path.split('/')[5]).put("canAdd", true).put(
+                    "comments",
+                    JSONArray(
+                        listOf(
+                            JSONObject().put("id", "c1").put("body", "That's Grandpa Joe's old kite, the red one.").put("author", "Ben").put("mine", false).put("canChange", false).put("createdAt", "2026-08-22T10:00:00.000Z").put("editedAt", JSONObject.NULL),
+                            JSONObject().put("id", "c2").put("body", "Best day of the whole trip.").put("author", "Anna").put("mine", true).put("canChange", true).put("createdAt", "2026-08-23T18:30:00.000Z").put("editedAt", JSONObject.NULL),
+                        ),
+                    ),
+                ),
+            )
+            path == "/api/v1/album/share" -> json(
+                JSONObject().put("kind", "trip").put("title", "Cape Cod, summer 2026").put("visibility", "PRIVATE").put("link", JSONObject.NULL).put("canChange", false)
+                    .put("choices", JSONArray()).put("stillExposed", JSONArray()),
+            )
             path.startsWith("/api/v1/album/photos/") -> json(
                 JSONObject().put(
                     "photo",
@@ -100,6 +115,7 @@ class FakeAlbum : AutoCloseable {
                     .put("canAdd", true),
             )
             path == "/api/v1/collections" -> json(JSONObject().put("collections", JSONArray(COLLECTIONS.mapIndexed { i, c -> JSONObject().put("id", "c$i").put("title", c.second) })))
+            path == "/api/v1/album/slideshow" -> slideshow()
             else -> MockResponse().setResponseCode(404).setHeader("Content-Type", "application/json").setBody(JSONObject().put("error", "Not in the pretend album: $path").toString())
         }
     }
@@ -135,7 +151,29 @@ class FakeAlbum : AutoCloseable {
         return json(JSONObject().put("items", list).put("next", JSONObject.NULL))
     }
 
+    /** A trip's slideshow for the TV remote: three days of photos, each with an address a television would fetch. */
+    private fun slideshow(): MockResponse {
+        val until = System.currentTimeMillis() + 60 * 60 * 1000L
+        val slides = JSONArray()
+        for (i in 0 until 30) {
+            val day = LocalDate.of(2026, 8, 9 + i / 10)
+            slides.put(
+                JSONObject().put("id", "sl-$i").put("title", JSONObject.NULL).put("caption", CAPTIONS[i % CAPTIONS.size])
+                    .put("day", "${day.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }}, August ${day.dayOfMonth}, 2026").put("dayKey", day.toString())
+                    .put("place", PLACES[i % PLACES.size]).put("thumb", "/pic/${200 + i}/thumb.jpg")
+                    .put("cast", "/api/photos/sl-$i/preview?v=1&cast=$until.${"A".repeat(43)}")
+                    .put("people", JSONArray()).put("lat", JSONObject.NULL).put("lng", JSONObject.NULL).put("video", JSONObject.NULL).put("seconds", JSONObject.NULL),
+            )
+        }
+        return json(
+            JSONObject().put("title", "Cape Cod, summer 2026").put("expiresAt", java.time.Instant.ofEpochMilli(until).toString()).put("total", 30).put("arranged", false)
+                .put("choices", JSONObject().put("members", JSONArray()).put("people", JSONArray()).put("activities", JSONArray()))
+                .put("slides", slides),
+        )
+    }
+
     /** "/pic/12/thumb.jpg": picture 12, small; "/pic/12/medium.jpg": the same picture, bigger. Painted once each. */
+
     private fun picture(path: String): ByteArray = painted.getOrPut(path) {
         val n = path.split('/')[2].toIntOrNull() ?: 0
         val big = path.contains("medium")

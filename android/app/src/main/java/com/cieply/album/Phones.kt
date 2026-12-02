@@ -189,3 +189,49 @@ internal fun PhonesScreen(api: AlbumApi, onBack: () -> Unit, onSignedOut: () -> 
     }
     }
 }
+
+/**
+ * The name this phone gives itself when it signs in, as the member will see it in the list of phones: the maker and
+ * the name it is sold under ("Samsung Galaxy A54 5G") rather than the bare model number ("SM-A546B") a phone calls
+ * itself, and the name the member gave the phone in its own settings when they changed it ("Nana's phone (Samsung
+ * SM-A546B)").
+ */
+object PhoneName {
+    /** Long names are cut where the album would cut them. */
+    private const val MOST = 60
+
+    /** Makers whose phones' own names start with the line they are sold under, not with the maker's name. */
+    private val LINES = mapOf("samsung" to listOf("galaxy"), "google" to listOf("pixel"), "motorola" to listOf("moto"), "xiaomi" to listOf("redmi", "poco", "mi "))
+
+    fun of(maker: String?, model: String?, deviceName: String?): String {
+        val rawMaker = maker?.trim().orEmpty()
+        // "samsung" is how Samsung spells itself to Android; a maker that capitalises its own name is left as it is.
+        val brand = if (rawMaker == rawMaker.lowercase()) rawMaker.replaceFirstChar { it.titlecase() } else rawMaker
+        val number = model?.trim().orEmpty()
+        val plain = when {
+            number.isEmpty() -> brand
+            brand.isEmpty() || number.startsWith(brand, ignoreCase = true) -> number
+            else -> "$brand $number"
+        }.ifEmpty { "Phone" }
+        val own = deviceName?.trim().orEmpty()
+        val name = when {
+            own.isEmpty() || own.equals(number, ignoreCase = true) || own.equals(plain, ignoreCase = true) -> plain
+            brand.isNotEmpty() && own.startsWith(brand, ignoreCase = true) -> own
+            // The phone's own name as it came from the shop ("Galaxy A54 5G"): only the maker is missing.
+            brand.isNotEmpty() && (number.isNotEmpty() && own.contains(number, ignoreCase = true) ||
+                LINES[brand.lowercase()].orEmpty().any { own.lowercase().startsWith(it) }) -> "$brand $own"
+            else -> "$own ($plain)"
+        }
+        return name.take(MOST)
+    }
+
+    /** This phone's name. The name in the phone's settings is read where Android lets an app read it. */
+    fun ofThisPhone(context: android.content.Context): String {
+        val own = try {
+            android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+        } catch (e: Exception) {
+            null
+        }
+        return of(android.os.Build.MANUFACTURER, android.os.Build.MODEL, own)
+    }
+}

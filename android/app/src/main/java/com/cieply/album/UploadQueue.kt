@@ -55,7 +55,28 @@ data class QueueItem(
      * is taken to be the file's own, and it is set aside so that the files behind it can go.
      */
     val stumbles: Int = 0,
+    /**
+     * Something the member should know about this file that outlasts one try: that its trip no longer exists so it
+     * was added by its date, or that Android keeps cutting a big video off. Written to be shown as it is.
+     */
+    val note: String? = null,
+    /** How many times Android stopped the sender part way through this file. Not the file's fault, so never a failure. */
+    val cutoffs: Int = 0,
+    /** Once the album has it: how its reading went ("READY", or still "PENDING"/"PROCESSING"), as the album last said. */
+    val albumStatus: String? = null,
+    /** Once the album has read it: the trip it is on (title and address), or null for none yet. */
+    val placedIn: String? = null,
+    val placedSlug: String? = null,
+    val placedTripId: String? = null,
+    /**
+     * Set when the album found this was a picture it already had, in another file, and added this file's details to
+     * that one instead of keeping a second copy: what it added, as shown. Still in the album, so still sent.
+     */
+    val merged: String? = null,
 )
+
+/** Whether the album has finished reading this one, so its line can say where it went. */
+val QueueItem.settled: Boolean get() = albumStatus == "READY"
 
 /** What is kept on disk: the queue, and which of this phone's files the album is known to have. */
 data class QueueFile(val items: List<QueueItem>, val sent: Set<String>)
@@ -86,7 +107,14 @@ object QueueJson {
                     .put("collectionTitle", item.collectionTitle ?: JSONObject.NULL)
                     .put("takenMs", item.takenMs ?: JSONObject.NULL)
                     .put("auto", item.auto)
-                    .put("stumbles", item.stumbles),
+                    .put("stumbles", item.stumbles)
+                    .put("note", item.note ?: JSONObject.NULL)
+                    .put("cutoffs", item.cutoffs)
+                    .put("albumStatus", item.albumStatus ?: JSONObject.NULL)
+                    .put("placedIn", item.placedIn ?: JSONObject.NULL)
+                    .put("placedSlug", item.placedSlug ?: JSONObject.NULL)
+                    .put("placedTripId", item.placedTripId ?: JSONObject.NULL)
+                    .put("merged", item.merged ?: JSONObject.NULL),
             )
         }
         return JSONObject().put("items", items).put("sent", JSONArray(file.sent.sorted())).toString()
@@ -128,6 +156,13 @@ object QueueJson {
                     takenMs = if (o.isNull("takenMs")) null else o.getLong("takenMs"),
                     auto = o.optBoolean("auto", false),
                     stumbles = o.optInt("stumbles", 0),
+                    note = if (o.isNull("note")) null else o.getString("note"),
+                    cutoffs = o.optInt("cutoffs", 0),
+                    albumStatus = if (o.isNull("albumStatus")) null else o.getString("albumStatus"),
+                    placedIn = if (o.isNull("placedIn")) null else o.getString("placedIn"),
+                    placedSlug = if (o.isNull("placedSlug")) null else o.getString("placedSlug"),
+                    placedTripId = if (o.isNull("placedTripId")) null else o.getString("placedTripId"),
+                    merged = if (o.isNull("merged")) null else o.getString("merged"),
                 ),
             )
         }
@@ -195,9 +230,15 @@ class UploadQueue private constructor(private val file: File) {
     }
 
     /** Records how one file ended. A file the album has is remembered, so the library can tick it. */
-    fun finish(id: String, state: ItemState, message: String? = null, photoId: String? = null) = synchronized(lock) {
+    fun finish(id: String, state: ItemState, message: String? = null, photoId: String? = null, albumStatus: String? = null) = synchronized(lock) {
         val item = current.items.firstOrNull { it.id == id } ?: return@synchronized
-        val done = item.copy(state = state, message = message, photoId = photoId ?: item.photoId)
+        // Sent again, it is read again: what the album said about it before no longer stands. Once the album has it,
+        // the note that Android kept stopping it is over with too.
+        val inAlbumNow = state == ItemState.SENT || state == ItemState.ALREADY
+        // (Also its earlier wording, which a queue saved by an older version of the app may still hold.)
+        val cutOffNote = item.note == UploadRules.CUT_OFF_NOTE || item.note?.startsWith("This is a big file, and Android keeps stopping it") == true
+        val note = if (inAlbumNow && cutOffNote) null else item.note
+        val done = item.copy(state = state, message = message, photoId = photoId ?: item.photoId, albumStatus = albumStatus, placedIn = null, placedSlug = null, placedTripId = null, note = note)
         val inAlbum = state == ItemState.SENT || state == ItemState.ALREADY || state == ItemState.LINKED
         save(QueueFile(current.items.map { if (it.id == id) done else it }, if (inAlbum) current.sent + item.key else current.sent))
     }
@@ -221,9 +262,95 @@ class UploadQueue private constructor(private val file: File) {
     fun stumbled(id: String): Int = synchronized(lock) {
         val item = current.items.firstOrNull { it.id == id } ?: return@synchronized 0
         val again = item.copy(state = ItemState.WAITING, stumbles = item.stumbles + 1)
-        save(current.copy(items = current.items.map { if (it.id == id) again else it }))
+        // To the back, so the files behind it go first rather than waiting on its luck.
+        save(current.copy(items = current.items.filter { it.id != id } + again))
         again.stumbles
     }
+
+    /**
+     * Notes that Android stopped the sender part way through this file (its time was up, or the phone needed the
+     * room), and puts it at the back of the queue to wait: the files behind it go next instead of waiting on it.
+     * After a few times a note says what helps. Returns how many times it has happened.
+     */
+    fun cutOff(id: String): Int = synchronized(lock) {
+        val item = current.items.firstOrNull { it.id == id } ?: return@synchronized 0
+        val times = item.cutoffs + 1
+        val note = if (times >= UploadRules.CUTOFFS_BEFORE_NOTE) UploadRules.CUT_OFF_NOTE else item.note
+        val again = item.copy(state = ItemState.WAITING, cutoffs = times, note = note)
+        save(current.copy(items = current.items.filter { it.id != id } + again))
+        times
+    }
+
+    /**
+     * The trip, activity or collection chosen for this file is no longer in the album (`code` says which, as the
+     * album named it). It waits to be sent again without it, so the album files it by its date, and its line says so.
+     */
+    fun refile(id: String, code: String?): Boolean = synchronized(lock) {
+        val item = current.items.firstOrNull { it.id == id } ?: return@synchronized false
+        val again = UploadRules.withoutMissing(item, code) ?: return@synchronized false
+        save(current.copy(items = current.items.map { if (it.id == id) again.copy(state = ItemState.WAITING) else it }))
+        true
+    }
+
+    /**
+     * What the album says now about files it took (`/api/photos/status`): read, where it put it, could not read it,
+     * or taken out of the album since. One it could not read is "not added", and one taken out is forgotten, so in
+     * both cases the phone's tick goes and it can be chosen again. Ids it did not answer for were deleted for good.
+     */
+    fun noteAlbum(answers: Map<String, AlbumState>, asked: Set<String>) = synchronized(lock) {
+        var sent = current.sent
+        val items = ArrayList<QueueItem>()
+        var changed = false
+        for (item in current.items) {
+            val photoId = item.photoId
+            if (photoId == null || photoId !in asked || !(item.state == ItemState.SENT || item.state == ItemState.ALREADY)) {
+                items.add(item)
+                continue
+            }
+            val said = answers[photoId]
+            when {
+                said == null || said.trashed -> {
+                    sent = sent - item.key
+                    changed = true
+                }
+                said.status == "FAILED" -> {
+                    sent = sent - item.key
+                    items.add(item.copy(state = ItemState.FAILED, albumStatus = "FAILED", message = UploadRules.unreadable(said.error)))
+                    changed = true
+                }
+                else -> {
+                    // Folded into the same picture the album already had: in the album all the same (its key stays sent),
+                    // now under that photo's id, and its line says so in its own words.
+                    val next = item.copy(
+                        albumStatus = said.status, placedIn = said.tripTitle, placedSlug = said.tripSlug, placedTripId = said.tripId,
+                        photoId = said.mergedInto ?: item.photoId,
+                        merged = said.mergedDetails?.let { UploadRules.mergedLine(it) } ?: item.merged,
+                    )
+                    if (next != item) changed = true
+                    items.add(next)
+                }
+            }
+        }
+        if (changed) save(QueueFile(items, sent))
+    }
+
+    /** Lets the phone choose this file again: the member says the album no longer has it. */
+    fun forgetSent(key: String) = synchronized(lock) {
+        if (key in current.sent) save(current.copy(sent = current.sent - key))
+    }
+
+    /** Drops these lines, if they are not being sent at this moment. Returns how many went. */
+    fun drop(ids: Set<String>): Int = synchronized(lock) {
+        val going = current.items.filter { it.id in ids && it.state != ItemState.SENDING }.map { it.id }.toSet()
+        if (going.isNotEmpty()) save(current.copy(items = current.items.filter { it.id !in going }))
+        going.size
+    }
+
+    /** Stops everything still waiting: those lines go, and nothing of them reaches the album. Returns how many. */
+    fun dropWaiting(): Int = synchronized(lock) { drop(current.items.filter { it.state == ItemState.WAITING }.map { it.id }.toSet()) }
+
+    /** Drops the lines that ended without being added. Returns how many. */
+    fun dropFailed(): Int = synchronized(lock) { drop(current.items.filter { it.state == ItemState.FAILED }.map { it.id }.toSet()) }
 
     /** Puts back whatever was being sent when the sender stopped. */
     fun releaseSending() = synchronized(lock) {
@@ -236,7 +363,7 @@ class UploadQueue private constructor(private val file: File) {
     fun retryFailed(): Int = synchronized(lock) {
         val failed = current.items.count { it.state == ItemState.FAILED }
         if (failed > 0) {
-            save(current.copy(items = current.items.map { if (it.state == ItemState.FAILED) it.copy(state = ItemState.WAITING, message = null, stumbles = 0) else it }))
+            save(current.copy(items = current.items.map { if (it.state == ItemState.FAILED) it.copy(state = ItemState.WAITING, message = null, stumbles = 0, cutoffs = 0, albumStatus = null) else it }))
         }
         failed
     }

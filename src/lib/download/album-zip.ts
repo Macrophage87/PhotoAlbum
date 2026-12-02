@@ -127,7 +127,13 @@ export const MISSING_NOTE = "Not included.txt";
  * on disk. A file the store cannot give is left out and named in a note at the end. Stops reading as soon as
  * whoever is downloading goes away.
  */
-export function streamZip(entries: ZipEntryPlan[], store: StorageProvider): Readable {
+/**
+ * A file made for a zip rather than read from storage (a member's data file, their routes). `data` may be a function
+ * that makes it, called only when its turn comes, so only one such file is held in memory at a time.
+ */
+export type ZipExtra = { name: string; data: Buffer | (() => Promise<Buffer>) };
+
+export function streamZip(entries: ZipEntryPlan[], store: StorageProvider, /** Files made for this zip, written after the stored ones. */ extras: ZipExtra[] = []): Readable {
   const zip = new yazl.ZipFile();
   const out = new PassThrough();
   let gone = false;
@@ -170,6 +176,25 @@ export function streamZip(entries: ZipEntryPlan[], store: StorageProvider): Read
       }
       current = null;
     }
+    for (const extra of extras) {
+      if (gone) return;
+      if (Buffer.isBuffer(extra.data)) {
+        zip.addBuffer(extra.data, extra.name, { compress: false, mtime: new Date() });
+        continue;
+      }
+      // Made now, and written before the next is made.
+      const made = Readable.from([await extra.data()]);
+      if (gone) return;
+      current = made;
+      zip.addReadStream(made, extra.name, { compress: false, mtime: new Date() });
+      try {
+        await finished(made);
+      } catch (err) {
+        if (!gone) out.destroy(err as Error);
+        return;
+      }
+      current = null;
+    }
     if (missing.length) {
       const note = `These could not be read from the album's storage when this zip was made, so they are not in it:\r\n\r\n${missing.join("\r\n")}\r\n`;
       zip.addBuffer(Buffer.from(note, "utf8"), MISSING_NOTE, { compress: false, mtime: new Date() });
@@ -193,11 +218,11 @@ export function signInToDownload(request: Request, backTo: string): Response {
 }
 
 /** A download response for `title`.zip, streamed as it is made. */
-export function zipResponse(title: string, entries: ZipEntryPlan[], store: StorageProvider): Response {
+export function zipResponse(title: string, entries: ZipEntryPlan[], store: StorageProvider, extras: ZipExtra[] = []): Response {
   const name = `${safeFileName(title, "album")}.zip`;
   // The plain name for old browsers, with anything outside ASCII made safe, and the real one beside it.
   const ascii = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  return new Response(Readable.toWeb(streamZip(entries, store)) as ReadableStream, {
+  return new Response(Readable.toWeb(streamZip(entries, store, extras)) as ReadableStream, {
     headers: {
       "Content-Type": "application/zip",
       "Content-Disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,

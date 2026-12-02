@@ -1,6 +1,8 @@
 import sharp from "sharp";
 import { applyEdits, editedSize, hasEdits, type PhotoEdits } from "./edits";
 import { isPanoramaShape, type GPano } from "./panorama";
+import { VISITOR_MAX_HELD_PIXELS, WEBP_MAX_PIXELS } from "./visitor-copy";
+import { withHeavyLock } from "@/lib/jobs/heavy-lock";
 
 export const RENDITION_SIZES = { thumb: 400, medium: 1600 } as const;
 /**
@@ -17,6 +19,51 @@ export const EDITOR_SIZE = 1200;
 export const PANORAMA_SIZE = 4096;
 /** The longest side a WebP may have. A stitched panorama is often longer, and the edited copy is held to this. */
 export const WEBP_MAX_SIDE = 16383;
+/**
+ * The most pixels a picture may have at all: a stitched panorama of 60000 x 4800 is about 290 million. Past this a
+ * small, highly compressed file (an interlaced PNG, say) would be gigabytes once decoded.
+ */
+export const MAX_INPUT_PIXELS = 300_000_000;
+/**
+ * Pictures past this many pixels are rendered under the heavy-work lock, one at a time and never beside a transcode
+ * or the sidecar's work, so two of them never sit in memory together on a small server.
+ */
+export const LARGE_PICTURE_PIXELS = 100_000_000;
+
+/** How many pixels a picture has, read from its header only; null when sharp cannot tell. */
+export async function pixelsOf(input: string | Buffer): Promise<number | null> {
+  const meta = await sharp(input, { failOn: "none", limitInputPixels: false }).metadata().catch(() => null);
+  return meta?.width && meta.height ? meta.width * meta.height : null;
+}
+
+/** How a large picture waits its turn for the heavy-work lock, for `makeRenditionsSafely`. */
+export type RenderTurn = {
+  /** The job's: a run pg-boss has timed out, or a stopping worker, stops waiting rather than rendering late. */
+  signal?: AbortSignal;
+  /** Called before it starts to wait, which may be for as long as a video takes to transcode. */
+  beforeWait?: () => Promise<void>;
+  /** Called once it has the lock, before anything is decoded. */
+  onTurn?: () => Promise<void>;
+};
+
+/** `makeRenditions`, under the heavy-work lock when the picture is a large one. */
+export async function makeRenditionsSafely(
+  input: string | Buffer,
+  storageKeyPrefix: string,
+  put: (key: string, buf: Buffer) => Promise<void>,
+  edits: PhotoEdits | null = null,
+  gpano: GPano = null,
+  turn: RenderTurn = {},
+): ReturnType<typeof makeRenditions> {
+  const pixels = await pixelsOf(input);
+  if (pixels === null || pixels <= LARGE_PICTURE_PIXELS) return makeRenditions(input, storageKeyPrefix, put, edits, gpano);
+  await turn.beforeWait?.();
+  return withHeavyLock(async () => {
+    await turn.onTurn?.();
+    return makeRenditions(input, storageKeyPrefix, put, edits, gpano);
+  }, turn.signal);
+}
+
 export type RenditionKey = keyof typeof RENDITION_SIZES;
 export type Rendition = { key: string; w: number; h: number };
 /**
@@ -39,7 +86,7 @@ export async function makeRenditions(
   /** What the file's own XMP claimed, where it claimed anything: a 2:1 equirectangular photo is a panorama by tag, not by shape. */
   gpano: GPano = null,
 ): Promise<{ width: number; height: number; renditions: Renditions; panorama: boolean }> {
-  const base = sharp(input, { failOn: "none", limitInputPixels: 300_000_000 }).rotate();
+  const base = sharp(input, { failOn: "none", limitInputPixels: MAX_INPUT_PIXELS }).rotate();
   const meta = await base.metadata();
   // After rotate(), width/height swap for 90° orientations.
   const rotated = meta.orientation && meta.orientation >= 5;
@@ -62,11 +109,16 @@ export async function makeRenditions(
     // Edited items get a full-size copy as well, so "open the full-size photo" shows the picture as it is now; the
     // untouched original stays where it is and is always one click away. As full as WebP allows: past its limit the
     // whole item would fail for the sake of one copy.
-    const full = await edited()
-      .resize({ width: WEBP_MAX_SIDE, height: WEBP_MAX_SIDE, fit: "inside", withoutEnlargement: true })
-      .webp({ quality: 90 })
-      .toBuffer({ resolveWithObject: true });
-    const fullKey = `${storageKeyPrefix}/edited.webp`;
+    // Held to what the visitor copy allows (see ./visitor-copy): the edits hold the whole picture in memory, so past
+    // VISITOR_MAX_HELD_PIXELS it is made smaller to fit, and past WEBP_MAX_PIXELS it is a JPEG, written a strip at a
+    // time, rather than a WebP encoded whole.
+    const scale = Math.min(1, Math.sqrt(VISITOR_MAX_HELD_PIXELS / Math.max(1, width * height)));
+    const big = width * height * scale * scale > WEBP_MAX_PIXELS;
+    const long = Math.max(1, Math.floor(Math.max(width, height) * scale));
+    const side = big ? long : Math.min(WEBP_MAX_SIDE, long);
+    const resized = edited().resize({ width: side, height: side, fit: "inside", withoutEnlargement: true });
+    const full = await (big ? resized.jpeg({ quality: 90 }) : resized.webp({ quality: 90 })).toBuffer({ resolveWithObject: true });
+    const fullKey = `${storageKeyPrefix}/edited.${big ? "jpg" : "webp"}`;
     await put(fullKey, full.data);
     out.full = { key: fullKey, w: full.info.width, h: full.info.height };
     // …and a medium copy with none of them on it, for the editor to start from.

@@ -37,3 +37,17 @@ export function fullSizeUrl(photo: { id: string; imageVersion: number; edits: un
   if (member) return photoUrl(photo, photo.edits ? "edited" : "original");
   return photo.renditions ? `${photoUrl(photo, "edited")}&view=share` : null;
 }
+
+/**
+ * A member's "Download": the picture as it is now, as a JPEG to save or print (see `lib/photos/full-size`). Null for
+ * anybody else and until the item has been processed.
+ */
+export function downloadUrl(photo: { id: string; imageVersion: number; edits: unknown; renditions: unknown }, member: boolean): string | null {
+  if (!member || !photo.renditions) return null;
+  return `${photoUrl(photo, photo.edits ? "edited" : "original")}&download=1`;
+}
+
+/** A member's "Download original": the file exactly as it was sent, whatever its format. */
+export function originalFileUrl(photo: { id: string; imageVersion: number }): string {
+  return `${photoUrl(photo, "original")}&file=1&download=1`;
+}

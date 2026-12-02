@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireUserOrThrow } from "@/lib/auth/viewer";
 import { appScheme, createPhoneLink, isChallenge } from "@/lib/auth/phone-link";
-import { signOutPhone } from "@/lib/auth/phones";
+import { currentSessionId } from "@/lib/auth/session";
 import { rejudgeFromAction } from "@/lib/annotation/rejudge-notice";
 import { setWeeklyDigest } from "@/lib/digest/digest";
 
@@ -44,16 +44,10 @@ export async function connectPhone(fd: FormData): Promise<void> {
   const challenge = fd.get("challenge");
   if (!isChallenge(challenge)) throw new Error("Open this page from the app");
   const app = appScheme(fd.get("app"));
-  const code = await createPhoneLink(db, user.id, challenge, typeof fd.get("name") === "string" ? (fd.get("name") as string) : null);
+  // The browser saying yes is the phone's own (the app opens it there), and the phone's token remembers it, so a
+  // lost phone can be signed out together with its browser.
+  const code = await createPhoneLink(db, user.id, challenge, typeof fd.get("name") === "string" ? (fd.get("name") as string) : null, new Date(), await currentSessionId());
   redirect(`/account/phone?app=${app}&code=${code}`);
-}
-
-/** Sign one phone out. Only ever the member's own: the id names nothing unless it is theirs. */
-export async function disconnectPhone(fd: FormData): Promise<void> {
-  const user = await requireUserOrThrow();
-  const id = fd.get("id");
-  if (typeof id === "string") await signOutPhone(db, user.id, id);
-  revalidatePath("/account");
 }
 
 /** The weekly "what's new" email: only ever the member's own. */

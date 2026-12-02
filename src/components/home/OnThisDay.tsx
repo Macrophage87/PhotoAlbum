@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Lightbox, useLightbox, type LightboxPhoto } from "@/components/photos/Lightbox";
 
 type Found = {
   id: string;
@@ -10,6 +11,9 @@ type Found = {
   caption: string | null;
   trip: { slug: string; title: string | null } | null;
   thumb: string;
+  medium?: string;
+  width?: number | null;
+  height?: number | null;
 };
 
 /** The viewer's own calendar day, as the browser's clock has it: the server cannot know it. */
@@ -47,7 +51,10 @@ export function OnThisDay() {
       live = false;
     };
   }, []);
+  const lb = useLightbox();
   if (!found) return null;
+  // The whole row, in the order shown, so Previous and Next walk through every year's photographs.
+  const shown: LightboxPhoto[] = found.photos.map((p) => ({ id: p.id, mediumUrl: p.medium ?? p.thumb, width: p.width ?? null, height: p.height ?? null, caption: p.caption, title: p.title, alt: p.title ?? p.caption ?? `A photo from ${p.year}` }));
 
   const years = [...new Set(found.photos.map((p) => p.year))];
   return (
@@ -57,6 +64,7 @@ export function OnThisDay() {
       <div className="mt-5 space-y-6">
         {years.map((year) => {
           const photos = found.photos.filter((p) => p.year === year);
+          const yearsAhead = found.photos.findIndex((p) => p.year === year);
           const trips = [...new Map(photos.filter((p) => p.trip).map((p) => [p.trip!.slug, p.trip!])).values()];
           return (
             <div key={year}>
@@ -70,9 +78,18 @@ export function OnThisDay() {
                 ))}
               </h3>
               <ul className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {photos.map((p) => (
+                {photos.map((p, i) => (
                   <li key={p.id}>
-                    <Link href={`/photos/${p.id}`} className="block overflow-hidden rounded-theme bg-surface-alt focus:outline-none focus:ring-2 focus:ring-ring">
+                    {/* Opens the full-screen viewer, like every other grid; the address is for a new tab or no script. */}
+                    <Link
+                      href={`/photos/${p.id}`}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                        e.preventDefault();
+                        lb.open(yearsAhead + i);
+                      }}
+                      className="block overflow-hidden rounded-theme bg-surface-alt focus:outline-none focus:ring-2 focus:ring-ring"
+                    >
                       {/* eslint-disable-next-line @next/next/no-img-element -- the album's own thumbnails, already sized */}
                       <img src={p.thumb} alt={p.title ?? p.caption ?? `A photo from ${year}`} loading="lazy" className="aspect-square w-full object-cover transition-transform hover:scale-105" />
                     </Link>
@@ -84,6 +101,7 @@ export function OnThisDay() {
           );
         })}
       </div>
+      {lb.index !== null && <Lightbox photos={shown} index={lb.index} onClose={lb.close} onNavigate={lb.open} />}
     </section>
   );
 }

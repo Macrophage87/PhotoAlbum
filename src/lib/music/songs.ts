@@ -1,11 +1,11 @@
-import { CAST_LINK_MS, castKey, readCastLink, signCastLink } from "@/lib/cast/link";
+import { CAST_LINK_MS, castKey, castKeys, readCastLink, signCastLink } from "@/lib/cast/link";
 
 /**
  * Music for a slideshow on a television.
  *
  * A member adds a song to the album as a file of their own. The phone app is given the list, and tells the
  * television which to play while the photographs go by. Like a slide, a song reaches the television by an address
- * the album signed for a few hours (see `lib/cast/link`), because a television cannot sign in.
+ * the album signed for an hour or so (see `lib/cast/link`), because a television cannot sign in.
  */
 
 /** The kinds of file a Chromecast plays, and the ending each is kept under. */
@@ -49,10 +49,10 @@ export function songTitle(fileName: string): string {
 const signedName = (songId: string) => `music:${songId}`;
 
 /** The address a television fetches a song from. */
-export async function songCastUrl(songId: string, now = Date.now()): Promise<string> {
-  return `/api/music/${songId}?cast=${signCastLink(await castKey(), signedName(songId), now + CAST_LINK_MS)}`;
+export async function songCastUrl(songId: string, now = Date.now(), life = CAST_LINK_MS): Promise<string> {
+  return `/api/music/${songId}?cast=${signCastLink(await castKey(), signedName(songId), now + life)}`;
 }
 
 export async function songLinkGood(songId: string, token: unknown, now = Date.now()): Promise<boolean> {
-  return readCastLink(await castKey(), signedName(songId), token, now);
+  return (await castKeys()).some((key) => readCastLink(key, signedName(songId), token, now));
 }

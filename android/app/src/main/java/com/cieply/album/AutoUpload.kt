@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -26,6 +27,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
+import androidx.core.content.PackageManagerCompat
+import androidx.core.content.UnusedAppRestrictionsConstants
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -57,6 +61,8 @@ object AutoUpload {
     private const val HOURLY = "auto-upload-hourly"
     private const val SETTLE = "auto-upload-settle"
     private const val MOBILE_DATA = "mobileData"
+    /** Set once the member has been told that Android took the access away, so it is said once and not every hour. */
+    private const val WARNED = "warned"
     private val lock = Any()
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -90,7 +96,8 @@ object AutoUpload {
 
     /** Also on signing out: the next member to sign in on this phone decides for themselves. */
     fun turnOff(context: Context) {
-        prefs(context).edit().putBoolean(ON, false).remove(STATE).apply()
+        prefs(context).edit().putBoolean(ON, false).remove(STATE).remove(WARNED).apply()
+        Notifier.autoWorking(context)
         val work = WorkManager.getInstance(context)
         work.cancelUniqueWork(WATCH)
         work.cancelUniqueWork(HOURLY)
@@ -131,8 +138,19 @@ object AutoUpload {
     fun look(context: Context): Int = synchronized(lock) {
         if (!isOn(context)) return 0
         if (TokenStore(context.applicationContext).read() == null) return 0
-        if (Media.libraryAccess(context) != LibraryAccess.ALL || !Media.mediaLocationGranted(context)) return 0
         val prefs = prefs(context)
+        if (!allowed(context)) {
+            // The member believes their photos are going: they are told, once, that they are not, and how to fix it.
+            if (!prefs.getBoolean(WARNED, false)) {
+                prefs.edit().putBoolean(WARNED, true).apply()
+                Notifier.autoStopped(context)
+            }
+            return 0
+        }
+        if (prefs.getBoolean(WARNED, false)) {
+            prefs.edit().remove(WARNED).apply()
+            Notifier.autoWorking(context)
+        }
         val state = AutoPick.read(prefs.getString(STATE, null)) ?: AutoPick.start(System.currentTimeMillis() / 1000)
         val nowSeconds = System.currentTimeMillis() / 1000
         val all = newInLibrary(context, state.lookFrom)
@@ -161,6 +179,23 @@ object AutoUpload {
         prefs.edit().putString(STATE, AutoPick.write(next)).apply()
         if (added > 0) UploadWorker.kick(context)
         added
+    }
+
+    /** Whether Android lets the app do what this needs: see every photo and video, and the places inside them. */
+    fun allowed(context: Context): Boolean = Media.libraryAccess(context) == LibraryAccess.ALL && Media.mediaLocationGranted(context)
+
+    /** Switched on, but stopped: Android has taken the access away since (or the member allowed only some photos). */
+    fun stopped(context: Context): Boolean = isOn(context) && !allowed(context)
+
+    /**
+     * Whether Android may take the app's permissions away if it is not opened for a few months ("Pause app activity
+     * if unused"): the member this is for may never open it. Blocking; false when the phone cannot say.
+     */
+    fun mayBePaused(context: Context): Boolean = try {
+        val status = PackageManagerCompat.getUnusedAppRestrictionsStatus(context).get()
+        status == UnusedAppRestrictionsConstants.API_30 || status == UnusedAppRestrictionsConstants.API_31 || status == UnusedAppRestrictionsConstants.API_30_BACKPORT
+    } catch (e: Exception) {
+        false
     }
 
     /** What the camera's folders gained from `fromSeconds` on, left out what is thrown away, hidden or still being saved. */
@@ -270,18 +305,57 @@ internal fun AutoUploadSwitch() {
             // A phone without that settings page: the words on the screen still say what to do.
         }
     }
-    val flip = { to: Boolean ->
-        if (!to) {
-            AutoUpload.turnOff(context)
-            on = false
-            refused = false
-        } else if (allowed) {
+    // Switching on is asked about first, in words: from then on every photo taken goes to the whole family.
+    var confirming by remember { mutableStateOf(false) }
+    var confirmingData by remember { mutableStateOf(false) }
+    val switchOn = {
+        if (allowed) {
             AutoUpload.turnOn(context)
             on = true
         } else {
             wanted = true
             permissions.launch(Media.wantedPermissions())
         }
+    }
+    val flip = { to: Boolean ->
+        if (!to) {
+            AutoUpload.turnOff(context)
+            on = false
+            refused = false
+        } else {
+            confirming = true
+        }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Add every new photo by itself?") },
+            text = { Text("Every photo and video you take with this phone's camera from now on will be added to the family album, where the whole family can see it. You will not be asked each time. You can switch this off again here.") },
+            confirmButton = { Button(onClick = { confirming = false; switchOn() }) { Text("Switch on") } },
+            dismissButton = { OutlinedButton(onClick = { confirming = false }) { Text("Cancel") } },
+        )
+    }
+    if (confirmingData) {
+        AlertDialog(
+            onDismissRequest = { confirmingData = false },
+            title = { Text("Use mobile data for these?") },
+            text = { Text("When there is no Wi-Fi, new photos and videos will be sent over mobile data. Videos are large: this can use up a data plan quickly, and cost extra abroad.") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmingData = false
+                    AutoUpload.setMobileData(context, true)
+                    mobileData = true
+                }) { Text("Use mobile data") }
+            },
+            dismissButton = { OutlinedButton(onClick = { confirmingData = false }) { Text("Cancel") } },
+        )
+    }
+    // Whether Android may take the permissions away from an app left unopened; read again on coming back from there.
+    var back by remember { mutableIntStateOf(0) }
+    val pauseSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { back++ }
+    var mayBePaused by remember { mutableStateOf(false) }
+    LaunchedEffect(on, back) {
+        mayBePaused = on && withContext(Dispatchers.IO) { AutoUpload.mayBePaused(context) }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -302,7 +376,7 @@ internal fun AutoUploadSwitch() {
         }
         if (on) {
             Text(
-                "Only what is taken from now on. Screenshots, screen recordings, pictures from other apps and anything in the trash are left out. Big videos wait in the list for you to decide.",
+                "Only what this phone's camera takes from now on (what it saves in its Camera folder). Screenshots, screen recordings, pictures saved by other apps (WhatsApp, Facebook, downloads) and anything in the trash are left out. Big videos wait in the list for you to decide.",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (!allowed) {
@@ -326,8 +400,13 @@ internal fun AutoUploadSwitch() {
                     value = mobileData,
                     role = Role.Switch,
                     onValueChange = {
-                        AutoUpload.setMobileData(context, it)
-                        mobileData = it
+                        // Switching on is asked about first; switching off is not.
+                        if (it) {
+                            confirmingData = true
+                        } else {
+                            AutoUpload.setMobileData(context, false)
+                            mobileData = false
+                        }
                     },
                 ),
                 verticalAlignment = Alignment.CenterVertically,
@@ -345,6 +424,22 @@ internal fun AutoUploadSwitch() {
                 }
                 Switch(checked = mobileData, onCheckedChange = null)
             }
+            if (mayBePaused) {
+                Text(
+                    "If this app is not opened for a few months, Android may take its permissions away, and new photos then stop being added. To keep it working, tap below and switch off \"Pause app activity if unused\" (on some phones, \"Remove permissions if app is unused\").",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        try {
+                            pauseSettings.launch(IntentCompat.createManageUnusedAppRestrictionsIntent(context, context.packageName))
+                        } catch (e: Exception) {
+                            openSettings()
+                        }
+                    },
+                ) { Text("Keep the app's permissions") }
+            }
         } else if (refused) {
             Text(
                 "This was not switched on, because Android did not let the app see all your photos and videos and the places inside them. Without that, the app cannot tell when you take a new photo.",
@@ -360,5 +455,24 @@ internal fun AutoUploadSwitch() {
         } else if (!allowed) {
             Hint("Switching it on asks Android to let the app see all your photos and videos, and the places inside them.")
         }
+    }
+}
+
+/**
+ * On the front page while "Add new photos by themselves" is on, so nobody has it on without knowing: what it does, and
+ * the way to change it. When Android has taken the access away since, it says that instead, as a problem.
+ */
+@Composable
+internal fun AutoAddLine(onSettings: () -> Unit) {
+    val context = LocalContext.current
+    // Read on each visit to the page: it is switched in Settings, and Android's permissions change outside the app.
+    val on = remember { AutoUpload.isOn(context) }
+    val stopped = remember { AutoUpload.stopped(context) }
+    if (!on) return
+    if (stopped) {
+        Problem("New photos are no longer being added by themselves: Android has taken away the app's access to your photos.")
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onSettings) { Text("Allow it again") }
+    } else {
+        Line("New photos are added by themselves", "Everything this phone's camera takes goes to the family album. Tap to change this.", icon = AlbumIcons.Upload, onClick = onSettings)
     }
 }

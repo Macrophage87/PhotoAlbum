@@ -305,6 +305,18 @@ describe("the weekly email", () => {
     expect((await sendWeeklyDigests(next)).sent).toBe(1);
   });
 
+  it("tells next week of photos still being processed when this week's email went", async () => {
+    const coast = await trip("coast", maker, { createdAt: ago(30), visibility: "PUBLIC" });
+    await photo({ uploaderId: maker, tripId: coast.id });
+    // Uploaded an hour before the email, and still being processed when it is sent.
+    const late = await photo({ uploaderId: maker, tripId: coast.id, createdAt: new Date(NOW.getTime() - 60 * 60_000), status: "PENDING" });
+    expect((await sendWeeklyDigests(NOW)).sent).toBe(1);
+    expect(mail.sent[0]!.text).toContain("Coast: 1 new photo");
+    await db.photo.update({ where: { id: late.id }, data: { status: "READY" } });
+    expect((await sendWeeklyDigests(new Date(NOW.getTime() + DIGEST_WINDOW_MS))).sent).toBe(1);
+    expect(mail.sent[1]!.text).toContain("Coast: 1 new photo");
+  });
+
   it("sends the others theirs when one cannot be sent, then fails so that the run is tried again for whoever missed out", async () => {
     await db.user.update({ where: { id: maker }, data: { weeklyDigest: true } });
     await photo({ uploaderId: maker, tripId: (await trip("coast", reader)).id });

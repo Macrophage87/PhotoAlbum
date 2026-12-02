@@ -3,6 +3,8 @@ import { Readable } from "node:stream";
 import path from "node:path";
 import { readdir, stat } from "node:fs/promises";
 import { storage } from "@/lib/storage";
+import { enqueue } from "@/lib/jobs/boss";
+import { QUEUES } from "@/lib/jobs/queues";
 import { scanShareable, type ScanFormat } from "@/lib/media/mime";
 import { PLY_HEADER_MAX, PlyWithheld, plyFixedLength, plyHeader, plyTextBody, sanitizeScan } from "./sanitize";
 
@@ -19,6 +21,12 @@ const copyKey = (scan: ScanFile, version: number) => {
   const ext = scan.originalPath.split(".").pop() ?? "bin";
   return `${scan.storageKey}/model-public${version === 1 ? "" : `-v${version}`}.${ext}`;
 };
+
+/**
+ * The largest GLB, SPZ or list-bearing PLY cleaned for visitors. Those are read whole and copied again while they are
+ * taken apart, so this is about a third of what the worker may use on a 4 GB server.
+ */
+export const SCAN_CLEAN_MAX_BYTES = 256 * 1024 * 1024;
 
 /** Where a scan's visitor copy is kept: beside the original, so deleting the item's folder takes it too. */
 export function publicScanKey(scan: ScanFile): string {
@@ -63,6 +71,23 @@ export async function publicScanCopy(scan: ScanFile): Promise<string | null> {
 }
 
 const making = new Map<string, Promise<string | null>>();
+
+/**
+ * What a visitor's request for a scan's model is answered with, without ever making the copy in the request: the
+ * copy's key when it is there, "none" when there is none to give, or "queued" when the worker has been asked to make
+ * it (a scan from before the copies, or one whose making at processing failed).
+ */
+export async function readyPublicScanCopy(scan: ScanFile & { id: string }): Promise<string | "none" | "queued"> {
+  if (!scanShareable(scan.scanFormat)) return "none";
+  const store = storage();
+  const key = publicScanKey(scan);
+  if (await store.exists(key)) return key;
+  if (await store.exists(withheldScanKey(scan))) return "none";
+  await enqueue(QUEUES.visitorCopy, { photoId: scan.id, imageVersion: 0, scan: true }, { singletonKey: `scan:${scan.id}`, singletonSeconds: 3600 }).catch((err) =>
+    console.error(`[scans] could not queue a visitor copy of ${scan.id}:`, err),
+  );
+  return "queued";
+}
 
 async function make(scan: ScanFile, key: string): Promise<string | null> {
   const store = storage();
@@ -141,7 +166,14 @@ async function write(scan: ScanFile, tmp: string): Promise<string | null> {
     // Binary records with lists in them: their length is found by reading them, below.
   }
   // Read whole either way; with the tiered driver a scan moved to S3 is streamed from there rather than fetched back.
-  const original = await readAll((await store.getStream(scan.originalPath)).stream);
+  // Read whole, and copied again as it is taken apart: past SCAN_CLEAN_MAX_BYTES that would not fit beside everything
+  // else on a small server, so such a scan has no visitor copy.
+  const whole = await store.getStream(scan.originalPath);
+  if (whole.size > SCAN_CLEAN_MAX_BYTES) {
+    whole.stream.destroy();
+    return `larger than the ${SCAN_CLEAN_MAX_BYTES / 1024 / 1024} MB this server cleans`;
+  }
+  const original = await readAll(whole.stream);
   const cleaned = await sanitizeScan(scan.scanFormat as ScanFormat, original);
   if (!cleaned) return `not a ${scan.scanFormat} this can clean with confidence`;
   await store.putBuffer(tmp, cleaned);

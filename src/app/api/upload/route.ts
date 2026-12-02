@@ -16,6 +16,8 @@ import { EMPTY_FILE_MESSAGE, maxUploadBytes } from "@/lib/media/limits";
 import { uploadByteLimits } from "@/lib/media/upload-limits";
 import { processAgainIfStuck } from "@/lib/media/requeue";
 import { isResend } from "@/lib/media/resend";
+import { appTooOld } from "@/lib/app-api/app-version";
+import { refuseWhenFull } from "@/lib/storage/free-space";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +47,8 @@ async function headOf(key: string, n: number): Promise<Buffer> {
 export async function POST(request: Request) {
   const viewer = await getApiViewer(request);
   if (viewer.kind !== "user") return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const tooOld = appTooOld(request);
+  if (tooOld) return tooOld;
   // A zero-byte file may arrive with no body at all.
   if (!request.body) return Response.json({ error: EMPTY_FILE_MESSAGE }, { status: 422 });
 
@@ -68,21 +72,25 @@ export async function POST(request: Request) {
 
   if (tripId) {
     const trip = await db.trip.findUnique({ where: { id: tripId, deletingAt: null }, select: { id: true } });
-    if (!trip) return Response.json({ error: "Trip not found" }, { status: 404 });
+    // `code` says which: the app then sends it again without, and the album files it by its date (UploadWorker.kt).
+    if (!trip) return Response.json({ error: "Trip not found", code: "trip-missing" }, { status: 404 });
   }
   // Uploading into an activity says both where it belongs and which trip it is on, whatever its own date turns out
   // to be — a scan of a photograph from the walk belongs on the walk.
   const activityId = parsed.data.activityId;
   if (activityId) {
     const activity = await db.activity.findUnique({ where: { id: activityId, trip: { deletingAt: null } }, select: { id: true, tripId: true } });
-    if (!activity) return Response.json({ error: "Activity not found" }, { status: 404 });
+    if (!activity) return Response.json({ error: "Activity not found", code: "activity-missing" }, { status: 404 });
     tripId = activity.tripId;
   }
   const collectionId = parsed.data.collectionId;
   if (collectionId && !(await db.collection.findUnique({ where: { id: collectionId }, select: { id: true } }))) {
-    return Response.json({ error: "Collection not found" }, { status: 404 });
+    return Response.json({ error: "Collection not found", code: "collection-missing" }, { status: 404 });
   }
 
+  // A full disk takes the database down with it: nothing more is taken once the album's floor is reached.
+  const full = await refuseWhenFull(request);
+  if (full) return full;
   const isVideo = VIDEO.has(mime);
   const kind = kindForMime(mime);
   const photo = await db.photo.create({

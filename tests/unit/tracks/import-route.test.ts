@@ -6,7 +6,7 @@ import { resetTestDb } from "../helpers/reset";
 
 const who = vi.hoisted(() => ({ id: "", role: "MEMBER" as "MEMBER" | "ADMIN" }));
 const boss = vi.hoisted(() => ({ sent: [] as unknown[], jobs: new Map<string, { state: string; data: unknown; output: unknown }>(), fail: false }));
-vi.mock("@/lib/auth/viewer", () => ({ getViewer: async () => ({ kind: "user", user: { id: who.id, email: "x@example.com", name: null, role: who.role }, shareTokens: new Map() }) }));
+vi.mock("@/lib/auth/viewer", () => ({ getViewer: async () => ({ kind: "user", user: { id: who.id, email: "x@example.com", name: null, role: who.role }, shareTokens: new Map() }), cookieMayAct: () => true }));
 vi.mock("@/lib/jobs/boss", () => ({
   enqueue: async (_q: string, data: unknown) => {
     if (boss.fail) throw new Error("queue unavailable");
@@ -65,6 +65,19 @@ describe("importing tracks is arranging the trip", () => {
     who.role = "ADMIN";
     expect((await post(tripId)).status).toBe(200);
     expect(boss.sent).toHaveLength(2);
+  });
+
+  it("refuses a GPX far bigger than any route before storing any of it, and trims a file's long name", async () => {
+    who.id = maker;
+    const before = await stored();
+    const big = await POST(new Request("https://album.example/api/tracks/import", { method: "POST", body: GPX, headers: { "x-file-name": "ride.gpx", "x-trip-id": tripId, "x-source-hint": "auto", "content-length": String(300 * 1024 * 1024) } }));
+    expect(big.status).toBe(413);
+    expect((await big.json()).error).toMatch(/larger than 50 MB.*Export just the ride/);
+    expect(await stored()).toBe(before);
+    expect(boss.sent).toEqual([]);
+    const { trackName } = await import("@/lib/tracks/limits");
+    expect(trackName("x".repeat(5000))).toHaveLength(120);
+    expect(trackName("   ")).toBe("Route");
   });
 
   it("refuses an empty file with a reason, keeping and queuing nothing", async () => {

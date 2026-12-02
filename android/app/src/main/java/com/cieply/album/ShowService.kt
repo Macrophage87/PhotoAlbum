@@ -20,9 +20,10 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps a slideshow going on the television while the app is in the background, and is its remote control from
- * the notification shade and the lock screen: Previous, Play or Pause, Next, and Stop. It runs only while a television
- * is connected. The slideshow itself is `ShowPlayer`; this is what tells Android the app is still doing something
- * the member can see, so Android leaves it running.
+ * the notification shade and the lock screen: Play or Pause, Next, and Stop (Android shows three buttons on a
+ * notification, and Stop matters more than Previous). Tapping the notification opens the remote. It runs only while
+ * a television is connected. The slideshow itself is `ShowPlayer`; this is what tells Android the app is still doing
+ * something the member can see, so Android leaves it running.
  */
 class ShowService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -44,7 +45,6 @@ class ShowService : Service() {
         // Android requires the notification promptly once the service is started, whatever was asked of it.
         post()
         when (intent?.action) {
-            BACK -> ShowPlayer.step(-1)
             NEXT -> ShowPlayer.step(1)
             TOGGLE -> ShowPlayer.setPlaying(!(ShowPlayer.playing.value || ShowPlayer.elsewhere.value))
             STOP -> ShowPlayer.stopShow()
@@ -79,10 +79,11 @@ class ShowService : Service() {
         val slide = ShowPlayer.current.value
         val all = ShowPlayer.shown.value
         val playing = ShowPlayer.playing.value || ShowPlayer.elsewhere.value
+        // Opens the app on the remote, wherever it was.
         val open = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(OPEN_REMOTE, true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Builder(this, CHANNEL)
@@ -93,7 +94,6 @@ class ShowService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(0, "Previous", action(BACK, 1))
             .addAction(0, if (playing) "Pause" else "Play", action(TOGGLE, 2))
             .addAction(0, "Next", action(NEXT, 3))
             .addAction(0, "Stop", action(STOP, 4))
@@ -113,10 +113,23 @@ class ShowService : Service() {
     companion object {
         private const val CHANNEL = "slideshow"
         private const val ID = 2
-        private const val BACK = "com.cieply.album.show.BACK"
         private const val NEXT = "com.cieply.album.show.NEXT"
         private const val TOGGLE = "com.cieply.album.show.TOGGLE"
         private const val STOP = "com.cieply.album.show.STOP"
+        private const val OPEN_REMOTE = "com.cieply.album.show.OPEN_REMOTE"
+
+        /**
+         * Notes what a link into the app asked for; for the app to call with each one it is opened by. The
+         * notification's own tap opens the remote. Android hands the same link back when the app is reopened from the
+         * recent apps list, which is not a fresh tap.
+         */
+        fun opened(intent: Intent?) {
+            if (intent?.getBooleanExtra(OPEN_REMOTE, false) != true) return
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+            intent.removeExtra(OPEN_REMOTE)
+            if (ShowPlayer.connected != null) ShowPlayer.openRemote()
+        }
+
 
         fun start(context: Context) {
             try {

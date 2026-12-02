@@ -15,14 +15,17 @@ vi.mock("@/lib/jobs/boss", () => ({ enqueue: async () => null }));
 const meanwhile = vi.hoisted(() => ({ run: null as null | (() => Promise<unknown>) }));
 vi.mock("@/lib/images/renditions", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/images/renditions")>();
+  const slow = async (...args: Parameters<typeof real.makeRenditions>) => {
+    const run = meanwhile.run;
+    meanwhile.run = null;
+    if (run) await run();
+    return real.makeRenditions(...args);
+  };
+  // The job calls the second; in a test the pictures are small, so it is the same thing.
   return {
     ...real,
-    makeRenditions: async (...args: Parameters<typeof real.makeRenditions>) => {
-      const run = meanwhile.run;
-      meanwhile.run = null;
-      if (run) await run();
-      return real.makeRenditions(...args);
-    },
+    makeRenditions: slow,
+    makeRenditionsSafely: slow,
   };
 });
 

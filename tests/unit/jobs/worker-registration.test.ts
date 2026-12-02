@@ -4,16 +4,17 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({
   work: [] as { queue: string; options: Record<string, unknown>; handler: () => Promise<unknown> }[],
   schedules: [] as { queue: string; cron: string }[],
+  boss: {
+    work: async (queue: string, options: Record<string, unknown>, handler: () => Promise<unknown>) => { fake.work.push({ queue, options, handler }); },
+    schedule: async (queue: string, cron: string) => { fake.schedules.push({ queue, cron }); },
+  } as Record<string, unknown>,
 }));
 vi.mock("@/lib/jobs/boss", async (orig) => ({
   ...((await orig()) as object),
   // What the worker queues as it starts (the members-only sweep) goes nowhere: the real queue is never started here,
   // and its schema must not appear in the test database (see requeue.test.ts).
   enqueue: async () => null,
-  getBoss: async () => ({
-    work: async (queue: string, options: Record<string, unknown>, handler: () => Promise<unknown>) => { fake.work.push({ queue, options, handler }); },
-    schedule: async (queue: string, cron: string) => { fake.schedules.push({ queue, cron }); },
-  }),
+  getBoss: async () => fake.boss,
 }));
 
 const requeued = vi.hoisted(() => ({ runs: 0 }));
@@ -66,5 +67,30 @@ describe("the worker's registration", () => {
       expect(fake.work.find((w) => w.queue === q)?.options.heartbeatRefreshSeconds).toBe(HEAVY_HEARTBEAT_REFRESH_SECONDS);
     }
     expect(fake.schedules.find((s) => s.queue === QUEUES.finishRemovals)?.cron).toMatch(/\/15 \* \* \* \*$/);
+  });
+});
+
+describe("starting the worker when the first try fails", () => {
+  it("tries again, after taking off what the failed try registered", async () => {
+    const { startWorkerWithRetry, workerState } = await import("@/lib/jobs/worker");
+    const boss = await (await import("@/lib/jobs/boss")).getBoss();
+    const offWork = vi.fn(async () => undefined);
+    (boss as unknown as { offWork: typeof offWork }).offWork = offWork;
+    // The schedule call fails once, part-way through registration.
+    const original = (boss as unknown as { schedule: (...a: unknown[]) => Promise<void> }).schedule;
+    let failed = false;
+    (boss as unknown as { schedule: (...a: unknown[]) => Promise<void> }).schedule = async (...a: unknown[]) => {
+      if (!failed) {
+        failed = true;
+        throw new Error("connection terminated");
+      }
+      return original(...a);
+    };
+    const waits: number[] = [];
+    await startWorkerWithRetry({ wait: async (ms) => void waits.push(ms) });
+    expect(waits).toEqual([30_000]);
+    expect(offWork).toHaveBeenCalledWith(QUEUES.processPhoto);
+    expect(workerState.startedAt).toBeInstanceOf(Date);
+    expect(workerState.lastError).toBeNull();
   });
 });

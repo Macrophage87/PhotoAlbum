@@ -10,6 +10,7 @@ import type { ParsedTrack } from "./types";
 import { fallbackActivityType } from "./sport";
 import { reassignPhotosForActivity } from "@/lib/activities/reassign";
 import { overviewOf } from "@/lib/map/overview";
+import { trackName } from "./limits";
 
 export type PersistOptions = {
   tripId: string;
@@ -25,7 +26,9 @@ export type PersistOptions = {
 
 export type PersistedTrack = { trackId: string; activityId: string | null; name: string; pointCount: number; distanceM: number; type: ActivityType | null };
 
-export async function persistTrack(parsed: ParsedTrack, opts: PersistOptions): Promise<PersistedTrack | null> {
+export async function persistTrack(file: ParsedTrack, opts: PersistOptions): Promise<PersistedTrack | null> {
+  // A file's <name> becomes the activity's title, so it is held to what the edit forms allow.
+  const parsed = { ...file, name: trackName(file.name) };
   const points = cleanPoints(parsed.points);
   if (points.length < 2) return null;
 

@@ -59,6 +59,10 @@ data class AlbumColors(
     val heart: Color,
     /** The same heart on the black of a photo being looked at. */
     val heartOnBlack: Color,
+    /** On the same black: the lesser words (a photo's day and place), a warning, and "it is on the TV". */
+    val softOnBlack: Color = Color(0xFFD5DAE2),
+    val warnOnBlack: Color = Color(0xFFFFB4A0),
+    val goodOnBlack: Color = Color(0xFF8FD6A3),
 )
 
 val LocalAlbumColors = staticCompositionLocalOf {

@@ -7,7 +7,7 @@ import { mlConfigured } from "@/lib/ml/client";
 import { AppShell, Container } from "@/components/layout/AppShell";
 import { GraphViewDynamic } from "@/components/graph/GraphViewDynamic";
 
-export const metadata = { title: "Similarity graph", robots: { index: false, follow: false } };
+export const metadata = { title: "Look-alike photos", robots: { index: false, follow: false } };
 
 /** Members-only. Admins may view the whole library (capped); everyone may view a trip, collection or person they can see. */
 export default async function GraphPage({ searchParams }: PageProps<"/graph">) {
@@ -29,8 +29,8 @@ export default async function GraphPage({ searchParams }: PageProps<"/graph">) {
       <Container className="py-8 space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="font-display text-3xl font-semibold">Similarity graph</h1>
-            <p className="text-muted mt-1">Items that look alike sit close together. Drag to pan, scroll to zoom, click a photo to open it.</p>
+            <h1 className="font-display text-3xl font-semibold">Look-alike photos</h1>
+            <p className="text-muted mt-1">Photos that look alike sit close together. Drag to move around, scroll to zoom, and click a photo to open it.</p>
           </div>
           <form method="get" className="flex flex-wrap items-center gap-2 text-sm">
             <select name="scope" aria-label="Scope" defaultValue={current} className="h-9 rounded-theme border border-border bg-surface px-2" onChange={undefined}>
@@ -49,15 +49,15 @@ export default async function GraphPage({ searchParams }: PageProps<"/graph">) {
           </form>
         </div>
         {!mlConfigured() ? (
-          <p className="text-muted">Similar photos need the optional local ML service, which the person who runs this album has not set up (see the README&apos;s server size section).</p>
+          <p className="text-muted">Finding look-alike photos is not set up on this album. Whoever runs the album can set it up.</p>
         ) : !data ? (
-          <p className="text-muted">Nothing to show for this scope.</p>
+          <p className="text-muted">Nothing to show here. Choose another trip, collection or person above.</p>
         ) : data.nodes.length === 0 ? (
-          <p className="text-muted">No embedded items here yet. Embeddings are computed in the background after upload.</p>
+          <p className="text-muted">No photos here have been looked at yet. The album does this by itself a little while after photos are added; come back later.</p>
         ) : (
           <GraphViewDynamic data={data} minScore={MIN_SCORE} />
         )}
-        <p className="text-xs text-muted">Members only. Edges are shown only between items you can see. <Link href="/privacy" className="underline">Privacy</Link></p>
+        <p className="text-xs text-muted">Only family members can see this page, and only photos you can see are shown. <Link href="/privacy" className="underline">Privacy</Link></p>
       </Container>
     </AppShell>
   );

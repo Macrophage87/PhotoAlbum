@@ -11,6 +11,9 @@ type Known = { id: string; name: string };
 /** A new tag covers about this much of the picture: a head and shoulders, roughly, wherever the member pointed. */
 const BOX_W = 0.16;
 const BOX_H = 0.22;
+/** Somebody named on the picture without a place in it (see `tagPersonOnPhoto`). */
+const WHOLE_PICTURE: [number, number, number, number] = [0, 0, 1, 1];
+const isWholePicture = (b: [number, number, number, number]) => b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 1;
 
 /**
  * Tagging people on a photograph, the way a family does it: point at somebody and say who they are.
@@ -66,7 +69,7 @@ export function PhotoTagger({ photoId, src, alt, tags, people, canEdit }: { phot
               className="absolute rounded-sm border-2 border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,.45)]"
               style={{ left: `${t.box[0] * 100}%`, top: `${t.box[1] * 100}%`, width: `${t.box[2] * 100}%`, height: `${t.box[3] * 100}%` }}
             >
-              <span className="absolute left-0 top-full mt-0.5 whitespace-nowrap rounded bg-black/70 px-1.5 py-0.5 text-[11px] text-white">
+              <span className="absolute left-0 top-full mt-0.5 whitespace-nowrap rounded bg-black/70 px-1.5 py-0.5 text-xs text-white">
                 {t.name}
                 {canEdit && t.hand && (
                   <button
@@ -88,7 +91,7 @@ export function PhotoTagger({ photoId, src, alt, tags, people, canEdit }: { phot
               </span>
             </span>
           ))}
-        {placed && (
+        {placed && !isWholePicture(placed) && (
           <span
             className="absolute rounded-sm border-2 border-primary bg-primary/10"
             style={{ left: `${placed[0] * 100}%`, top: `${placed[1] * 100}%`, width: `${placed[2] * 100}%`, height: `${placed[3] * 100}%` }}
@@ -99,17 +102,26 @@ export function PhotoTagger({ photoId, src, alt, tags, people, canEdit }: { phot
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {!tagging ? (
-            <button type="button" className="text-primary hover:underline text-xs" onClick={() => setTagging(true)} data-testid="tag-someone">
-              Tag someone
-            </button>
+            <>
+              <Button size="sm" variant="secondary" onClick={() => setTagging(true)} data-testid="tag-someone">
+                Tag someone
+              </Button>
+              {/* For anybody who cannot point at the picture (a keyboard, a switch, an unsteady hand): the name alone,
+                  "they are on this one", which is what the album records when nobody points. */}
+              <Button size="sm" variant="ghost" onClick={() => { setTagging(true); setPlaced(WHOLE_PICTURE); }} data-testid="tag-without-pointing">
+                Name someone without pointing
+              </Button>
+            </>
           ) : !placed ? (
             <>
-              <span className="text-xs text-muted">Point at somebody in the picture.</span>
-              <button type="button" className="text-primary hover:underline text-xs" onClick={() => setTagging(false)}>Done</button>
+              <span className="text-sm text-muted">Point at somebody in the picture, or</span>
+              <Button size="sm" variant="ghost" onClick={() => setPlaced(WHOLE_PICTURE)}>Name them without pointing</Button>
+              <Button size="sm" variant="ghost" onClick={() => setTagging(false)}>Done</Button>
             </>
           ) : (
             <>
-              <Select value={choice} onChange={(e) => setChoice(e.target.value)} className="h-8 text-xs w-auto" aria-label="Who is this?">
+              {isWholePicture(placed) && <span className="text-sm text-muted">Who is in this photo?</span>}
+              <Select value={choice} onChange={(e) => setChoice(e.target.value)} className="h-10 text-sm w-auto" aria-label="Who is this?">
                 <option value="">Somebody new…</option>
                 {people.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
@@ -122,11 +134,11 @@ export function PhotoTagger({ photoId, src, alt, tags, people, canEdit }: { phot
                   placeholder="Their name"
                   aria-label="Their name"
                   maxLength={80}
-                  className="h-8 w-40 rounded-theme border border-border px-2 text-xs"
+                  className="h-10 w-44 rounded-theme border border-border px-2 text-sm"
                 />
               )}
               <Button size="sm" disabled={busy || (!choice && !fresh.trim())} onClick={save}>Tag</Button>
-              <button type="button" className="text-muted hover:underline text-xs" onClick={() => setPlaced(null)}>Cancel</button>
+              <Button size="sm" variant="ghost" onClick={() => { setPlaced(null); if (isWholePicture(placed)) setTagging(false); }}>Cancel</Button>
             </>
           )}
         </div>

@@ -6,6 +6,8 @@ import { GalleryFilters } from "@/components/photos/GalleryFilters";
 import { filterIsActive, filterQuery, parseGalleryFilter } from "@/lib/photos/filters";
 import { peopleInPhotos } from "@/lib/people/in-photos";
 
+export const metadata = { title: "Map" };
+
 export default async function CollectionMapPage({ params, searchParams }: PageProps<"/collections/[slug]/map">) {
   const { slug } = await params;
   const { collection, editable } = await loadViewableCollection(slug, `/collections/${slug}/map`);

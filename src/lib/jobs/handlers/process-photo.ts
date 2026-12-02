@@ -7,11 +7,12 @@ import { resolveFilenameTakenAt } from "@/lib/images/filename-date";
 import { timezoneForCoords } from "@/lib/geo/tz";
 import { sha256File } from "@/lib/media/hash";
 import { heicSource, heicToJpegBuffer, isHeic } from "@/lib/images/heic";
-import { makeRenditions } from "@/lib/images/renditions";
+import { makeRenditionsSafely, type RenderTurn } from "@/lib/images/renditions";
+import { isPermanentImageError, plainImageError } from "@/lib/images/limits";
 import { applyPhotoInstant } from "@/lib/photos/apply-date";
 import { readGPano } from "@/lib/images/panorama-read";
 import { editsOf } from "@/lib/images/edits";
-import { pickTripByDay, whoWasThere } from "@/lib/photos/assign";
+import { guessMayFileOn, pickTripByDay, whoWasThere } from "@/lib/photos/assign";
 import { pickTripByCoverage } from "@/lib/photos/trip-by-coverage";
 import { activityFor } from "@/lib/activities/reassign";
 import { dateByHand, dateMovedSince, lockedPhoto, offsetForKeptDate, placeByHand, tripChangedSinceQueued } from "@/lib/photos/member-owned";
@@ -23,16 +24,27 @@ import { enqueueFaceDetection } from "./detect-faces";
 import { enqueueAnimalDetection } from "./detect-animals";
 import { workerStopping } from "../shutdown";
 import { forgetFilesIfGone } from "@/lib/storage/sweep";
+import { pixelHashOf } from "@/lib/media/pixel-hash";
+import { mergeSamePicture } from "@/lib/media/same-photo";
 
 /**
  * Turn an uploaded original into a usable photo: EXIF, timezone-correct takenAt, GPS,
  * WebP renditions, then trip/activity assignment. Idempotent: re-running overwrites.
  */
 /** `signal` is pg-boss's: a run it has timed out writes nothing more, so the retry never races it. */
-export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): Promise<void> {
+export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal, opts: { finalAttempt?: boolean } = {}): Promise<void> {
   const photo = await db.photo.findUnique({ where: { id: job.photoId } });
   // Deleted for good before its job ran, or while an earlier run of it was writing renditions (its retry lands here).
   if (!photo) return void (await forgetFilesIfGone(job.photoId));
+  // Still PROCESSING on the last try: both runs before this one died without a word while working on it, which is what
+  // running the server out of memory looks like. A third would most likely take the website down with it again. A run
+  // that was only waiting its turn behind other heavy work, or that a restart stopped, puts the row back to PENDING
+  // (see `turn` and the catch below), so it is not counted.
+  if (opts.finalAttempt && photo.status === "PROCESSING") {
+    console.error(`[process-photo] ${photo.id} stopped the worker twice; not trying it again`);
+    await db.photo.update({ where: { id: photo.id }, data: { status: "FAILED", error: "This item stopped the server twice while it was being processed, so it was not tried again. Tell an admin." } });
+    return;
+  }
   // A clip is made by the transcoder; sharp cannot read a frame of it, so the photo path would only mark it failed.
   if (photo.kind === "VIDEO") {
     await enqueue(QUEUES.transcodeVideo, { photoId: photo.id, tripId: job.tripId ?? photo.tripId }, { singletonKey: `transcode:${photo.id}` });
@@ -41,7 +53,17 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
   // Moved to another trip, or taken off one, while the job waited: the row's trip stands.
   const tripHeld = tripChangedSinceQueued(job, photo);
   // The stamp marks the row as this run's: a retry of a timed-out run stamps it again.
-  const { updatedAt: claimedAt } = await db.photo.update({ where: { id: photo.id }, data: { status: "PROCESSING", error: null }, select: { updatedAt: true } });
+  let { updatedAt: claimedAt } = await db.photo.update({ where: { id: photo.id }, data: { status: "PROCESSING", error: null }, select: { updatedAt: true } });
+  // A large picture waits for the heavy-work lock, behind a video's transcode perhaps. Meanwhile the row says it is
+  // waiting rather than being worked on, and the job's signal ends the wait when pg-boss times the job out: a run
+  // stopped there leaves the row PENDING for the retry, rather than FAILED as too long or counted as a crash.
+  const turn: RenderTurn = {
+    signal,
+    beforeWait: async () => void (await db.photo.updateMany({ where: { id: photo.id, status: "PROCESSING", updatedAt: claimedAt }, data: { status: "PENDING" } })),
+    onTurn: async () => {
+      claimedAt = (await db.photo.update({ where: { id: photo.id }, data: { status: "PROCESSING" }, select: { updatedAt: true } })).updatedAt;
+    },
+  };
 
   try {
     const store = storage();
@@ -85,7 +107,7 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
       // current instructions on them, which is what makes an edit undoable by simply forgetting it.
       const from = isHeic(photo.mimeType, photo.originalName) ? await heicSource(store, photo.storageKey, localPath) : localPath;
       const gpano = photo.kind === "PHOTO" ? await readGPano(localPath) : null;
-      const { width, height, renditions, panorama } = await makeRenditions(from, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano);
+      const { width, height, renditions, panorama } = await makeRenditionsSafely(from, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano, turn);
       signal?.throwIfAborted();
       await db.photo.update({ where: { id: photo.id }, data: { status: "READY", width, height, renditions, panorama, panoProjection: gpano?.projection ?? null, imageVersion: { increment: 1 } } });
       await enqueueEmbedding(photo.id);
@@ -133,12 +155,14 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
     let dayless: { candidates: Candidate[]; inZone: (timezone: string) => Pick<TakenAtResolution, "takenAt" | "tzOffsetMin" | "source"> | null } | null = null;
     if (!trip && resolved && !tripHeld) {
       // Only trips this member was on, where anybody said who was on them; a clock cannot tell two families apart.
-      const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true } });
+      const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true, visibility: true } });
       const day = resolved.wallDay;
       const match = pickTripByDay(candidates, day);
       // A clock with no zone of its own is read in each trip's zone.
       if (!candidates.some((c) => pickTripByDay([c], day))) dayless = { candidates, inZone: (timezone) => resolveIn(timezone) };
-      if (match) {
+      // Only onto a members-only trip: the album's own guess never puts a photograph where the public or a link can
+      // see it (see `guessMayFileOn`); it stays without a trip for its uploader to file.
+      if (match && guessMayFileOn(match)) {
         trip = await db.trip.findUnique({ where: { id: match.id } });
         // Re-resolve now that we know the trip's zone (matters when EXIF has no offset and no GPS).
         if (resolved.source === "TRIP_TZ") resolved = resolveTakenAt(exif, trip?.timezone ?? null);
@@ -164,10 +188,10 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
       }
       // No camera zone to go on: interpret the instant in the trip zone when we know it, else in UTC.
       if (!trip && !tripHeld) {
-        const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true } });
+        const candidates = await db.trip.findMany({ where: { deletingAt: null, ...whoWasThere(photo.uploaderId) }, select: { id: true, startDate: true, endDate: true, timezone: true, visibility: true } });
         // Each trip judges the instant in its own zone; still require exactly one match.
         const matches = candidates.filter((c) => pickTripByDay([c], localDayFromOffset(takenAt!, offsetMinutesInZone(takenAt!, c.timezone))));
-        if (matches.length === 1) trip = await db.trip.findUnique({ where: { id: matches[0].id } });
+        if (matches.length === 1 && guessMayFileOn(matches[0])) trip = await db.trip.findUnique({ where: { id: matches[0].id } });
         // On no trip's days: as above, once the row is locked.
         const instant = takenAt, source = takenAtSource!;
         if (matches.length === 0) dayless = { candidates, inZone: (timezone) => ({ takenAt: instant, tzOffsetMin: offsetMinutesInZone(instant, timezone), source }) };
@@ -178,10 +202,12 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
     // 5. Renditions. Google's panorama tags are read from the original file, which is the only place a camera says
     // that what looks like a wide photo is really a sweep of the whole horizon.
     const gpano = await readGPano(localPath);
-    const { width, height, renditions, panorama } = await makeRenditions(source, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano);
+    const { width, height, renditions, panorama } = await makeRenditionsSafely(source, photo.storageKey, (key, buf) => store.putBuffer(key, buf), editsOf(photo.edits), gpano, turn);
     signal?.throwIfAborted();
 
     const contentHash = photo.contentHash ?? (await sha256File(localPath));
+    // The picture's own fingerprint, whatever the file says about it (see src/lib/media/pixel-hash.ts).
+    const pixelHash = await pixelHashOf(source, signal);
 
     // 6. Write back. The row was read when the job started, and rendering takes a while: a member may have dated the
     // item, pinned or cleared its place, or filed it on an activity since. So the row is read again, locked, and
@@ -238,6 +264,7 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
                 gpsSource: hasGps ? "EXIF" : keptGps ? now.gpsSource : null,
               }),
           contentHash,
+          pixelHash,
           camera: cameraLabel(exif),
           lens: exif.lens,
           exif: {
@@ -266,6 +293,12 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
     // Deleted for good while it was being rendered: what was just written has nothing to belong to.
     if (!settled) return void (await forgetFilesIfGone(photo.id));
 
+    // A fresh upload (never processed before) that is a picture the album already has, in another wrapper: what it
+    // knows that the album's copy does not is added there, and it goes (src/lib/media/same-photo.ts).
+    // A fold that cannot be done now leaves the upload as a photograph of its own, which is all it would have been.
+    const merged = pixelHash && photo.renditions === null ? await mergeSamePicture(photo.id).catch((err) => void console.error(`[process-photo] ${photo.id} could not be folded into the same picture`, err)) : null;
+    if (merged) return;
+
     await enqueueEmbedding(photo.id);
     await enqueueFaceDetection(photo.id);
     await enqueueAnimalDetection(photo.id);
@@ -276,8 +309,12 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
       await enqueue(QUEUES.geotagPhotos, { tripId: settled.tripId }, { singletonKey: `geotag:${settled.tripId}`, singletonSeconds: 10, singletonNextSlot: true });
     }
   } catch (err) {
-    // Cut short by a shutdown: the job is retried once the worker is back, so the row is left for that run.
-    if (signal?.aborted && workerStopping()) throw err;
+    // Cut short by a shutdown: the job is retried once the worker is back, so the row is put back to waiting for that
+    // run (where it is still this run's). A restart is not a crash, and the final-attempt rule above must not count it.
+    if (signal?.aborted && workerStopping()) {
+      await db.photo.updateMany({ where: { id: photo.id, status: "PROCESSING", updatedAt: claimedAt }, data: { status: "PENDING" } }).catch(() => undefined);
+      throw err;
+    }
     if (signal?.aborted) {
       // Timed out. Rendering cannot be interrupted, so the retry may already have the row (or have finished it):
       // fail it only while it is still this run's.
@@ -286,12 +323,15 @@ export async function processPhoto(job: ProcessPhotoJob, signal?: AbortSignal): 
       await forgetFilesIfGone(photo.id);
       throw err;
     }
-    const message = err instanceof Error ? err.message : String(err);
+    const message = plainImageError(err);
     // No row to fail (it was deleted for good mid-run, which is also what failed the write): nothing is left to retry,
     // and whatever this run wrote goes.
     const failed = await db.photo.updateMany({ where: { id: photo.id }, data: { status: "FAILED", error: message.slice(0, 500) } });
     if (!failed.count && (await forgetFilesIfGone(photo.id))) return;
     console.error(`[process-photo] ${photo.id} failed:`, message);
+    // A picture too big to open, or not a picture at all, fails the same way every time: retrying it only spends the
+    // server's memory again. It stays FAILED with the reason, and Re-process is there once anything changes.
+    if (isPermanentImageError(err)) return;
     throw err;
   }
 }

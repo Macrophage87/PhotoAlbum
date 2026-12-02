@@ -16,7 +16,8 @@ data class Limits(
     val videoTypes: Set<String>,
 )
 
-data class Member(val email: String, val name: String?, val limits: Limits)
+/** Who the app is signed in as, what the album takes from it, and who looks after the album (`admin`, when it said). */
+data class Member(val email: String, val name: String?, val limits: Limits, val admin: Contact? = null)
 
 data class LatLng(val lat: Double, val lng: Double) {
     override fun toString(): String = String.format(Locale.US, "%.5f, %.5f", lat, lng)
@@ -44,6 +45,10 @@ internal fun timeText(time: java.time.LocalTime): String = Helpers.timeText(time
 
 object Helpers {
     /** See the function of the same name outside this object. */
+    /** What to call whoever looks after the album: their first name when the album gave one, else `otherwise`. */
+    fun adminCalled(admin: Contact?, otherwise: String): String =
+        admin?.name?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.takeIf { it.isNotEmpty() } ?: otherwise
+
     fun reachProblem(e: Throwable): String = (e as? AlbumException)?.message?.takeIf { it.isNotBlank() } ?: NOT_REACHED
 
     private val dayTextFormat = java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.US)
@@ -178,8 +183,8 @@ object Helpers {
         }
         val left = when (filed.notYours) {
             0 -> null
-            1 -> "1 was added by someone else, so only they or an admin can move it."
-            else -> "${filed.notYours} were added by someone else, so only they or an admin can move them."
+            1 -> "1 was added by someone else, so only they or ${AlbumAdmin.called("an admin")} can move it."
+            else -> "${filed.notYours} were added by someone else, so only they or ${AlbumAdmin.called("an admin")} can move them."
         }
         return listOfNotNull(put, left).joinToString(" ")
     }

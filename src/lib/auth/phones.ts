@@ -1,5 +1,6 @@
 import type { Db } from "@/lib/db";
 import { hashToken } from "./tokens";
+import { DEVICE_TOKEN_IDLE_MS } from "./device-token";
 
 /**
  * The phones signed in to the album's app as one member, and signing one out. The account page and the app's own
@@ -16,12 +17,16 @@ export type Phone = {
   thisPhone: boolean;
 };
 
-/** A member's phones, newest first. `token` is the asking phone's own, when a phone is asking. */
-export async function listPhones(db: Db, userId: string, token?: string | null): Promise<Phone[]> {
+/**
+ * A member's phones, most recently used first. `token` is the asking phone's own, when a phone is asking. Phones
+ * left unused so long their token no longer works are cleared on the way rather than listed.
+ */
+export async function listPhones(db: Db, userId: string, token?: string | null, now: Date = new Date()): Promise<Phone[]> {
   const asking = token ? hashToken(token) : null;
+  await db.deviceToken.deleteMany({ where: { userId, lastUsedAt: { lt: new Date(now.getTime() - DEVICE_TOKEN_IDLE_MS) } } });
   const rows = await db.deviceToken.findMany({
     where: { userId },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ lastUsedAt: "desc" }, { createdAt: "desc" }],
     select: { id: true, name: true, createdAt: true, lastUsedAt: true },
   });
   return rows.map((row) => ({ ...row, thisPhone: row.id === asking }));

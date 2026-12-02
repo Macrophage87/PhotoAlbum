@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Button, Input, Label, Select } from "@/components/ui";
 import { TRASH_REASONS } from "@/lib/photos/trash";
+import { rememberTrashed } from "./TrashUndo";
 
 /** The picker itself: a reason from the list, and a note (required only for "Something else"). */
 function ReasonFields({ reason, setReason, note, setNote, idPrefix }: { reason: string; setReason: (v: string) => void; note: string; setNote: (v: string) => void; idPrefix: string }) {
@@ -40,7 +41,7 @@ export function TrashButton({ action }: { action: (fd: FormData) => Promise<void
   return (
     <form action={action} className="w-full max-w-sm space-y-3 rounded-theme border border-border bg-surface-alt p-3">
       <ReasonFields reason={reason} setReason={setReason} note={note} setNote={setNote} idPrefix="trash" />
-      <p className="text-xs text-muted">It leaves every gallery, the timeline, the map and any share link straight away. An admin can restore it or delete it for good.</p>
+      <p className="text-xs text-muted">It leaves every gallery, the timeline, the map and any share link straight away. You can undo it until this time tomorrow; after that an admin can put it back.</p>
       <div className="flex gap-2">
         <Button type="submit" variant="danger" size="sm">Move to trash</Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
@@ -49,8 +50,11 @@ export function TrashButton({ action }: { action: (fd: FormData) => Promise<void
   );
 }
 
-/** The same picker for a selection in a gallery, answering through a callback rather than a form action. */
-export function BulkTrashControl({ count, disabled, onTrash }: { count: number; disabled: boolean; onTrash: (reason: string, note: string) => Promise<void> }) {
+/**
+ * The same picker for a selection in a gallery, answering through a callback rather than a form action. `onTrash`
+ * answers the ids that actually went, and the gallery's `TrashUndoNotice` then says how many and offers Undo.
+ */
+export function BulkTrashControl({ count, disabled, onTrash }: { count: number; disabled: boolean; onTrash: (reason: string, note: string) => Promise<string[]> }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState(TRASH_REASONS[0].value as string);
   const [note, setNote] = useState("");
@@ -67,7 +71,7 @@ export function BulkTrashControl({ count, disabled, onTrash }: { count: number; 
           size="sm"
           variant="danger"
           disabled={pending || (reason === "OTHER" && !note.trim())}
-          onClick={() => start(async () => { await onTrash(reason, note); setOpen(false); setNote(""); })}
+          onClick={() => start(async () => { rememberTrashed(await onTrash(reason, note)); setOpen(false); setNote(""); })}
         >
           {pending ? "Moving…" : "Move to trash"}
         </Button>

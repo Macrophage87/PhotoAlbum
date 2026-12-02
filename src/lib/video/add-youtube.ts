@@ -58,7 +58,8 @@ export async function addYouTube(userId: string, input: { url: string; date: str
       takenAt,
       takenAtSource: "MANUAL",
       tzOffsetMin,
-      exif: { youtubeAuthor: meta.authorName },
+      // YouTube's own title as it was, so the weekly check can tell a title a member typed from one YouTube gave.
+      exif: { youtubeAuthor: meta.authorName, youtubeTitle: meta.title },
     },
   });
   const storageKey = `photos/${photo.id}`;

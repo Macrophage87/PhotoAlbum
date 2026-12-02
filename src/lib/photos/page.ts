@@ -5,10 +5,11 @@ import { photoCardSelect, type PhotoCard } from "./queries";
 import { NOT_TRASHED } from "@/lib/photos/trash";
 import { NO_FILTER, type GalleryFilter } from "./filters";
 import { boundingBox, MILE_IN_METRES, NO_PICKER_FILTER, type PickerFilter } from "./picker-filter";
-import { idsWithPerson } from "@/lib/people/in-photos";
-import { publicMediaSql } from "@/lib/search/query";
+import { personsSql, personsWhere } from "@/lib/people/in-photos";
+import { dropPrivatePlaceMatches, publicMediaSql, visitorMatchWithoutPlaceSql } from "@/lib/search/query";
+import { loadPrivatePlaces } from "@/lib/privacy/places";
 import { cursorWhere, encodeCursor, type KeyColumn } from "./keyset";
-import { inLocalYearSql, tripZoneFixes } from "@/lib/time/local-day-sql";
+import { inLocalYearSql, localTakenAtSql, tripZoneFixes } from "@/lib/time/local-day-sql";
 
 /** Gallery pages load this many items at a time; the client asks for the next page by cursor. */
 export const GALLERY_PAGE = 240;
@@ -51,15 +52,21 @@ export async function idsMatching(q: string, opts: { member: boolean; scope?: Ma
   if (scope.collectionId) within.push(Prisma.sql`EXISTS (SELECT 1 FROM "CollectionItem" ci WHERE ci."photoId" = p.id AND ci."collectionId" = ${scope.collectionId})`);
   if (scope.publicOnly) within.push(publicMediaSql());
   if (scope.placed) within.push(Prisma.sql`p.lat IS NOT NULL AND p.lng IS NOT NULL`);
-  const rows = await db.$queryRaw<{ id: string }[]>`
-    SELECT p.id FROM "Photo" p, LATERAL (SELECT websearch_to_tsquery('english', ${q}) || websearch_to_tsquery('simple', ${q}) AS query) qq
+  // A visitor does not find a photograph inside a private place by its place name (see visitorMatchWithoutPlaceSql).
+  const places = opts.member ? [] : await loadPrivatePlaces();
+  const withoutPlace = places.length
+    ? Prisma.sql`(${visitorMatchWithoutPlaceSql(Prisma.sql`qq.query`)} OR p."originalName" ILIKE ${like} OR p.caption ILIKE ${like} OR ${titled})`
+    : Prisma.sql`TRUE`;
+  const found = await db.$queryRaw<{ id: string; lat: number | null; lng: number | null; matchesWithoutPlace: boolean }[]>`
+    SELECT p.id, p.lat, p.lng, ${withoutPlace} AS "matchesWithoutPlace" FROM "Photo" p, LATERAL (SELECT websearch_to_tsquery('english', ${q}) || websearch_to_tsquery('simple', ${q}) AS query) qq
     WHERE p."trashedAt" IS NULL AND ${within.length ? Prisma.join(within, " AND ") : Prisma.sql`TRUE`}
       AND (${column} @@ qq.query OR p."originalName" ILIKE ${like} OR p.caption ILIKE ${like} OR ${titled})
     ORDER BY ts_rank_cd(${column}, qq.query) DESC, p.id
     LIMIT ${limit + 1}`;
+  const rows = dropPrivatePlaceMatches(found, places);
   // Kept quiet from the viewer, who sees the best-ranked matches; said here, without the words (somebody's search is
   // theirs), so a limit that is too low is noticed.
-  if (rows.length > limit) console.warn(`[search] a word search matched more than ${limit} items in its scope; the best-ranked ${limit} are used`);
+  if (found.length > limit) console.warn(`[search] a word search matched more than ${limit} items in its scope; the best-ranked ${limit} are used`);
   return rows.slice(0, limit).map((r) => r.id);
 }
 
@@ -76,6 +83,25 @@ export async function idsInLocalYear(tripId: string | null, year: number): Promi
     WHERE p."trashedAt" IS NULL
       AND ${tripId ? Prisma.sql`p."tripId" = ${tripId}` : Prisma.sql`TRUE`}
       AND ${inLocalYearSql(year, zoneFixes)}`;
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Which items were taken between two days, inclusive, *where they were taken* (see `localTakenAtSql`); either end may
+ * be open. The instant is first narrowed a day wider each side, so the index on it does the work.
+ */
+export async function idsInLocalDays(from: string | null, to: string | null): Promise<string[]> {
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  const start = from && day.test(from) ? from : null;
+  const end = to && day.test(to) ? to : null;
+  if (!start && !end) return [];
+  const zoneFixes = await tripZoneFixes();
+  const local = localTakenAtSql(zoneFixes);
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT p.id FROM "Photo" p LEFT JOIN "Trip" t ON t.id = p."tripId"
+    WHERE p."trashedAt" IS NULL AND p."takenAt" IS NOT NULL
+      AND ${start ? Prisma.sql`p."takenAt" >= ${start}::date - interval '1 day' AND ${local} >= ${start}::date` : Prisma.sql`TRUE`}
+      AND ${end ? Prisma.sql`p."takenAt" < ${end}::date + interval '2 days' AND ${local} < ${end}::date + interval '1 day'` : Prisma.sql`TRUE`}`;
   return rows.map((r) => r.id);
 }
 
@@ -110,8 +136,6 @@ export async function tripPhotoPage(tripId: string, opts: { uploaderId?: string;
   if (opts.ids) lists.push(opts.ids);
   if (filter.q) lists.push(await idsMatching(filter.q, { member: filter.member, scope: { tripId } }));
   if (filter.year) lists.push(await idsInLocalYear(tripId, filter.year));
-  // One list per name, so two names means the photographs they are both on rather than either.
-  for (const id of filter.personIds) lists.push(await idsWithPerson(id));
   const restrict = lists.length ? intersectIds(lists) : null;
   // Nothing matched: say so without asking the database a question whose answer is already known.
   if (restrict && restrict.length === 0) return { photos: [], nextCursor: null, total: 0 };
@@ -122,6 +146,8 @@ export async function tripPhotoPage(tripId: string, opts: { uploaderId?: string;
     ...(filter.uploaderId ? { uploaderId: filter.uploaderId } : {}),
     ...(filter.kind ? { kind: filter.kind } : {}),
     ...(filter.activityId ? { activityId: filter.activityId } : {}),
+    // Who is in them, asked inside the query rather than as every one of their ids (see `personsWhere`).
+    ...personsWhere(filter.personIds),
     ...(restrict ? { id: { in: restrict } } : {}),
     status: { in: opts.readyOnly ? ["READY"] : ["READY", "PENDING", "PROCESSING", "FAILED"] },
   };
@@ -141,6 +167,7 @@ export async function tripPhotoPage(tripId: string, opts: { uploaderId?: string;
           AND ${filter.kind ? Prisma.sql`p.kind = ${filter.kind}::"MediaKind"` : Prisma.sql`TRUE`}
           AND ${filter.activityId ? Prisma.sql`p."activityId" = ${filter.activityId}` : Prisma.sql`TRUE`}
           AND ${restrict ? Prisma.sql`p.id IN (${Prisma.join(restrict)})` : Prisma.sql`TRUE`}
+          AND ${personsSql(filter.personIds)}
         ${favouriteOrderSql("photo", "p", opts.viewerId ?? null, Prisma.sql`p."takenAt" ASC NULLS LAST, p."createdAt" ASC, p.id ASC`)}
         LIMIT ${take + 1} OFFSET ${skip}`,
       db.photo.count({ where }),
@@ -207,13 +234,12 @@ export async function candidatePhotoPage(target: PickerTarget, filter: PickerFil
   // The picker is a member's, choosing from the whole album.
   if (filter.q) lists.push(await idsMatching(filter.q, { member: true }));
   if (filter.near) lists.push(await idsNear(filter.near));
-  // One list per name, so two names means the photographs they are both on rather than either.
-  for (const id of filter.personIds) lists.push(await idsWithPerson(id));
+  // The days asked for are days on the photographs' own clocks, as every date in the album is: the fireworks at
+  // 9 pm on the Fourth in Ohio are on the Fourth, though UTC had already turned over.
+  if (filter.from || filter.to) lists.push(await idsInLocalDays(filter.from ?? null, filter.to ?? null));
   const restrict = lists.length ? intersectIds(lists) : null;
   if (restrict && restrict.length === 0) return { photos: [], nextCursor: null, total: 0 };
 
-  const from = filter.from ? new Date(`${filter.from}T00:00:00Z`) : null;
-  const to = filter.to ? new Date(`${filter.to}T23:59:59.999Z`) : null;
   // Gathered as a list rather than as one object: two of these ask about the trip, and a second `tripId` key in an
   // object literal would quietly replace the first — which is how the picker came to hide what it was built to
   // offer. `not` is spelled out with the null case beside it because SQL's `<>` is not true of a null, so asking
@@ -231,8 +257,9 @@ export async function candidatePhotoPage(target: PickerTarget, filter: PickerFil
   else if (filter.trip) and.push({ tripId: filter.trip });
   if (filter.kind) and.push({ kind: filter.kind });
   if (filter.uploaderId) and.push({ uploaderId: filter.uploaderId });
-  if (from || to) and.push({ takenAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } });
   if (restrict) and.push({ id: { in: restrict } });
+  // Who is in them, asked inside the query (see `personsWhere`); two names means the photographs they are both on.
+  if (filter.personIds.length) and.push(personsWhere(filter.personIds));
 
   const where: Prisma.PhotoWhereInput = { status: "READY", ...NOT_TRASHED, AND: and };
   const columns = takenOrder("desc");

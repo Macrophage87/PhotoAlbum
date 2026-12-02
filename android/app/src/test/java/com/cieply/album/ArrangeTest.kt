@@ -67,6 +67,8 @@ class ArrangeTest {
         assertTrue(o.arranged)
         assertEquals(TakenOut(2, 1), ArrangeJson.takenOut("""{"removed":2,"notYours":1}"""))
         assertEquals(listOf("3 photos would become public"), ArrangeJson.warnings("""{"warnings":["3 photos would become public"]}"""))
+        // That they look like another trip's is said first.
+        assertEquals(listOf("They look like Italy's.", "3 photos would become public"), ArrangeJson.warnings("""{"warnings":["3 photos would become public"],"mismatch":["They look like Italy's."]}"""))
         val covers = ArrangeJson.covers("""{"photos":[{"id":"p1","thumb":"/t1","title":null}],"next":null,"total":1}""")
         assertNull(covers.next)
         assertNull(covers.photos[0].title)

@@ -8,6 +8,8 @@ import { peopleInPhotos, type FilterPerson } from "@/lib/people/in-photos";
 import { inLocalYearSql, localYearSql, tripZoneFixes } from "@/lib/time/local-day-sql";
 import { photoDay } from "@/lib/time/local-day";
 import { formatDay } from "@/lib/time/format";
+import { loadPrivatePlaces } from "@/lib/privacy/places";
+import { insidePrivatePlace, type PrivatePlace } from "@/lib/privacy/visitors";
 
 export type SearchParams = { q: string; tripId?: string; collectionId?: string; uploaderId?: string; personIds?: string[]; year?: number; kind?: MediaKind };
 
@@ -79,6 +81,29 @@ export function publicMediaSql(): Prisma.Sql {
 }
 
 /**
+ * A visitor is never told the place name of a photograph taken inside a private place (see placeForVisitors), so
+ * such a photograph must not be found by it either. This says whether `p` matches `query` in the visitors' search
+ * text as it would be without its place name (photo_search_base builds "searchVector"); a caller drops a match
+ * that fails it when the photograph is inside a private place (`insidePrivatePlace`, on the same rule as the map).
+ */
+export function visitorMatchWithoutPlaceSql(query: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`(p."placeName" IS NULL OR photo_search_base(jsonb_populate_record(p, '{"placeName": null}'::jsonb)) @@ ${query})`;
+}
+
+/** Rows of a visitor's word search, less those found only by the place name of a photograph inside a private place. */
+export function dropPrivatePlaceMatches<T extends { lat: number | null; lng: number | null; matchesWithoutPlace: boolean }>(rows: T[], places: readonly PrivatePlace[]): Omit<T, "lat" | "lng" | "matchesWithoutPlace">[] {
+  return rows
+    .filter((r) => r.matchesWithoutPlace || r.lat === null || r.lng === null || !insidePrivatePlace(r.lat, r.lng, places))
+    .map((r) => {
+      const hit: Partial<T> = { ...r };
+      delete hit.lat;
+      delete hit.lng;
+      delete hit.matchesWithoutPlace;
+      return hit as Omit<T, "lat" | "lng" | "matchesWithoutPlace">;
+    });
+}
+
+/**
  * The words a hit is shown with, and the title it goes by, for this viewer. Members read the notes and the helper's
  * members-only title; anybody else reads the family's caption and title, and the helper's caption only where it was
  * written from nothing members-only. The same split as the two search columns, so a snippet never shows a stranger
@@ -96,11 +121,27 @@ export function hitTextSql(member: boolean): { title: Prisma.Sql; snippetSource:
  * The semantic half is members-only too: an item's text embedding is built from everything members may read about
  * it, notes and names included, so a stranger's query compared against it would be ranked by what they may not see.
  */
+/** Whether anything beyond the words narrows a search: then it runs without words, as the timeline's filters do. */
+export function hasSearchFilter(params: Pick<SearchParams, "tripId" | "collectionId" | "uploaderId" | "personIds" | "year" | "kind">, member: boolean): boolean {
+  return Boolean(params.tripId || params.collectionId || (member && (params.uploaderId || params.personIds?.length)) || params.year || params.kind);
+}
+
 export async function searchMedia(viewer: Viewer, params: SearchParams, limit = 120, embed: ((q: string) => Promise<number[] | null>) | null = defaultEmbed): Promise<SearchHit[]> {
+  return (await searchMediaWithStatus(viewer, params, limit, embed)).hits;
+}
+
+/**
+ * `searchMedia`, saying also whether the results may be partial: the sidecar that finds photos by meaning did not
+ * answer in time (it is busy with an import's faces, or loading its models after a quiet spell), so only the words
+ * were matched. The search never waits on it longer than QUERY_EMBED_DEADLINE_MS.
+ */
+export async function searchMediaWithStatus(viewer: Viewer, params: SearchParams, limit = 120, embed: ((q: string) => Promise<number[] | null>) | null = defaultEmbed): Promise<{ hits: SearchHit[]; partial: boolean }> {
   const q = normalizeQuery(params.q);
-  if (!q) return [];
   const member = viewer.kind === "user";
-  const queryVec = member && embed ? await embed(q) : null;
+  // A filter alone ("Who is in it: Grandma", "Year: 2019") is a search too, newest first; only nothing at all is not.
+  if (!q && !hasSearchFilter(params, member)) return { hits: [], partial: false };
+  const queryVec = q && member && embed ? await embed(q) : null;
+  const partial = Boolean(q) && member && embed === defaultEmbed && mlConfigured() && queryVec === null;
   const column = member ? Prisma.sql`p."searchVectorMembers"` : Prisma.sql`p."searchVector"`;
   const filters: Prisma.Sql[] = [];
   if (params.tripId) filters.push(Prisma.sql`p."tripId" = ${params.tripId}`);
@@ -125,14 +166,23 @@ export async function searchMedia(viewer: Viewer, params: SearchParams, limit = 
   const tripVisible = member ? Prisma.sql`TRUE` : shareTokens.length ? Prisma.sql`(t.visibility = 'PUBLIC' OR (t.visibility = 'LINK' AND t."shareToken" IN (${Prisma.join(shareTokens)})))` : Prisma.sql`t.visibility = 'PUBLIC'`;
   // Semantic half: cosine similarity of the query embedding to the item's description embedding, when both exist.
   const similarity = queryVec ? Prisma.sql`CASE WHEN p."textEmbedding" IS NULL THEN NULL ELSE 1 - (p."textEmbedding" <=> ${vectorLiteral(queryVec)}::vector) END` : Prisma.sql`NULL::float`;
-  const match = queryVec ? Prisma.sql`(${column} @@ query OR (p."textEmbedding" IS NOT NULL AND 1 - (p."textEmbedding" <=> ${vectorLiteral(queryVec)}::vector) >= ${SEMANTIC_FLOOR}))` : Prisma.sql`${column} @@ query`;
-  const rows = await db.$queryRaw<(SearchHit & { similarity: number | null })[]>`
+  const match = !q
+    ? Prisma.sql`TRUE`
+    : queryVec
+      ? Prisma.sql`(${column} @@ query OR (p."textEmbedding" IS NOT NULL AND 1 - (p."textEmbedding" <=> ${vectorLiteral(queryVec)}::vector) >= ${SEMANTIC_FLOOR}))`
+      : Prisma.sql`${column} @@ query`;
+  const rank = q ? Prisma.sql`ts_rank_cd(${column}, query)` : Prisma.sql`0::float4`;
+  const places = !member && q ? await loadPrivatePlaces() : [];
+  const withoutPlace = places.length ? visitorMatchWithoutPlaceSql(Prisma.sql`query`) : Prisma.sql`TRUE`;
+  const snippet = q ? Prisma.sql`ts_headline('english', ${text.snippetSource}, query, 'MaxWords=18, MinWords=6, StartSel=[[, StopSel=]], MaxFragments=1')` : Prisma.sql`''::text`; // no words, nothing to quote: an empty snippet, never NULL (the type and its readers expect a string)
+  const rows = await db.$queryRaw<(SearchHit & { similarity: number | null; lat: number | null; lng: number | null; matchesWithoutPlace: boolean })[]>`
     SELECT p.id, p.kind, p.status, p.caption, ${text.title} AS title, p."originalName", p."externalId", p."externalStatus", p."durationS", p.width, p.height,
            p."takenAt", p."tzOffsetMin", p."updatedAt", p."imageVersion", p."gpsSource",
            CASE WHEN ${tripVisible} THEN t.slug END AS "tripSlug", CASE WHEN ${tripVisible} THEN t.title END AS "tripTitle", t.timezone AS "tripTimezone", ${uploader} AS "uploaderName",
-           ts_rank_cd(${column}, query) AS rank,
+           ${rank} AS rank,
            ${similarity} AS similarity,
-           ts_headline('english', ${text.snippetSource}, query, 'MaxWords=18, MinWords=6, StartSel=[[, StopSel=]], MaxFragments=1') AS snippet
+           ${snippet} AS snippet,
+           p.lat, p.lng, ${withoutPlace} AS "matchesWithoutPlace"
     FROM "Photo" p
     LEFT JOIN "Trip" t ON t.id = p."tripId"
     LEFT JOIN "User" u ON u.id = p."uploaderId",
@@ -143,18 +193,43 @@ export async function searchMedia(viewer: Viewer, params: SearchParams, limit = 
     ORDER BY rank DESC, p."takenAt" DESC NULLS LAST
     LIMIT ${limit * 2}
   `;
-  const best = rows.reduce((m, r) => Math.max(m, Number(r.rank)), 0);
-  return rows
+  const found = dropPrivatePlaceMatches(rows, places);
+  const best = found.reduce((m, r) => Math.max(m, Number(r.rank)), 0);
+  const hits = found
     .map((r) => ({ ...r, rank: blendScore(Number(r.rank), best, r.similarity === null ? null : Number(r.similarity)) }))
     .sort((a, b) => b.rank - a.rank || (b.takenAt?.getTime() ?? 0) - (a.takenAt?.getTime() ?? 0))
     .slice(0, limit);
+  return { hits, partial };
 }
 
-/** The query embedding from the sidecar, or null when it is not configured or not answering (keyword-only then). */
+/**
+ * How long a search waits for the sidecar to turn the words into a vector. It runs one model call at a time, so
+ * behind a batch of face detection, or after unloading its models, it can take many seconds: the words are matched
+ * meanwhile, and the search goes ahead without the meaning rather than leave somebody looking at a blank page.
+ */
+export const QUERY_EMBED_DEADLINE_MS = 1500;
+/** Recent queries' vectors, so the same search again (paging, a filter changed) does not ask the sidecar twice. */
+const QUERY_VECTOR_CACHE = 200;
+const vectors = new Map<string, number[]>();
+
+/** The query embedding from the sidecar, or null when it is not configured or not answering in time (keyword-only then). */
 async function defaultEmbed(q: string): Promise<number[] | null> {
   if (!mlConfigured()) return null;
+  const key = q.toLowerCase();
+  const known = vectors.get(key);
+  if (known) {
+    // Most recently used last, so the oldest is the one dropped.
+    vectors.delete(key);
+    vectors.set(key, known);
+    return known;
+  }
   try {
-    return (await embedText([q]))[0] ?? null;
+    const v = (await embedText([q], AbortSignal.timeout(QUERY_EMBED_DEADLINE_MS)))[0] ?? null;
+    if (v) {
+      vectors.set(key, v);
+      if (vectors.size > QUERY_VECTOR_CACHE) vectors.delete(vectors.keys().next().value!);
+    }
+    return v;
   } catch {
     return null;
   }

@@ -17,6 +17,8 @@ import { overviewLines } from "./overview";
 import { cachedMapState, digest } from "./cache";
 import { ringsFor, SLOT_COUNT, type Colourable, type RingKey, type Rings } from "./colour-by";
 import { gridCells, inViewport, mercator, POINT_LIMIT, type MapViewport } from "./view";
+import { loadPrivatePlaces } from "@/lib/privacy/places";
+import { boundsForVisitors, insidePrivatePlace, lineForVisitors, type PrivatePlace } from "@/lib/privacy/visitors";
 
 /**
  * A photograph as a map of trips or collections is sent it: its id, where its pin goes, the day it was taken where it
@@ -95,6 +97,12 @@ type Placed = { id: string; lat: number; lng: number; takenAt: Date | null; day:
 type Slots = [number, number, number | null];
 
 const round = (x: number) => Math.round(x * 1e6) / 1e6;
+
+/** The photographs that may be pinned on this viewer's map: all of them for a member, for anybody else none taken inside a private place. */
+function pinnable<T extends { lat: number | null; lng: number | null }>(found: T[], member: boolean, hidden: readonly PrivatePlace[]): T[] {
+  if (member || !hidden.length) return found;
+  return found.filter((p) => p.lat === null || p.lng === null || !insidePrivatePlace(p.lat, p.lng, hidden));
+}
 const toPair = (b: Bounds | null | undefined): Pair | null => (b ? [[b.minLng, b.minLat], [b.maxLng, b.maxLat]] : null);
 
 /**
@@ -209,7 +217,7 @@ const versionOf = (rings: MapRings, total: number) => digest([rings, total]).sli
  * a collection, and those used to be missing from this map while showing up perfectly well on a collection's own map.
  * The filter every other surface uses decides what is here, and a trip is only needed to name and colour what it holds.
  */
-async function buildTripsState(viewer: Viewer, tripId: string | undefined, narrowed: { where: Prisma.PhotoWhereInput; nothing: boolean }, active: boolean): Promise<MapState> {
+async function buildTripsState(viewer: Viewer, tripId: string | undefined, narrowed: { where: Prisma.PhotoWhereInput; nothing: boolean }, active: boolean, hidden: readonly PrivatePlace[]): Promise<MapState> {
   const member = viewer.kind === "user";
   const tripWhere = tripId ? { id: tripId, deletingAt: null } : visibleTripsWhere(viewer);
   const trips: TripRow[] = await db.trip.findMany({ where: tripWhere, select: { id: true, slug: true, title: true, themeKey: true, timezone: true }, orderBy: { startDate: "desc" } });
@@ -242,7 +250,8 @@ async function buildTripsState(viewer: Viewer, tripId: string | undefined, narro
   const withPhotos = new Set(found.map((p) => p.activityId).filter(Boolean) as string[]);
   const tracks = active ? allTracks.filter((t) => t.activity && withPhotos.has(t.activity.id)) : allTracks;
   const rows: Placed[] = spreadOverlapping(
-    found.map((p) => {
+    // A visitor is not shown where anything inside a private place was taken: those photographs are off their map.
+    pinnable(found, member, hidden).map((p) => {
       const trip = p.tripId ? tripById.get(p.tripId) : undefined;
       return {
         id: p.id,
@@ -283,7 +292,9 @@ async function tripsState(viewer: Viewer, tripId: string | undefined, given: Gal
   // Across every trip, the words are asked of what this viewer may see, so the limit on matches is spent there.
   const narrowed = await narrowing(filter, tripId ? { tripId, placed: true } : { publicOnly: !member, placed: true });
   const active = filterIsActive(filter);
-  return cachedMapState(`trips:${tripId ?? "*"}:${member ? "member" : "visitor"}:${digest([narrowed, active])}`, () => buildTripsState(viewer, tripId, narrowed, active), { keep: keepState, fresh });
+  // The private places are in a visitor's key, so a map worked out before one was added is not answered from.
+  const hidden = member ? [] : await loadPrivatePlaces();
+  return cachedMapState(`trips:${tripId ?? "*"}:${member ? "member" : `visitor-${digest(hidden)}`}:${digest([narrowed, active])}`, () => buildTripsState(viewer, tripId, narrowed, active, hidden), { keep: keepState, fresh });
 }
 
 /**
@@ -293,6 +304,8 @@ async function tripsState(viewer: Viewer, tripId: string | undefined, given: Gal
 export async function buildMapPayload(viewer: Viewer, tripId?: string, given: GalleryFilter = NO_FILTER, ask: MapAsk = {}): Promise<MapPayload> {
   const state = await tripsState(viewer, tripId, given, ask);
   const { rows, tracks, trackSlots, trips, rings, version } = state;
+  // A visitor's lines lose their ends and whatever is inside a private place, and their boxes are drawn round what is left.
+  const hidden = viewer.kind === "user" ? null : await loadPrivatePlaces();
   // The lines are only for this first answer, so they are read here rather than kept. Across every trip each line is
   // a thinned copy; one trip's map draws its lines whole.
   const lines = tracks.length ? await db.track.findMany({ where: { id: { in: tracks.map((t) => t.id) } }, select: { id: true, simplified: Boolean(tripId), overview: !tripId } }) : [];
@@ -310,9 +323,11 @@ export async function buildMapPayload(viewer: Viewer, tripId?: string, given: Ga
   }
   const trackFeatures = tracks.map((t, i) => {
     const trip = tripById.get(t.tripId)!;
-    add(trip.id, { minLat: t.minLat, maxLat: t.maxLat, minLng: t.minLng, maxLng: t.maxLng });
     const stored = (overview ? overview.get(t.id) : whole.get(t.id)) as [number, number][] | undefined;
-    const line = (stored ?? []).map(([lat, lng]) => [lng, lat]);
+    const sent = hidden ? lineForVisitors(stored ?? [], hidden) : (stored ?? []);
+    const box = hidden ? boundsForVisitors(sent) : { minLat: t.minLat, maxLat: t.maxLat, minLng: t.minLng, maxLng: t.maxLng };
+    if (box) add(trip.id, box);
+    const line = sent.map(([lat, lng]) => [lng, lat]);
     const [daySlot, activitySlot, uploaderSlot] = trackSlots[i];
     return {
       type: "Feature" as const,
@@ -343,7 +358,8 @@ export async function buildMapPayload(viewer: Viewer, tripId?: string, given: Ga
     version,
     total: rows.length,
     rings,
-    tracks: { type: "FeatureCollection", features: trackFeatures },
+    // A visitor is not sent a line with nothing left of it (an outing that never left the area round its start).
+    tracks: { type: "FeatureCollection", features: hidden ? trackFeatures.filter((f) => f.geometry.coordinates.length > 1) : trackFeatures },
     bounds: toPair(all),
     trips: trips.map((t) => ({ slug: t.slug, title: t.title, themeKey: t.themeKey, bounds: toPair(tripBounds.get(t.id)) })),
   };
@@ -355,7 +371,7 @@ export async function buildMapView(viewer: Viewer, tripId: string | undefined, g
 }
 
 /** A collection's map worked out afresh (no tracks): a photo's activity is coloured by only when the viewer may open its trip too. */
-async function buildCollectionState(viewer: Viewer, collectionId: string, narrowed: { where: Prisma.PhotoWhereInput; nothing: boolean }): Promise<MapState> {
+async function buildCollectionState(viewer: Viewer, collectionId: string, narrowed: { where: Prisma.PhotoWhereInput; nothing: boolean }, hidden: readonly PrivatePlace[]): Promise<MapState> {
   const member = viewer.kind === "user";
   const found = narrowed.nothing ? [] : await db.photo.findMany({
     where: { ...NOT_TRASHED, status: "READY", lat: { not: null }, lng: { not: null }, collections: { some: { collectionId } }, ...narrowed.where },
@@ -363,7 +379,7 @@ async function buildCollectionState(viewer: Viewer, collectionId: string, narrow
     orderBy: [{ takenAt: "asc" }, { id: "asc" }],
   });
   const rows = spreadOverlapping(
-    found.map((p) => ({
+    pinnable(found, member, hidden).map((p) => ({
       id: p.id,
       lat: p.lat!,
       lng: p.lng!,
@@ -387,8 +403,9 @@ async function buildCollectionState(viewer: Viewer, collectionId: string, narrow
 async function collectionState(viewer: Viewer, collectionId: string, given: GalleryFilter, { fresh }: MapAsk = {}): Promise<MapState> {
   const member = viewer.kind === "user";
   const narrowed = await narrowing({ ...given, member: given.member && member }, { collectionId, placed: true });
-  const who = member ? "member" : `visitor-${digest([...viewer.shareTokens].sort())}`;
-  return cachedMapState(`collection:${collectionId}:${who}:${digest(narrowed)}`, () => buildCollectionState(viewer, collectionId, narrowed), { keep: keepState, fresh });
+  const hidden = member ? [] : await loadPrivatePlaces();
+  const who = member ? "member" : `visitor-${digest([[...viewer.shareTokens].sort(), hidden])}`;
+  return cachedMapState(`collection:${collectionId}:${who}:${digest(narrowed)}`, () => buildCollectionState(viewer, collectionId, narrowed, hidden), { keep: keepState, fresh });
 }
 
 export async function buildCollectionMapPayload(viewer: Viewer, collectionId: string, filter: GalleryFilter = NO_FILTER, ask: MapAsk = {}): Promise<MapPayload> {
@@ -429,8 +446,9 @@ export async function buildActivityMapPayload(viewer: Viewer, activityId: string
     select: { id: true, lat: true, lng: true, caption: true, takenAt: true, tzOffsetMin: true, updatedAt: true, imageVersion: true, activityId: true, gpsSource: true, uploader: { select: { id: true, name: true, email: true } } },
     orderBy: [{ takenAt: "asc" }, { id: "asc" }],
   });
+  const hidden = member ? [] : await loadPrivatePlaces();
   let photoBounds: Bounds | null = null;
-  const photoFeatures = spreadOverlapping(found.map((p) => ({ ...p, lat: p.lat!, lng: p.lng! }))).map((p) => {
+  const photoFeatures = spreadOverlapping(pinnable(found, member, hidden).map((p) => ({ ...p, lat: p.lat!, lng: p.lng! }))).map((p) => {
     photoBounds = mergeBounds(photoBounds, { minLat: p.lat, maxLat: p.lat, minLng: p.lng, maxLng: p.lng });
     return {
       type: "Feature" as const,
@@ -451,11 +469,13 @@ export async function buildActivityMapPayload(viewer: Viewer, activityId: string
     };
   });
   const t = activity.track;
-  const trackFeatures = t
+  const stored = (t?.simplified ?? []) as [number, number][];
+  const sent = member ? stored : lineForVisitors(stored, hidden);
+  const trackFeatures = t && (member || sent.length > 1)
     ? [
         {
           type: "Feature" as const,
-          geometry: { type: "LineString" as const, coordinates: (t.simplified as [number, number][]).map(([lat, lng]) => [lng, lat]) },
+          geometry: { type: "LineString" as const, coordinates: sent.map(([lat, lng]) => [lng, lat]) },
           properties: {
             trackId: t.id,
             activityId: activity.id,
@@ -476,7 +496,7 @@ export async function buildActivityMapPayload(viewer: Viewer, activityId: string
       ]
     : [];
   // The map opens on the route, as the activity page always has; with no route, on the photographs.
-  const b: Bounds | null = t ? { minLat: t.minLat, maxLat: t.maxLat, minLng: t.minLng, maxLng: t.maxLng } : photoBounds;
+  const b: Bounds | null = t ? (member ? { minLat: t.minLat, maxLat: t.maxLat, minLng: t.minLng, maxLng: t.maxLng } : (boundsForVisitors(sent) ?? photoBounds)) : photoBounds;
   return {
     photos: { type: "FeatureCollection", features: photoFeatures },
     tracks: { type: "FeatureCollection", features: trackFeatures },

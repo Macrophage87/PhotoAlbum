@@ -1,7 +1,11 @@
 name: Android release
 
-# Merge to `main` with a change under android/ → a signed bundle goes to the internal testing track on Google Play.
-# The family's phones then update from Play by themselves. Setup is in android/README.md → "Automatic delivery".
+# A merge to `main` with a change under android/ → once CI has passed for that commit (and with it the live site's
+# deploy, which CI runs last), a signed bundle goes to the internal testing track on Google Play. The family's phones
+# then update from Play by themselves. Setup is in android/README.md → "Automatic delivery".
+#
+# Waiting for CI matters twice over: a commit that fails its tests never reaches the phones, and an app that calls a
+# new /api/v1 route never arrives before the server that answers it.
 #
 # Needs four repository secrets. Until they exist the job prints a note and exits green, like the deploy workflows:
 #   PLAY_SERVICE_ACCOUNT_JSON          the service account allowed to release to testing tracks
@@ -9,13 +13,17 @@ name: Android release
 #   ANDROID_UPLOAD_KEYSTORE_PASSWORD   its password (store and key share one)
 #   ALBUM_URL                          the album's address, built into the app
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    paths: ["android/**", ".github/workflows/android-release.yml"]
+  # By hand, on main only: releases main's tip, once CI has passed for it, whether or not android/ changed.
   workflow_dispatch:
 
 permissions:
   contents: read
+  # To read whether CI and the live deploy passed for the commit.
+  actions: read
 
 concurrency:
   group: android-release
@@ -24,25 +32,66 @@ concurrency:
 jobs:
   release:
     name: Bundle and upload to internal testing
+    # Only a push to this repository's own main that CI passed. A pull request from a fork whose branch happens to be
+    # called main also completes a CI run "on main"; it must never reach the signing key.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       ARMED: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' && secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 != '' && secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD != '' && secrets.ALBUM_URL != '' }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      CI_RUN: ${{ github.event.workflow_run.id }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Not armed yet
         if: env.ARMED != 'true'
         run: echo "The Play secrets are not all set — skipping the release (see android/README.md)."
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: env.ARMED == 'true'
-      - uses: actions/setup-java@v4
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+      - name: Is there anything to release, and may it go?
+        id: gate
         if: env.ARMED == 'true'
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # By hand: CI must have passed for this exact commit.
+            CI_RUN=$(gh run list --workflow ci.yml --commit "$SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+            if [ -z "$CI_RUN" ]; then
+              echo "::error::CI has not passed for $SHA yet. Wait for it (or re-run it), then run this again."
+              exit 1
+            fi
+          else
+            # The merge's own changes: what it brought in over the commit before it on main.
+            if git diff --quiet "$SHA^1" "$SHA" -- android/ .github/workflows/android-release.yml; then
+              echo "This merge changes nothing under android/: no release."
+              echo "go=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          # The live deploy is the last job of the CI run. It has to have finished well: an app that needs a server
+          # change must not reach the phones before that change reaches the server.
+          DEPLOY=$(gh api "repos/$GH_REPO/actions/runs/$CI_RUN/jobs?per_page=100" --jq '[.jobs[] | select(.name | startswith("deploy-production")) | .conclusion] | first // "none"')
+          echo "Live deploy in CI run $CI_RUN: $DEPLOY"
+          if [ "$DEPLOY" != success ]; then
+            echo "::error::The live site's deploy in CI run $CI_RUN did not succeed ($DEPLOY), so the app is not released. Fix the deploy, then run this workflow by hand."
+            exit 1
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        if: env.ARMED == 'true' && steps.gate.outputs.go == 'true'
         with:
           distribution: temurin
           java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
-        if: env.ARMED == 'true'
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        if: env.ARMED == 'true' && steps.gate.outputs.go == 'true'
       - name: Put the upload key in place
-        if: env.ARMED == 'true'
+        if: env.ARMED == 'true' && steps.gate.outputs.go == 'true'
         working-directory: android
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
@@ -57,17 +106,24 @@ jobs:
             echo "keyPassword=$KEYSTORE_PASSWORD"
           } > keystore.properties
       - name: Test and bundle
-        if: env.ARMED == 'true'
+        if: env.ARMED == 'true' && steps.gate.outputs.go == 'true'
         working-directory: android
         env:
           ALBUM_URL: ${{ secrets.ALBUM_URL }}
-        # Play refuses a version number it has seen. The run number only goes up; the 100 keeps it clear of the
-        # few uploaded by hand before this workflow existed.
+        # Play refuses a version number it has seen, and a lower one never reaches a phone that has a higher. The
+        # number is the minutes from 2020-01-01 to when the commit was made: it goes up with every later commit on
+        # main, and, unlike the run counter it replaces (100 + the run number, so a few hundred), it cannot start again
+        # from 1 when this file is renamed or the repository moves. It is far above every number used before, and
+        # Play's limit (2,100,000,000) is about 4,000 years away.
         run: |
-          CODE=$((100 + GITHUB_RUN_NUMBER))
-          ./gradlew --no-daemon testDebugUnitTest bundleRelease -PversionCode="$CODE" -PversionName="0.1.$GITHUB_RUN_NUMBER"
+          COMMITTED=$(git show -s --format=%ct "$SHA")
+          CODE=$(( (COMMITTED - 1577836800) / 60 ))
+          if [ "$CODE" -le 1000000 ]; then echo "::error::version code $CODE is implausibly low"; exit 1; fi
+          NAME="1.$(date -u -d "@$COMMITTED" +%Y.%m%d.%H%M)"
+          echo "versionCode $CODE, versionName $NAME, commit $SHA"
+          ./gradlew --no-daemon testDebugUnitTest bundleRelease -PversionCode="$CODE" -PversionName="$NAME"
       - name: Upload to Google Play (internal testing)
-        if: env.ARMED == 'true'
+        if: env.ARMED == 'true' && steps.gate.outputs.go == 'true'
         # Pinned to the commit v1.1.5 pointed at, since this step is handed the Play credentials: a moved tag cannot
         # change what runs with them. Bump by looking up the new tag's commit.
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5

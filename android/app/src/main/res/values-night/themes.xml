@@ -1,0 +1,7 @@
+<resources>
+    <!-- With the phone in dark mode: a dark window, so nothing bright shows at launch or around the app. -->
+    <style name="Theme.FamilyAlbum" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/album_page</item>
+        <item name="android:colorBackground">@color/album_page</item>
+    </style>
+</resources>

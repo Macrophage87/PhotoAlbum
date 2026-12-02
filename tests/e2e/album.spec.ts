@@ -1,7 +1,7 @@
 import { expect, test, type Dialog, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import fs from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { stillIsBlank } from "@/lib/images/poster";
 import { createTrip, expectOneSetOfMetadata, inviteFor, magicLinkFor, pressSignIn, resetDb, setVisibility, signIn, withDb } from "./helpers";
@@ -13,21 +13,34 @@ const ADMIN_LABEL = ADMIN.split("@")[0];
 const fixture = (n: string) => path.join(__dirname, "../fixtures", n);
 
 /**
+ * A photograph the album has never seen: the fixture with one pixel nudged at random, its date, place and the rest of
+ * its metadata kept. These tests send the same handful of fixtures over and over while meaning a different photograph
+ * each time, and the album folds an upload whose pixels match one it already has into that one, from whoever it comes
+ * (src/lib/media/same-photo.ts): a few bytes after the JPEG's end marker no longer make another photograph of it. One
+ * pixel does, and changes nothing anything else here looks at (the mock ML sidecar sees the same picture in it).
+ */
+async function newPicture(name: string): Promise<Buffer> {
+  const dot = { r: Math.floor(Math.random() * 256), g: Math.floor(Math.random() * 256), b: Math.floor(Math.random() * 256) };
+  return sharp(fixture(name))
+    .composite([{ input: { create: { width: 1, height: 1, channels: 3, background: dot } }, left: Math.floor(Math.random() * 64), top: Math.floor(Math.random() * 64) }])
+    .keepMetadata()
+    .jpeg({ quality: 95 })
+    .toBuffer();
+}
+
+/**
  * Pick a file only once the page has hydrated, otherwise React's change handler is not attached yet and nothing
  * uploads. The photo uploader offers two ways in — the phone's own storage first, then the photo library — so take
  * the first input rather than insisting there is only one. The track importer's page has just the one.
  *
- * Each pick sends bytes of its own. The album refuses a file it already holds, byte for byte, and these tests send
- * the same handful of fixtures over and over while meaning a different photograph each time; a few bytes after a
- * JPEG's end marker, which every decoder ignores, keep that pretence honest. Tests about duplicates send the same
- * bytes deliberately — see `chooseSameFile`.
+ * Each JPEG pick is a new photograph (`newPicture`). Tests about duplicates send the same bytes deliberately — see
+ * `chooseSameFile`.
  */
 async function chooseFile(page: Page, name: string) {
   await page.waitForLoadState("networkidle");
   const input = page.locator('input[type="file"]').first();
-  if (/\.(jpe?g|png)$/i.test(name)) {
-    const buffer = Buffer.concat([fs.readFileSync(fixture(name)), Buffer.from(`\n<!-- ${randomUUID()} -->`)]);
-    await input.setInputFiles({ name, mimeType: name.endsWith(".png") ? "image/png" : "image/jpeg", buffer });
+  if (/\.jpe?g$/i.test(name)) {
+    await input.setInputFiles({ name, mimeType: "image/jpeg", buffer: await newPicture(name) });
     return;
   }
   await input.setInputFiles(fixture(name));
@@ -92,6 +105,44 @@ test("opening a sign-in link does not use it up; only its Sign in button does", 
   await expect(page).toHaveURL(/\/auth\/signin\?error=used/);
 });
 
+test("the code from the invitation email signs in on the invitation page itself", async ({ browser }) => {
+  // An invitation whose link this test holds, as the email would carry it.
+  const email = "e2e-invited-code@example.com";
+  const token = randomBytes(32).toString("base64url");
+  await withDb((c) =>
+    c.query(
+      `INSERT INTO "Invite" (id, email, "tokenHash", role, "invitedById", "expiresAt") SELECT $1, $2, $3, 'MEMBER', id, now() + interval '14 days' FROM "User" WHERE email = $4`,
+      [randomBytes(12).toString("hex"), email, createHash("sha256").update(token).digest("hex"), ADMIN],
+    ),
+  );
+  const fresh = await browser.newContext();
+  const page = await fresh.newPage();
+  await page.goto(`/invite/${token}`);
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "Email me a sign-in link" }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  // The email's code is only kept as a hash, salted with this browser's request id: give the link a code this test
+  // knows, worked out the way the album does (src/lib/auth/sign-in-code.ts).
+  const requestId = (await fresh.cookies()).find((c) => c.name === "signin_request")?.value;
+  expect(requestId).toBeTruthy();
+  const code = "246810";
+  await expect
+    .poll(async () => (await withDb((c) => c.query(`UPDATE "MagicLinkToken" SET "codeHash" = $2 WHERE email = $1 AND "usedAt" IS NULL AND "codeHash" IS NOT NULL`, [email, createHash("sha256").update(`${requestId}:${code}`).digest("hex")]))).rowCount)
+    .toBe(1);
+  // Typed on the invitation page, where the form posts to /invite/<token>, not to /auth.
+  await page.getByLabel("Type the code from the email").fill("246 810");
+  await page.getByRole("button", { name: "Sign in with the code" }).click();
+  await page.waitForURL((u) => u.pathname === "/", { timeout: 20_000 });
+  const made = await withDb((c) => c.query(`SELECT role FROM "User" WHERE email = $1`, [email]));
+  expect(made.rows[0]).toMatchObject({ role: "MEMBER" });
+  await fresh.close();
+  // Nobody else in this file expects another member.
+  await withDb(async (c) => {
+    await c.query(`DELETE FROM "User" WHERE email = $1`, [email]);
+    await c.query(`DELETE FROM "Invite" WHERE email = $1`, [email]);
+  });
+});
+
 test("uploading a photo processes it and assigns it to the trip by date", async ({ context, page }) => {
   await signIn(context, ADMIN);
   await createTrip({ slug: "acadia", title: "Acadia", start: "2025-08-10", end: "2025-08-16", ownerEmail: ADMIN });
@@ -143,7 +194,7 @@ test("the pickers search rather than listing every trip and collection", async (
 
   // The front page finds a trip by name rather than asking anyone to scroll for it.
   await page.goto("/");
-  await page.getByLabel("Find a trip or collection by name").fill("Acadia");
+  await page.getByLabel("Find a trip or collection by its name").fill("Acadia");
   await page.getByRole("button", { name: "Find" }).click();
   await expect(page.getByRole("link", { name: /Acadia/ }).first()).toBeVisible();
   await expect(page.getByText(/1 trip matching/)).toBeVisible();
@@ -233,7 +284,7 @@ test("a share link opens the trip read-only, and stops working when rotated", as
   await crawler.close();
   await setVisibility("acadia", "LINK", "rotated-token");
   await page.goto("/share/e2e-share-token");
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
   await anon.close();
 });
 
@@ -391,17 +442,26 @@ test("one activity can be sent on its own link, which opens it and nothing else 
 
   // A new link retires the old one.
   await page.goto(`/trips/acadia/activities/${activityId}`);
+  // Replacing a link that was sent out is asked about first; saying no changes nothing.
+  page.once("dialog", (d) => d.dismiss());
+  await page.getByTestId("activity-share-rotate").click();
+  await expect(page.getByTestId("activity-shared")).toBeVisible();
+  expect((await withDb((c) => c.query(`SELECT "shareToken" FROM "Activity" WHERE id = $1`, [activityId]))).rows[0].shareToken).toBe(token);
+  page.once("dialog", (d) => d.accept());
   await page.getByTestId("activity-share-rotate").click();
   await expect(page.getByTestId("activity-shared")).toBeVisible();
   const stale = await anon.newPage();
   // A real 404, not a "Not found" page sent as 200: nothing streams before the link is found to be dead.
   expect((await stale.goto(`/share/a/${token}`))?.status()).toBe(404);
   await expect(stale.getByRole("heading", { name: "Ocean Path loop" })).toHaveCount(0);
+  // The friend holding the old link is told what happened and what to do.
+  await expect(stale.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
   expect((await stale.goto("/share/not-a-real-token"))?.status()).toBe(404);
   expect((await stale.goto("/trips/no-such-trip"))?.status()).toBe(404);
 
   // And stopping sharing closes it altogether.
   const fresh = (await withDb((c) => c.query(`SELECT "shareToken" FROM "Activity" WHERE id = $1`, [activityId]))).rows[0].shareToken as string;
+  page.once("dialog", (d) => d.accept());
   await page.getByTestId("activity-share-off").click();
   await expect(page.getByTestId("activity-share-on")).toBeVisible();
   const gone = await anon.newPage();
@@ -493,7 +553,7 @@ test("a trip can say who was on it, and stops collecting everybody else's photog
   const named = await withDb((c) => c.query(`SELECT u.email FROM "_TripParticipants" tp JOIN "User" u ON u.id = tp."B" JOIN "Trip" t ON t.id = tp."A" WHERE t.slug = 'acadia'`));
   expect(named.rows.map((r) => r.email)).toEqual([ADMIN]);
 
-  // The same photograph, uploaded again by the same outsider, is no longer swept onto the trip.
+  // Another photograph from that day and place, uploaded by the same outsider, is no longer swept onto the trip.
   await theirs.goto("/upload");
   await chooseFile(theirs, "photo-with-gps.jpg");
   await expect(theirs.getByTestId("upload-progress")).toHaveText("All 1 uploaded.", { timeout: 30_000 });
@@ -599,11 +659,14 @@ test("a photograph can be moved to the trash from an activity's own page", async
     await page.getByRole("button", { name: "Move to trash" }).click();
     await page.getByLabel("Why is it going to the trash?").selectOption("BLURRY");
     await page.getByRole("button", { name: "Move to trash" }).click();
-    await expect(page.getByRole("status")).toContainText("1 moved to the trash");
+    await expect(page.getByTestId("trash-undo")).toContainText("Moved 1 photo to the trash");
     await expect(page.locator(`li.tile-lazy:has(img[src*='/api/photos/${onIt}/'])`)).toHaveCount(0);
     const after = await withDb((c) => c.query(`SELECT "trashedAt", "trashReason" FROM "Photo" WHERE id = $1`, [onIt]));
     expect(after.rows[0].trashedAt).not.toBeNull();
     expect(after.rows[0].trashReason).toBe("BLURRY");
+    // Changed their mind: Undo puts it straight back.
+    await page.getByTestId("trash-undo").getByRole("button", { name: "Undo" }).click();
+    await expect.poll(async () => (await withDb((c) => c.query(`SELECT "trashedAt" FROM "Photo" WHERE id = $1`, [onIt]))).rows[0].trashedAt, { timeout: 20_000 }).toBeNull();
   } finally {
     await withDb((c) => c.query(`UPDATE "Photo" SET "activityId" = NULL, "trashedAt" = NULL, "trashedById" = NULL, "trashReason" = NULL, "trashNote" = NULL WHERE id = $1`, [onIt]));
   }
@@ -782,7 +845,7 @@ test("exposure warnings fire when widening and when lowering, and bulk actions a
   dialogText = "";
   page.once("dialog", (d) => { dialogText = d.message(); void d.accept(); });
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("added to the collection");
+  await expect(page.getByRole("status")).toContainText("1 photo added to Best of 2025.");
   expect(dialogText).toContain("only family members could see");
   await page.getByRole("button", { name: "Select photos" }).click();
   await page.locator("li button").first().click();
@@ -1094,7 +1157,7 @@ test("faces are found once an admin opts in, named with consent recorded, shown 
   await form.getByRole("checkbox", { name: /Recognize this person/ }).check();
   await form.getByRole("button", { name: "Name these faces" }).click();
   await expect(page.getByRole("link", { name: /Grandma Jo/ })).toBeVisible();
-  await expect(page.getByText("recognized · by birthday")).toBeVisible();
+  await expect(page.getByText("found in new photos · by birthday")).toBeVisible();
   const person = await withDb((c) => c.query('SELECT id, "faceIndexing", "faceIndexingSetById" FROM "Person" WHERE name = $1', ["Grandma Jo"]));
   expect(person.rows[0].faceIndexing).toBe(true);
   expect(person.rows[0].faceIndexingSetById).toBeTruthy();
@@ -1154,7 +1217,7 @@ test("a consented person is proposed on the next upload, names in the notes prop
   await form.getByRole("button", { name: "Name these faces" }).click();
   await expect(page.getByRole("link", { name: /Uncle Dan/ })).toBeVisible();
 
-  // The mock sidecar returns the same face for the same bytes, so the next upload of that image is a match.
+  // The mock sidecar returns the same face for the same picture, so the next upload of that image is a match.
   await page.goto("/upload");
   await chooseFile(page, "photo-with-gps.jpg");
   await expect(page.locator("img[src*='/api/photos/']")).toBeVisible({ timeout: 30_000 });
@@ -1186,7 +1249,7 @@ test("a consented person is proposed on the next upload, names in the notes prop
   await expect.poll(async () => { await page.reload(); return page.getByText(/Probably Biscuit/).count(); }, { timeout: 30_000, intervals: [1500] }).toBe(1);
   const biscuitConfirmed = async () => (await withDb((c) => c.query('SELECT count(*)::int AS n FROM "Face" f JOIN "Person" p ON p.id = f."personId" WHERE p.name = $1 AND f.status = $2', ["Biscuit", "CONFIRMED"]))).rows[0].n === 1;
   await clickUntil(page, () => page.getByRole("button", { name: /Yes, that's Biscuit/ }), biscuitConfirmed);
-  // The two fixture images have the same pixels, so Dan is proposed here too; saying no records a negative example.
+  // The two fixture images look the same, so Dan is proposed here too; saying no records a negative example.
   const danRow = page.getByTestId("proposal").filter({ hasText: "Uncle Dan" });
   await expect.poll(async () => { await page.reload(); return danRow.count(); }, { timeout: 30_000, intervals: [1500] }).toBe(1);
   const danRejected = async () => (await withDb((c) => c.query('SELECT count(*)::int AS n FROM "Face" f JOIN "Person" p ON p.id = f."proposedPersonId" WHERE p.name = $1 AND f.status = $2', ["Uncle Dan", "REJECTED"]))).rows[0].n === 1;
@@ -1254,7 +1317,7 @@ test("a trip and a collection each draw their own photographs by what they look 
 
   await page.goto("/trips/acadia");
   // Scoped to the trip's own tabs: "Graph" is also the album-wide one up in the site's nav.
-  await page.getByTestId("trip-tabs").getByRole("link", { name: "Graph", exact: true }).click();
+  await page.getByTestId("trip-tabs").getByRole("link", { name: "Look-alikes", exact: true }).click();
   await expect(page).toHaveURL(/\/trips\/acadia\/graph$/);
   await expect(page.getByRole("status")).toContainText(/\d+ items/);
   await expect(page.getByTestId("graph-canvas").locator("canvas").first()).toBeVisible();
@@ -1269,7 +1332,7 @@ test("a trip and a collection each draw their own photographs by what they look 
     .poll(async () => (await withDb((c) => c.query(`SELECT count(*)::int AS n FROM "CollectionItem" ci JOIN "Collection" c ON c.id = ci."collectionId" JOIN "Photo" p ON p.id = ci."photoId" WHERE c.slug = 'best-of-2025' AND p."embeddedAt" IS NOT NULL AND p.status = 'READY' AND p."trashedAt" IS NULL`))).rows[0].n, { timeout: 30_000, intervals: [500] })
     .toBeGreaterThan(1);
   await page.goto("/collections/best-of-2025");
-  await page.getByTestId("trip-tabs").getByRole("link", { name: "Graph", exact: true }).click();
+  await page.getByTestId("trip-tabs").getByRole("link", { name: "Look-alikes", exact: true }).click();
   await expect(page).toHaveURL(/\/collections\/best-of-2025\/graph$/);
   await expect(page.getByTestId("graph-canvas").locator("canvas").first()).toBeVisible();
 });
@@ -1331,8 +1394,9 @@ test("a member connects Google Photos, picks items on Google's page, gets them o
   const picker = page.getByTestId("google-picker");
   await expect(picker.getByRole("button", { name: "Pick from Google Photos" })).toBeVisible();
   await page.waitForLoadState("networkidle");
-  await picker.getByRole("button", { name: "Pick from Google Photos" }).click();
-  const [popup] = await Promise.all([context.waitForEvent("page"), picker.getByRole("link", { name: "Open Google Photos" }).click()]);
+  // The one press opens Google's page in a tab of its own. Waiting for that tab, rather than pressing "Open Google
+  // Photos again" after it, avoids a race: the stand-in page picks on sight, so the link can be gone before the click.
+  const [popup] = await Promise.all([context.waitForEvent("page"), picker.getByRole("button", { name: "Pick from Google Photos" }).click()]);
   await expect(popup.getByText("Mock Google Photos picker")).toBeVisible();
   await popup.close();
   // The "Copying 3 items" line can be skipped entirely when the copies are quick (the picker moves on to the review
@@ -1349,8 +1413,8 @@ test("a member connects Google Photos, picks items on Google's page, gets them o
   // Picking the same items again imports nothing.
   await page.goto("/upload");
   await page.waitForLoadState("networkidle");
-  await picker.getByRole("button", { name: "Pick from Google Photos" }).click();
-  const [popup2] = await Promise.all([context.waitForEvent("page"), picker.getByRole("link", { name: "Open Google Photos" }).click()]);
+  const [popup2] = await Promise.all([context.waitForEvent("page"), picker.getByRole("button", { name: "Pick from Google Photos" }).click()]);
+  await expect(popup2.getByText("Mock Google Photos picker")).toBeVisible();
   await popup2.close();
   await expect(picker.getByRole("alert")).toContainText("already in the album", { timeout: 30_000 });
   expect((await withDb((c) => c.query(`SELECT count(*)::int AS n FROM "Photo" WHERE "sourceKind" = 'GOOGLE_PICKER'`))).rows[0].n).toBe(3);
@@ -1395,7 +1459,11 @@ test("a pet tagged on a spotted animal is proposed on the next look-alike and co
   const info = dialog.getByTestId("lightbox-info");
   await expect(info.getByTestId("lightbox-edit")).toHaveAttribute("href", `/photos/${first.rows[0].id}`);
   await expect(info.getByText(`Uploaded by ${ADMIN_LABEL}`)).toBeVisible();
-  await expect(dialog.locator(`a[href*='/api/photos/${first.rows[0].id}/original']`)).toBeVisible();
+  // Full size opens the photo; Download and Download original save it (the viewer offers all three).
+  await expect(dialog.getByRole("link", { name: "Full size" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Full size" })).toHaveAttribute("href", new RegExp(`^/api/photos/${first.rows[0].id}/original\\?v=\\d+$`));
+  await expect(dialog.getByRole("link", { name: "Download", exact: true })).toHaveAttribute("href", new RegExp(`^/api/photos/${first.rows[0].id}/original\\?v=\\d+&download=1$`));
+  await expect(dialog.getByRole("link", { name: "Download original" })).toHaveAttribute("href", new RegExp(`^/api/photos/${first.rows[0].id}/original\\?v=\\d+&file=1&download=1$`));
   await info.getByRole("button", { name: "Change date" }).click();
   await info.getByLabel("Date taken").fill("2019-07-04T10:30");
   await info.getByRole("button", { name: "Save date" }).click();
@@ -1532,7 +1600,8 @@ test("a favorite leads the list, and a tile says what it is on hover", async ({ 
   // Read which card it is before marking it: the mark re-orders the grid, so asking afterwards asks about a
   // different card.
   const lastHeart = page.getByTestId("favorite-trip").last();
-  const favourited = await lastHeart.locator("xpath=ancestor::a").getAttribute("href");
+  // The heart sits beside the card's link, not inside it: the card's link is its title's.
+  const favourited = await lastHeart.locator("xpath=ancestor::div[.//h3/a][1]//h3/a").getAttribute("href");
   await lastHeart.click();
   await expect
     .poll(async () => {
@@ -1951,7 +2020,7 @@ test("a panorama is recognized, kept long, and shown as a panorama rather than a
   await expect(dialog).toBeVisible();
   // The drag really did look around, rather than being swallowed.
   expect(await view.evaluate((el) => el.scrollLeft)).not.toBe(scrolledFrom);
-  const counter = dialog.getByText(/^\d+ \/ \d+$/);
+  const counter = dialog.getByTestId("lightbox-counter");
   const before = await counter.textContent();
   await view.focus();
   await page.keyboard.press("ArrowRight");
@@ -1984,6 +2053,24 @@ test("a panorama is recognized, kept long, and shown as a panorama rather than a
     const touchDialog = touch.getByRole("dialog", { name: "Photo viewer" });
     await touchDialog.getByTestId("panorama-view").tap();
     await expect(touchDialog).toBeVisible();
+
+    // A flat photograph is made bigger by tapping twice, as the guide says, and back by tapping twice again. The
+    // double-click the phone also sends after the second tap must not undo it.
+    const flat = (await withDb((c) => c.query(`SELECT p.id FROM "Photo" p JOIN "Trip" t ON t.id = p."tripId" WHERE t.slug = 'acadia' AND p.kind = 'PHOTO' AND NOT p.panorama AND p.status = 'READY' AND p."trashedAt" IS NULL ORDER BY p."createdAt" LIMIT 1`))).rows[0].id as string;
+    await touch.goto("/trips/acadia/photos");
+    await touch.locator(`button:has(img[src*='/api/photos/${flat}/'])`).first().tap();
+    const zoomed = touch.getByRole("dialog", { name: "Photo viewer" }).getByTestId("lightbox-zoom").locator("img");
+    await expect(zoomed).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+    const doubleTap = async () => {
+      const box = (await zoomed.boundingBox())!;
+      await touch.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await touch.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    await doubleTap();
+    await expect(zoomed).toHaveCSS("transform", "matrix(2.5, 0, 0, 2.5, 0, 0)");
+    await touch.waitForTimeout(400);
+    await doubleTap();
+    await expect(zoomed).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
   } finally {
     await phone.close();
   }
@@ -2315,7 +2402,7 @@ test("the uploader reaches the phone's own storage, and names what it will not t
   await expect(page.getByRole("button", { name: "Browse files" })).toBeVisible();
   // And the short way round is still there for the usual case.
   await expect(page.locator("#photo-library-input")).toHaveAttribute("accept", "image/*,video/*");
-  await expect(page.getByRole("button", { name: "Photos and videos" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Choose photos" })).toBeVisible();
 
   // Because nothing narrows the chooser, a member can now pick anything — so anything unwanted is said out loud.
   await page.setInputFiles("#photo-file-input", { name: "tickets.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n") });
@@ -2427,9 +2514,9 @@ test("a batch keeps going when the member leaves the page, and what did not make
     else await route.fallback();
     answered.push(name);
   });
-  const jpeg = fs.readFileSync(fixture("photo-no-exif.jpg"));
-  const file = (name: string) => ({ name, mimeType: "image/jpeg", buffer: Buffer.concat([jpeg, Buffer.from(`\n<!-- ${name} ${tag} -->`)]) });
-  await page.locator("#photo-file-input").first().setInputFiles([`away-1-${tag}.jpg`, `away-2-${tag}.jpg`, `away-3-${tag}.jpg`, `refused-${tag}.jpg`].map(file));
+  const names = [`away-1-${tag}.jpg`, `away-2-${tag}.jpg`, `away-3-${tag}.jpg`, `refused-${tag}.jpg`];
+  const pictures = await Promise.all(names.map(() => newPicture("photo-no-exif.jpg")));
+  await page.locator("#photo-file-input").first().setInputFiles(names.map((name, i) => ({ name, mimeType: "image/jpeg", buffer: pictures[i] })));
 
   // Off to the home page while they are still on their way.
   await page.locator('header a[href="/"]').first().click();
@@ -2656,7 +2743,7 @@ test("photographs are taken off a trip and out of a collection, and stay in the 
 
 test("a file the album already has, sent to a trip or a collection, is put there instead of copied, and a collection takes uploads on its own page", async ({ context, page }) => {
   await signIn(context, ADMIN);
-  const bytes = Buffer.concat([fs.readFileSync(fixture("photo-with-gps.jpg")), Buffer.from(`\n<!-- filed not copied ${randomUUID()} -->`)]);
+  const bytes = await newPicture("photo-with-gps.jpg");
   const rows = async () => (await withDb((c) => c.query(`SELECT id, "tripId" FROM "Photo" WHERE "originalName" = 'filed.jpg' AND "trashedAt" IS NULL`))).rows as { id: string; tripId: string | null }[];
   const trip = (await withDb((c) => c.query(`SELECT id, slug FROM "Trip" WHERE slug = 'acadia'`))).rows[0] as { id: string; slug: string };
   const collection = (await withDb((c) => c.query(`SELECT id, slug FROM "Collection" ORDER BY "createdAt" LIMIT 1`))).rows[0] as { id: string; slug: string };
@@ -2683,7 +2770,7 @@ test("a file the album already has, sent to a trip or a collection, is put there
     await page.getByTestId("collection-upload-device").click();
     const here = page.getByTestId("collection-upload");
     // Something new first, which goes straight into the collection as it arrives.
-    const fresh = Buffer.concat([fs.readFileSync(fixture("photo-with-gps.jpg")), Buffer.from(`\n<!-- new to the album ${randomUUID()} -->`)]);
+    const fresh = await newPicture("photo-with-gps.jpg");
     await here.locator('input[type="file"]').first().setInputFiles({ name: "straight-in.jpg", mimeType: "image/jpeg", buffer: fresh });
     await expect
       .poll(async () => (await withDb((c) => c.query(`SELECT count(*)::int AS n FROM "CollectionItem" ci JOIN "Photo" p ON p.id = ci."photoId" WHERE p."originalName" = 'straight-in.jpg' AND ci."collectionId" = $1`, [collection.id]))).rows[0].n, { timeout: 60_000, intervals: [500] })
@@ -2704,7 +2791,7 @@ test("a file the album already has, sent to a trip or a collection, is put there
 test("the same file twice is one photograph, and the copies already in the album fold together", async ({ context, page }) => {
   await signIn(context, ADMIN);
   // One particular file, sent twice. The first goes up; the second is the same bytes and must add nothing.
-  const twice = Buffer.concat([fs.readFileSync(fixture("photo-with-gps.jpg")), Buffer.from("\n<!-- sent twice on purpose -->")]);
+  const twice = await newPicture("photo-with-gps.jpg");
   const rows = async () => (await withDb((c) => c.query(`SELECT count(*)::int AS n FROM "Photo" WHERE "originalName" = $1`, ["twice.jpg"]))).rows[0].n;
 
   await page.goto("/upload");
@@ -2754,13 +2841,14 @@ test("a photograph says it is done as soon as it is done, while the rest are sti
   await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 40, downloadThroughput: 5_000_000, uploadThroughput: 300_000 });
 
   const tag = randomUUID().slice(0, 8);
+  const pictures = await Promise.all(Array.from({ length: 4 }, () => newPicture("photo-with-gps.jpg")));
   const files = Array.from({ length: 4 }, (_, i) => ({
     name: `slow-${tag}-${i}.jpg`,
     mimeType: "image/jpeg",
     // The first is small and the rest are large on purpose. Sending them all has to take far longer than the wait
     // between asking, and the first one has to be finished and processed while the others are still climbing —
     // four of a size leaves that to chance, and a machine that processes slowly enough finishes the batch first.
-    buffer: Buffer.concat([fs.readFileSync(fixture("photo-with-gps.jpg")), Buffer.alloc(i === 0 ? 150_000 : 3_000_000, i + 1), Buffer.from(`\n<!-- ${randomUUID()} -->`)]),
+    buffer: Buffer.concat([pictures[i], Buffer.alloc(i === 0 ? 150_000 : 3_000_000, i + 1)]),
   }));
   const started = Date.now();
   await page.locator("#photo-file-input").setInputFiles(files);
@@ -2800,9 +2888,9 @@ test("a batch whose progress checks go missing keeps its photographs, and says s
     }
     return route.continue();
   });
-  const base = fs.readFileSync(fixture("photo-with-gps.jpg"));
+  const pictures = await Promise.all([1, 2, 3].map(() => newPicture("photo-with-gps.jpg")));
   await page.locator('input[type="file"]').first().setInputFiles(
-    [1, 2, 3].map((n) => ({ name: `blip-${n}.jpg`, mimeType: "image/jpeg", buffer: Buffer.concat([base, Buffer.from(`\n<!-- ${randomUUID()} -->`)]) })),
+    [1, 2, 3].map((n) => ({ name: `blip-${n}.jpg`, mimeType: "image/jpeg", buffer: pictures[n - 1] })),
   );
 
   // It says it has lost touch, and fails nothing.
@@ -3171,6 +3259,13 @@ test("a trip opens on its timeline, which can be asked for one photograph and st
   expect(labels.indexOf("Photos")).toBeGreaterThan(labels.indexOf("Map"));
   expect(labels.indexOf("Overview")).toBeGreaterThan(labels.indexOf("Photos"));
   expect(labels[labels.length - 1]).toBe("Settings");
+  // Each tab has its own page title, and on a phone the tabs wrap rather than running off the side.
+  await page.goto("/trips/acadia/map");
+  await expect(page).toHaveTitle(/^Map · .*Acadia/);
+  await page.setViewportSize({ width: 360, height: 740 });
+  const box = await page.getByTestId("trip-tabs").getByRole("link", { name: "Overview" }).boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // The address it used to live at still works, so a link somebody kept goes on working.
   await page.goto("/trips/acadia/timeline");
@@ -3361,12 +3456,13 @@ test("the map's rings can be colored by day, by activity, or by who uploaded, an
   await blankTiles(page);
   await page.goto("/trips/acadia/map");
   await expect(page.getByTestId("map-count")).toBeVisible();
-  // The bar across the top fits a laptop for an admin, who has the most places to go: nothing scrolls sideways, Sign
-  // out is on screen, and the rest is one press away behind "More", from the keyboard too.
-  for (const width of [1280, 1366, 1440]) {
+  // The bar across the top fits a laptop for an admin, who has the most places to go: nothing scrolls sideways, the
+  // search box and More are on screen, and the rest is one press away behind "More", from the keyboard too.
+  for (const width of [1024, 1263, 1280, 1366, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-    await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport();
+    await expect(page.getByRole("searchbox", { name: "Search photos" }).first()).toBeInViewport();
+    await expect(page.getByTestId("nav-more")).toBeInViewport();
   }
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByTestId("nav-more").focus();
@@ -3597,7 +3693,8 @@ test("the activities list, the photos grids and the trips list can each be put i
     await page.getByTestId("trips-order-oldest").click();
     await expect(page).toHaveURL(/order=oldest/);
     const earliest = (await withDb((c) => c.query(`SELECT title FROM "Trip" ORDER BY "startDate" ASC, id ASC LIMIT 1`))).rows[0].title as string;
-    await expect(page.locator("a[href^='/trips/'] h3").first()).toHaveText(earliest);
+    // A card's title is a heading holding the card's link (the link is stretched over the card, the heart beside it).
+    await expect(page.locator("h3 > a[href^='/trips/']").first()).toHaveText(earliest);
   } finally {
     await withDb((c) => c.query(`DELETE FROM "Activity" WHERE id = $1`, [extra]));
   }
@@ -3653,7 +3750,7 @@ test("the phone menu reaches the account page, and scrolls to Sign out on a shor
   // A phone on its side: far shorter than an admin's list of places to go.
   await page.setViewportSize({ width: 740, height: 340 });
   await page.goto("/");
-  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByTestId("nav-menu").click();
   const panel = page.locator("#mobile-nav-panel");
   // The panel scrolls itself (#110), since the sticky header stays put however the page is scrolled.
   const signOut = panel.getByRole("button", { name: "Sign out" });
@@ -3665,11 +3762,17 @@ test("the phone menu reaches the account page, and scrolls to Sign out on a shor
   // Escape closes it, as it does the laptop's More menu.
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
-  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByTestId("nav-menu").click();
   // And the account page is a press away on a phone too (#109).
   await panel.getByTestId("mobile-account").click();
   await expect(page).toHaveURL(/\/account$/);
   await expect(panel).toHaveCount(0);
+  // On a small phone Search, Help and the Menu button are all in the bar, in words, and nothing scrolls sideways.
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(page.getByTestId("nav-search")).toBeInViewport();
+  await expect(page.getByTestId("nav-help")).toBeInViewport();
+  await expect(page.getByTestId("nav-menu")).toHaveText(/Menu/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   await page.setViewportSize({ width: 1280, height: 720 });
 });
 

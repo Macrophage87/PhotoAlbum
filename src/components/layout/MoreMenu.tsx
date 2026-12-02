@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { NavLink } from "./MobileNav";
+import { SignOutButton } from "./SignOutButton";
 
 /**
  * The links a member reaches for now and then, folded behind one button so the everyday ones fit across a laptop.
@@ -11,7 +12,7 @@ import type { NavLink } from "./MobileNav";
  * A button and a list, the plainest menu there is: it opens on a click, Enter or Space; Escape or a click anywhere
  * else closes it and hands focus back to the button; and it closes itself once a link has taken you somewhere.
  */
-export function MoreMenu({ links, account }: { links: NavLink[]; /** Who is signed in, shown at the head of the menu with the way to their account. */ account?: { label: string; title: string } | null }) {
+export function MoreMenu({ links, account, signOut = false }: { links: NavLink[]; /** Who is signed in, shown at the head of the menu with the way to their account. */ account?: { label: string; title: string } | null; /** Sign out at the foot of the menu, asked about first. */ signOut?: boolean }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -71,10 +72,17 @@ export function MoreMenu({ links, account }: { links: NavLink[]; /** Who is sign
                   className={`block px-3 py-2 hover:bg-surface-alt ${pathname === l.href ? "font-medium text-primary" : ""}`}
                 >
                   {l.label}
+                  {l.hint && <span className="block text-xs text-muted font-normal">{l.hint}</span>}
                 </Link>
               </li>
             ))}
           </ul>
+          {signOut && (
+            <>
+              <div className="my-1 border-t border-border" />
+              <SignOutButton className="block w-full text-left px-3 py-2 hover:bg-surface-alt" />
+            </>
+          )}
         </div>
       )}
     </div>

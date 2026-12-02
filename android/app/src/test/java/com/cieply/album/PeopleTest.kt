@@ -108,6 +108,9 @@ class PeopleTest {
     fun `a photo in a grid is said by what it is, its day and its words`() {
         assertEquals("Photo, Tue, Aug 12, 2025, Lunch", PeopleJson.tileWords(AlbumItem("a", "/t", "2025-08-12", false, true, caption = "Lunch", title = "T")))
         assertEquals("Video", PeopleJson.tileWords(AlbumItem("a", "/t", null, true, true)))
+        // Photos with no words are told apart by where they are in the grid and where they were taken.
+        assertEquals("Photo 3 of 30, Tue, Aug 12, 2025, Wellfleet", PeopleJson.tileWords(AlbumItem("a", "/t", "2025-08-12", false, true, place = "Wellfleet"), 2, 30))
+        assertEquals("Photo, Tue, Aug 12, 2025", PeopleJson.tileWords(AlbumItem("a", "/t", "2025-08-12", false, true), 0, 1))
     }
 
     @Test

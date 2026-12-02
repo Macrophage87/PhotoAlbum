@@ -60,6 +60,8 @@ describe("family comments stay in the family", () => {
       "src/lib/people/forget.ts",
       "src/app/people/forgotten/page.tsx",
       "src/lib/auth/remove-member.ts",
+      // A member's download of their own things: only the comments they wrote themselves.
+      "src/lib/account/export.ts",
     ]);
     const root = process.cwd();
     const found: string[] = [];

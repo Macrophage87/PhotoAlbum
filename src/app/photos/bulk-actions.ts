@@ -20,6 +20,7 @@ import { readableTitle } from "@/lib/photos/readable-text";
 import { rejudgeFromAction } from "@/lib/annotation/rejudge-notice";
 import { placeFromMembersOnly } from "@/lib/annotation/members-only";
 import { anyRelaxedRelease, noteRelaxedRelease } from "@/lib/annotation/relaxed-release";
+import type { BulkOutcome } from "@/lib/photos/bulk-words";
 
 const ids = z.array(z.string().min(1)).min(1).max(500);
 
@@ -27,27 +28,43 @@ const ids = z.array(z.string().min(1)).min(1).max(500);
  * File a trip's selection on one of its activities, or on none. Either way it is a member's choice, recorded as one,
  * so neither the activity's hours nor a corrected date undo it later.
  */
-export async function bulkAssignActivity(photoIds: string[], activityId: string | null): Promise<void> {
+export async function bulkAssignActivity(photoIds: string[], activityId: string | null): Promise<BulkOutcome> {
   const user = await requireUserOrThrow();
   // A selection reaches across the family's photos; a bulk change touches only the part of it this member may change.
-  const list = await editableMediaIds(user, ids.parse(photoIds));
-  if (!list.length) return;
+  const asked = ids.parse(photoIds);
+  const list = await editableMediaIds(user, asked);
+  const skipped = await notYoursOf(asked, list);
+  if (!list.length) return { changed: 0, already: 0, ...skipped };
+  let changed = 0;
   if (activityId) {
     const activity = await db.activity.findUnique({ where: { id: activityId, trip: { deletingAt: null } }, select: { tripId: true } });
-    if (!activity) return;
-    await onActivity(() => db.photo.updateMany({ where: { id: { in: list }, tripId: activity.tripId }, data: { activityId, activitySetById: user.id } }));
+    if (!activity) return { changed: 0, already: 0, ...skipped };
+    changed = (await onActivity(() => db.photo.updateMany({ where: { id: { in: list }, tripId: activity.tripId }, data: { activityId, activitySetById: user.id } }))).count;
   } else {
     // Only a photograph on a trip has activities to stay off.
-    await db.photo.updateMany({ where: { id: { in: list }, tripId: { not: null } }, data: { activityId: null, activitySetById: user.id } });
+    changed = (await db.photo.updateMany({ where: { id: { in: list }, tripId: { not: null } }, data: { activityId: null, activitySetById: user.id } })).count;
   }
   revalidatePath("/trips", "layout");
+  return { changed, already: 0, ...skipped };
 }
 
-export async function bulkMoveToTrip(photoIds: string[], tripId: string | null): Promise<void> {
+/** How many of a selection were left out as somebody else's, and whose they are, for the words said afterwards. */
+async function notYoursOf(asked: string[], mine: string[]): Promise<{ notYours: number; owners: string[] }> {
+  const kept = new Set(mine);
+  const others = asked.filter((id) => !kept.has(id));
+  if (!others.length) return { notYours: 0, owners: [] };
+  const rows = await db.photo.findMany({ where: { id: { in: others } }, select: { uploader: { select: { name: true, email: true } } } });
+  const owners = [...new Set(rows.map((r) => r.uploader.name?.trim() || r.uploader.email.split("@")[0] || "a family member"))];
+  return { notYours: rows.length, owners };
+}
+
+export async function bulkMoveToTrip(photoIds: string[], tripId: string | null): Promise<BulkOutcome> {
   const user = await requireUserOrThrow();
-  const list = await editableMediaIds(user, ids.parse(photoIds));
-  if (!list.length) return;
-  if (tripId && !(await db.trip.findUnique({ where: { id: tripId, deletingAt: null }, select: { id: true } }))) return;
+  const asked = ids.parse(photoIds);
+  const list = await editableMediaIds(user, asked);
+  const skipped = await notYoursOf(asked, list);
+  if (!list.length) return { changed: 0, already: 0, ...skipped };
+  if (tripId && !(await db.trip.findUnique({ where: { id: tripId, deletingAt: null }, select: { id: true } }))) return { changed: 0, already: 0, ...skipped };
   // A new trip is a fresh start: whatever was chosen about the old trip's activities means nothing on this one, so
   // each is filed by its time, as an upload into the trip would be. Those already on it stay exactly as they are.
   const moving = (await db.photo.findMany({ where: { id: { in: list } }, select: { id: true, tripId: true } })).filter((p) => p.tripId !== tripId).map((p) => p.id);
@@ -58,16 +75,20 @@ export async function bulkMoveToTrip(photoIds: string[], tripId: string | null):
   // Onto no trip: its words are shown at the album's level now (see rejudgeNameCheck).
   else if (moving.length && (await anyRelaxedRelease())) await rejudgeFromAction({ recheck: {} });
   revalidatePath("/", "layout");
+  return { changed: moving.length, already: list.length - moving.length, ...skipped };
 }
 
 /** Move a selection to the trash, all for the same reason. Nothing is deleted; an admin decides what happens next. */
-export async function bulkTrash(photoIds: string[], reason: string, note: string): Promise<number> {
+export async function bulkTrash(photoIds: string[], reason: string, note: string): Promise<string[]> {
   const user = await requireUserOrThrow();
   const list = ids.parse(photoIds);
   const v = trashSchema.parse({ reason, note });
-  const r = await db.photo.updateMany({ where: { id: { in: list }, trashedAt: null }, data: { trashedAt: new Date(), trashedById: user.id, trashReason: v.reason, trashNote: v.note || null } });
+  // Answers which went, so "Moved 3 photos to the trash" counts those and not one somebody else had already moved.
+  const at = new Date();
+  await db.photo.updateMany({ where: { id: { in: list }, trashedAt: null }, data: { trashedAt: at, trashedById: user.id, trashReason: v.reason, trashNote: v.note || null } });
+  const went = await db.photo.findMany({ where: { id: { in: list }, trashedAt: at, trashedById: user.id }, select: { id: true } });
   revalidatePath("/", "layout");
-  return r.count;
+  return went.map((p) => p.id);
 }
 
 /** Pin every selected item to one spot (a group of prints from the same place). */

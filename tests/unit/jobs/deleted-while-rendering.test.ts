@@ -16,16 +16,19 @@ vi.mock("@/lib/jobs/boss", () => ({ enqueue: async () => {} }));
 const meanwhile = vi.hoisted(() => ({ run: null as null | (() => Promise<void>), fail: false }));
 vi.mock("@/lib/images/renditions", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/images/renditions")>();
+  const slow = async (...args: Parameters<typeof real.makeRenditions>) => {
+    const run = meanwhile.run;
+    meanwhile.run = null;
+    if (run) await run();
+    const made = await real.makeRenditions(...args);
+    if (meanwhile.fail) throw new Error("rendering failed");
+    return made;
+  };
   return {
     ...real,
-    makeRenditions: async (...args: Parameters<typeof real.makeRenditions>) => {
-      const run = meanwhile.run;
-      meanwhile.run = null;
-      if (run) await run();
-      const made = await real.makeRenditions(...args);
-      if (meanwhile.fail) throw new Error("rendering failed");
-      return made;
-    },
+    makeRenditions: slow,
+    // The job calls this one; in a test the pictures are small, so it is the same thing.
+    makeRenditionsSafely: slow,
   };
 });
 

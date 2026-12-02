@@ -16,9 +16,26 @@ describe("alt text for an item with no caption or title", () => {
     expect(toGridPhoto(card({ kind: "SCAN", takenAt: null })).alt).toBe("3D scan");
   });
 
-  it("reads a member the file's name, and anybody a caption", () => {
-    expect(toGridPhoto(card(), null, { id: "m", role: "MEMBER" }).alt).toBe("Mum at Hopkins oncology.jpg");
+  it("never reads a member the file's name either, and anybody a caption", () => {
+    expect(toGridPhoto(card(), null, { id: "m", role: "MEMBER" }).alt).toBe("Photo taken August 12, 2025");
+    expect(toGridPhoto(card({ placeName: "Lake house" }), null, { id: "m", role: "MEMBER" }).alt).toBe("Photo taken August 12, 2025 at Lake house");
     expect(toGridPhoto(card({ caption: "On the porch" })).alt).toBe("On the porch");
+  });
+
+  it("reads the helper's description, first sentence only, to whoever may read it", () => {
+    const described = card({ annotation: { description: "Two children build a sandcastle on a windy beach. Gulls overhead." }, annotationMembersOnly: true });
+    const member = { id: "m", role: "MEMBER" } as const;
+    expect(toGridPhoto(described, null, member).alt).toBe("Two children build a sandcastle on a windy beach.");
+    // Written from the family's notes or names: a stranger hears only the day.
+    expect(toGridPhoto(described).alt).toBe("Photo taken August 12, 2025");
+    expect(toGridPhoto(card({ annotation: { description: "A sandcastle." }, annotationMembersOnly: false })).alt).toBe("A sandcastle.");
+    // The uploader's notes are the family's, like the description written from them.
+    expect(toGridPhoto(card({ context: "Grandma Jo's 80th" }), null, member).alt).toBe("Grandma Jo's 80th");
+    expect(toGridPhoto(card({ context: "Grandma Jo's 80th" })).alt).toBe("Photo taken August 12, 2025");
+  });
+
+  it("prefers a title to a description", () => {
+    expect(toGridPhoto(card({ title: "Mail boat lunch", annotation: { description: "A boat." }, annotationMembersOnly: false })).alt).toBe("Mail boat lunch");
   });
 });
 

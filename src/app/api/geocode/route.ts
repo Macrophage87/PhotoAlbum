@@ -6,7 +6,9 @@ export type GeocodeHit = { label: string; lat: number; lng: number };
 /**
  * Address lookup for "Set a place", members only. The query goes to the configured Nominatim-compatible endpoint from
  * the server (never from the browser), with the album's own identification as that service's policy asks; nothing
- * about the photo travels with it. Answers are cached briefly so repeated searches for one place cost one request.
+ * about the photo travels with it. What was typed is often a home address, so the server keeps nothing of it: no
+ * copy of the answer in its data cache (which is kept on disk, keyed by the address asked for). Only the member's
+ * own browser keeps the answer, for five minutes.
  */
 export async function GET(request: Request) {
   const viewer = await getViewer();
@@ -21,7 +23,7 @@ export async function GET(request: Request) {
   u.searchParams.set("limit", "6");
   u.searchParams.set("addressdetails", "0");
   try {
-    const res = await fetch(u, { headers: { "user-agent": `FamilyAlbum/1.0 (${new URL(e.APP_URL).host})`, accept: "application/json", "accept-language": "en" }, signal: AbortSignal.timeout(8000), next: { revalidate: 3600 } });
+    const res = await fetch(u, { headers: { "user-agent": `FamilyAlbum/1.0 (${new URL(e.APP_URL).host})`, accept: "application/json", "accept-language": "en" }, signal: AbortSignal.timeout(8000), cache: "no-store" });
     if (!res.ok) return Response.json({ hits: [], error: `lookup failed (${res.status})` }, { status: 502 });
     const rows = (await res.json()) as { display_name?: string; lat?: string; lon?: string }[];
     const hits: GeocodeHit[] = rows

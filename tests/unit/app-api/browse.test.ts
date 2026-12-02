@@ -61,6 +61,16 @@ describe("browsing the whole album from the app", () => {
     expect(second.items.map((i: { id: string }) => i.id)).toEqual([early, undated]);
   });
 
+  it("pages by position, carrying the first page's count, across into the undated", async () => {
+    const { encodeCursor } = await import("@/lib/photos/keyset");
+    const columns = [{ field: "takenAt" as const, dir: "desc" as const, nullsLast: true }];
+    const at = async (id: string) => encodeCursor(await db.photo.findUniqueOrThrow({ where: { id }, select: { id: true, takenAt: true } }), columns);
+    const after = await (await timeline(req(`/api/v1/album/timeline?from=${encodeURIComponent(`${await at(late)}~3`)}`, token))).json();
+    expect(after).toMatchObject({ total: 3, next: null });
+    expect(after.items.map((i: { id: string }) => i.id)).toEqual([early, undated]);
+    expect(await ids(await timeline(req(`/api/v1/album/timeline?from=${encodeURIComponent(`${await at(early)}~3`)}`, token)))).toEqual([undated]);
+  });
+
   it("narrows the timeline as the website does: words, year, who is in it, who sent it", async () => {
     expect(await ids(await timeline(req("/api/v1/album/timeline?q=lighthouse", token)))).toEqual([early]);
     expect(await ids(await timeline(req("/api/v1/album/timeline?year=2024", token)))).toEqual([early]);

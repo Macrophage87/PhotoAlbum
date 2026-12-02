@@ -28,6 +28,12 @@ export const DIGEST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const DIGEST_LONGEST_WINDOW_MS = 21 * 24 * 60 * 60 * 1000;
 /** A run within this long of the last email to somebody skips them, so a retried or doubled job sends nobody two. */
 export const DIGEST_MIN_GAP_MS = 6 * 24 * 60 * 60 * 1000;
+/**
+ * The week an email covers ends this long before it is sent, and the next one starts there. An item counts once it
+ * is ready, and a Saturday-night import or a clip uploaded just before nine is still being processed when the email
+ * goes: it is told of next week rather than in neither.
+ */
+export const DIGEST_SETTLE_MS = 12 * 60 * 60 * 1000;
 export const MOST_PICTURES = 4;
 
 /**
@@ -174,7 +180,9 @@ const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
  * and the List-Unsubscribe headers let a mail program turn it off in one press of its own (RFC 8058).
  */
 export function digestEmail(to: string, news: WhatsNew, appUrl: string, unsubscribe: string): Mail {
-  const album = new URL("/", appUrl).toString();
+  // "New this week": everything the email counts, trip by trip, including photos on no trip. Opened without a
+  // session it goes through sign-in and lands there afterwards.
+  const album = new URL("/new", appUrl).toString();
   const page = new URL(`/unsubscribe?${unsubscribe}`, appUrl).toString();
   const oneClick = new URL(`/api/digest/unsubscribe?${unsubscribe}`, appUrl).toString();
   const lines = digestLines(news);
@@ -185,9 +193,9 @@ export function digestEmail(to: string, news: WhatsNew, appUrl: string, unsubscr
     ...lines.map((l) => `- ${l}`),
     "",
     ...(unseen ? [unseen, ""] : []),
-    `Open the album: ${album}`,
+    `See what is new: ${album}`,
     "",
-    `You get this email because you asked for it on your account page. To stop it: ${page}`,
+    `You get this email because the weekly email is switched on for you. To stop it: ${page}`,
   ].join("\n");
   const pictures = news.pictures
     .map((p) => `<img src="${escapeHtml(new URL(`/api/photos/${p.id}/preview?v=${p.imageVersion}`, appUrl).toString())}" width="140" alt="New photo in the family album" style="margin:0 6px 6px 0;border-radius:6px;max-width:140px;height:auto">`)
@@ -198,8 +206,8 @@ export function digestEmail(to: string, news: WhatsNew, appUrl: string, unsubscr
     `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>`,
     pictures ? `<p><a href="${escapeHtml(album)}">${pictures}</a></p>` : "",
     unseen ? `<p>${escapeHtml(unseen)}</p>` : "",
-    `<p><a href="${escapeHtml(album)}" style="display:inline-block;background:#1e3a5f;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">Open the family album</a></p>`,
-    `<p style="font-size:13px;color:#6b7280">You get this email because you asked for it on your account page. <a href="${escapeHtml(page)}">Stop these weekly emails</a>.</p>`,
+    `<p><a href="${escapeHtml(album)}" style="display:inline-block;background:#1e3a5f;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">See what is new</a></p>`,
+    `<p style="font-size:13px;color:#6b7280">You get this email because the weekly email is switched on for you. <a href="${escapeHtml(page)}">Stop these weekly emails</a>.</p>`,
     `</div>`,
   ].join("");
   return {
@@ -233,9 +241,11 @@ export async function sendWeeklyDigests(now = new Date()): Promise<{ sent: numbe
   let nothingNew = 0;
   let failed = 0;
   for (const member of members) {
-    const since = new Date(Math.max(now.getTime() - DIGEST_LONGEST_WINDOW_MS, member.digestSentAt?.getTime() ?? now.getTime() - DIGEST_WINDOW_MS));
+    // Both ends held back by DIGEST_SETTLE_MS, so last week's window ends where this one starts.
+    const until = new Date(now.getTime() - DIGEST_SETTLE_MS);
+    const since = new Date(Math.max(now.getTime() - DIGEST_LONGEST_WINDOW_MS, (member.digestSentAt?.getTime() ?? now.getTime() - DIGEST_WINDOW_MS) - DIGEST_SETTLE_MS));
     try {
-      const news = await whatsNew(member.id, since, now);
+      const news = await whatsNew(member.id, since, until);
       if (isEmpty(news)) {
         nothingNew++;
         continue;

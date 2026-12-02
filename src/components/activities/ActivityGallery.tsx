@@ -6,6 +6,7 @@ import { Button } from "@/components/ui";
 import { bulkTakeOffActivity } from "@/app/photos/activity-actions";
 import { bulkTrash } from "@/app/photos/bulk-actions";
 import { BulkTrashControl } from "@/components/photos/TrashButton";
+import { TrashUndoNotice } from "@/components/photos/TrashUndo";
 
 /**
  * An activity's photographs, with a way to take one off it.
@@ -35,6 +36,7 @@ export function ActivityGallery({ photos, emptyMessage }: { photos: GridPhoto[];
 
   return (
     <div className="space-y-3">
+      <TrashUndoNotice />
       <div className="flex flex-wrap items-center gap-2">
         {selecting ? (
           <>
@@ -45,10 +47,11 @@ export function ActivityGallery({ photos, emptyMessage }: { photos: GridPhoto[];
               count={ids.length}
               disabled={!ids.length || pending}
               onTrash={async (reason, note) => {
-                const n = await bulkTrash(ids, reason, note);
+                const went = await bulkTrash(ids, reason, note);
                 setSelected(new Set());
                 setSelecting(false);
-                setNotice(`${n} moved to the trash. An admin can put ${n === 1 ? "it" : "them"} back from the trash on the Admin page.`);
+                // Said, with Undo, by the notice above the grid.
+                return went;
               }}
             />
             <Button size="sm" variant="ghost" onClick={() => { setSelecting(false); setSelected(new Set()); }}>Cancel</Button>

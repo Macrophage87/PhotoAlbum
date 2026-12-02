@@ -59,7 +59,8 @@ export async function updatePhoto(id: string, fd: FormData): Promise<void> {
   if (!photo) throw new Error("Photo not found");
   const v = updateSchema.parse({ title: fd.get("title") ?? undefined, caption: fd.get("caption") ?? "", context: fd.get("context") ?? "", tripId: fd.get("tripId") ?? "", activityId: fd.get("activityId") ?? undefined });
 
-  if (v.tripId && !(await db.trip.findUnique({ where: { id: v.tripId, deletingAt: null }, select: { id: true } }))) throw new Error("That trip no longer exists");
+  // Said on the page (a thrown message never reaches the member in a production build).
+  if (v.tripId && !(await db.trip.findUnique({ where: { id: v.tripId, deletingAt: null }, select: { id: true } }))) redirect(`/photos/${id}?notice=trip-gone`);
 
   // Which activity, and whose answer that is. "auto" hands the question back to the clock; an activity, or "" for
   // none at all, is the member's own answer, which the activity's hours then respect. Saving the form without
@@ -111,13 +112,14 @@ export async function updatePhoto(id: string, fd: FormData): Promise<void> {
 export async function trashPhoto(id: string, fd: FormData): Promise<void> {
   const user = await requireUserOrThrow();
   const v = trashSchema.parse({ reason: fd.get("reason"), note: fd.get("note") ?? "" });
-  const photo = await db.photo.findUnique({ where: { id }, select: { trashedAt: true, trip: { select: { slug: true } } } });
+  const photo = await db.photo.findUnique({ where: { id }, select: { trashedAt: true } });
   if (!photo) return;
   if (!photo.trashedAt) {
     await db.photo.update({ where: { id }, data: { trashedAt: new Date(), trashedById: user.id, trashReason: v.reason, trashNote: v.note || null } });
   }
   revalidatePath("/", "layout");
-  redirect(photo.trip ? `/trips/${photo.trip.slug}/photos` : "/upload");
+  // Kept on its page, which now says it is in the trash with Undo beside it and the way back to its trip's
+  // photographs: never somewhere unrelated, such as the Upload page for a photo on no trip.
 }
 
 export async function reprocessPhoto(id: string): Promise<void> {
@@ -146,7 +148,7 @@ export async function setAsCover(id: string): Promise<void> {
   const photo = await db.photo.findUnique({ where: { id }, select: { tripId: true, status: true, trashedAt: true, width: true, trip: { select: { slug: true, createdById: true } } } });
   if (!photo?.tripId || !photo.trip) return;
   if (!canEditContainer(user, photo.trip)) throw new Error(NOT_YOUR_CONTAINER);
-  if (!isCoverable(photo)) throw new Error("Only a finished photo can be the cover");
+  if (!isCoverable(photo)) redirect(`/photos/${id}?notice=not-coverable`);
   await db.trip.update({ where: { id: photo.tripId }, data: { coverPhotoId: id } });
   revalidatePath(`/trips/${photo.trip!.slug}`, "layout");
   revalidatePath("/");

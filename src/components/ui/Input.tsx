@@ -1,7 +1,9 @@
 import type { InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 
+// Outlined in the control border (3:1 on every surface), so the box can be seen on a white card. At least 44px tall, and
+// the focus ring is the site-wide one (globals.css).
 const field =
-  "w-full h-10 px-3 rounded-theme border border-border bg-surface text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-ring";
+  "w-full min-h-11 px-3 py-2 rounded-theme border border-control bg-surface text-text placeholder:text-muted";
 /**
  * A date or time field is drawn by the browser, and it picks its colours from `color-scheme` rather than from ours.
  * The album is a light page, so say so: without it a browser in dark mode renders the calendar, and the text in the
@@ -19,7 +21,7 @@ export function Select({ className = "", ...props }: SelectHTMLAttributes<HTMLSe
 }
 
 export function Textarea({ className = "", ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className={`${field} h-auto py-2 ${className}`} {...props} />;
+  return <textarea className={`${field} ${className}`} {...props} />;
 }
 
 export function Label({ children, htmlFor, className = "" }: { children: React.ReactNode; htmlFor?: string; className?: string }) {
@@ -30,7 +32,8 @@ export function Label({ children, htmlFor, className = "" }: { children: React.R
   );
 }
 
-export function FieldError({ children }: { children?: string | null }) {
+/** Announced as it appears; give it an `id` and point the field's `aria-describedby` at it. */
+export function FieldError({ children, id }: { children?: string | null; id?: string }) {
   if (!children) return null;
-  return <p className="text-sm text-red-600 mt-1">{children}</p>;
+  return <p id={id} role="alert" className="text-sm text-red-700 mt-1">{children}</p>;
 }

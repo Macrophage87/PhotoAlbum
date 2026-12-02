@@ -6,6 +6,18 @@ const boolish = z
   .optional()
   .transform((v) => v === undefined || v === "" ? undefined : envFlag(v));
 
+/**
+ * MIN_APP_VERSION as a number, or undefined for no minimum. Read on every request, so a mistyped value (a version name
+ * such as 1.2026.1201.2210 instead of the version code) must not take the whole album down: it is ignored, and said so.
+ */
+function appVersionFloor(v: string | undefined): number | undefined {
+  const raw = v?.trim() ?? "";
+  if (raw === "" || /^0+$/.test(raw)) return undefined;
+  if (/^\d{1,9}$/.test(raw)) return Number(raw);
+  console.warn(`[env] MIN_APP_VERSION=${JSON.stringify(raw)} is not a version code (a whole number, such as the "versionCode" the Android release prints), so no minimum is applied`);
+  return undefined;
+}
+
 /** A URL that may be left blank: .env.example ships the optional endpoints
  *  as `NAME=`, and an empty value means "unset" (zod's url() check would
  *  otherwise reject the empty string before any transform runs). */
@@ -27,6 +39,9 @@ const schema = z.object({
   SMTP_USER: z.string().optional().transform((v) => (v ? v : undefined)),
   SMTP_PASS: z.string().optional().transform((v) => (v ? v : undefined)),
   SMTP_SECURE: boolish.transform((v) => v ?? false),
+  // Refuse to send over a mail connection that does not switch to TLS (see smtpRequiresTls in src/lib/auth/email.ts).
+  // Unset: on for any relay but one on this machine or this compose network; false turns it off.
+  SMTP_REQUIRE_TLS: boolish,
   SMTP_FROM: z.string().default("Family Album <album@localhost>"),
   // "tiered" is Option 2: originals move to S3 once processed, and S3 moves them to Glacier Instant Retrieval later.
   STORAGE_DRIVER: z.enum(["local", "tiered"]).default("local"),
@@ -44,8 +59,15 @@ const schema = z.object({
   // Short clips only: longer videos go to YouTube. Phone video runs 65 to 400 MB per minute, hence the separate byte cap.
   MAX_CLIP_SECONDS: z.coerce.number().int().positive().default(90),
   MAX_VIDEO_UPLOAD_BYTES: z.coerce.number().int().positive().default(1024 * 1024 * 1024),
+  // The oldest Android app (its version code) the album still answers; older ones are told to update. Blank or 0: no
+  // minimum. A value that is not a whole number is ignored with a warning, never a reason for the site not to start.
+  MIN_APP_VERSION: z.string().optional().transform(appVersionFloor),
   // 3D scans: a gaussian-splat .ply from a phone scanner is often several hundred MB, so scans get their own cap.
   MAX_SCAN_UPLOAD_BYTES: z.coerce.number().int().positive().default(1024 * 1024 * 1024),
+  // Uploads are refused, and the health check reports the disk, once less than this is free on the photo volume (in
+  // MB), so a full disk never takes the database down with it. Unset: 2 GB, or 5% of the disk when that is more. Set,
+  // exactly this many MB (no percentage); 0 turns the floor off. See freeSpaceFloor in src/lib/health/status.ts.
+  MIN_FREE_DISK_MB: z.string().optional().transform((v) => (v ? Number(v) : undefined)).pipe(z.number().int().nonnegative().optional()),
   RUN_WORKER: boolish.transform((v) => v ?? true),
   // External services are reached only through these base URLs so tests can point them at a mock server.
   YOUTUBE_OEMBED_URL: urlWithDefault("https://www.youtube.com/oembed"),
@@ -75,6 +97,10 @@ const schema = z.object({
   TOKEN_ENCRYPTION_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
   // The secret forgotten names are hashed under (32 random bytes, base64). Back it up with the environment, not the database.
   FORGET_KEY: z.string().optional().transform((v) => (v ? v : undefined)),
+  // The secret cast links and unsubscribe links are signed with (src/lib/security/link-key.ts), and the one it replaced
+  // while rotating. At least 32 characters: `openssl rand -base64 32`. Unset, the album uses a key kept in the database.
+  LINK_SIGNING_KEY: z.string().optional().transform((v) => (v ? v : undefined)).refine((v) => !v || v.length >= 32, { message: "LINK_SIGNING_KEY must be at least 32 characters (openssl rand -base64 32)" }),
+  LINK_SIGNING_KEY_PREVIOUS: z.string().optional().transform((v) => (v ? v : undefined)),
   GOOGLE_ACCOUNTS_URL: urlWithDefault("https://accounts.google.com"),
   GOOGLE_OAUTH_BASE_URL: urlWithDefault("https://oauth2.googleapis.com"),
   GOOGLE_PHOTOS_API_URL: urlWithDefault("https://photospicker.googleapis.com/v1"),

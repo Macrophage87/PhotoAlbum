@@ -21,6 +21,7 @@ import { formatLocalTime } from "@/lib/time/format";
 import { activityCover } from "@/lib/activities/cover";
 import { photoUrl } from "@/lib/photos/urls";
 import { uploadByteLimits } from "@/lib/media/upload-limits";
+import { activitiesForViewer, placesForViewer } from "@/lib/privacy/places";
 
 /**
  * The card this page's own address unfurls with. On a public trip anybody may open it, and a link to one walk should
@@ -50,9 +51,13 @@ export default async function ActivityPage({ params, searchParams }: PageProps<"
   const { slug, id } = await params;
   const sp = await searchParams;
   const { viewer, trip, editable, owns } = await loadViewableTrip(slug, `/trips/${slug}/activities/${id}`);
-  const activity = await db.activity.findFirst({ where: { id, tripId: trip.id }, include: { track: { select: { id: true, simplified: true, stats: true } }, participants: { select: { id: true } } } });
-  if (!activity) notFound();
-  const photos = await db.photo.findMany({ where: { activityId: activity.id, ...NOT_TRASHED }, orderBy: [{ takenAt: "asc" }], select: photoCardSelect });
+  const found = await db.activity.findFirst({ where: { id, tripId: trip.id }, include: { track: { select: { id: true, simplified: true, stats: true } }, participants: { select: { id: true } } } });
+  if (!found) notFound();
+  // A visitor to a public trip reads it with no health figures, the route's ends trimmed and nothing placed inside a
+  // private place (lib/privacy); a member reads it all.
+  const member = viewer.kind === "user";
+  const [activity] = await activitiesForViewer([found], member);
+  const photos = await placesForViewer(await db.photo.findMany({ where: { activityId: activity.id, ...NOT_TRASHED }, orderBy: [{ takenAt: "asc" }], select: photoCardSelect }), member);
 
   // Any member may add their own photos to an activity; rearranging the activity itself belongs to the trip's maker.
   // Offered alongside: everything of theirs taken while it was happening, counted now so the button can say how many.

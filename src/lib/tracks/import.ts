@@ -13,6 +13,7 @@ import { cleanPoints } from "./clean";
 import { placeAgain, takeBackTrack } from "./remove";
 import type { Prisma } from "@/generated/prisma/client";
 import type { ParsedTrack } from "./types";
+import { MAX_PARSED_TRACK_BYTES } from "./limits";
 
 export type ImportSummary = {
   kind: TrackFileKind;
@@ -22,8 +23,7 @@ export type ImportSummary = {
   pointsRead: number;
 };
 
-/** GPX and FIT files are parsed from memory; anything bigger than this is not a real activity file. */
-export const MAX_PARSED_TRACK_BYTES = 256 * 1024 * 1024;
+export { MAX_PARSED_TRACK_BYTES };
 
 export type ImportArgs = { importKey: string; tripId: string; userId: string; sourceHint: "auto" | TrackFileKind; originalName: string; replaceGoogle?: boolean };
 

@@ -8,6 +8,7 @@ import { planTvCopy, renderTvCopy, tvStem } from "@/lib/images/tv-copy";
 import type { Renditions } from "@/lib/images/renditions";
 import { forgetFilesIfGone } from "@/lib/storage/sweep";
 import { withHeavyLock } from "../heavy-lock";
+import { publicScanCopy } from "@/lib/scans/public-copy";
 import type { VisitorCopyJob } from "../queues";
 
 /**
@@ -19,6 +20,7 @@ import type { VisitorCopyJob } from "../queues";
  */
 export async function makeVisitorCopy(job: VisitorCopyJob, signal?: AbortSignal): Promise<void> {
   if (job.tv) return makeTvCopy(job, signal);
+  if (job.scan) return makeScanCopy(job, signal);
   const photo = await db.photo.findUnique({ where: { id: job.photoId }, select: { id: true, kind: true, storageKey: true, originalPath: true, originalName: true, mimeType: true, edits: true, imageVersion: true, renditions: true } });
   // Gone, or changed since it was asked for: whoever asks about the picture as it is now queues that one. An edited
   // photo is still copied (it may be waiting on its re-render), but one that is not processed yet has nothing to show.
@@ -110,4 +112,11 @@ export async function makeTvCopy(job: VisitorCopyJob, signal?: AbortSignal): Pro
   }
   if (kept === null || (await forgetFilesIfGone(photo.id))) return;
   await forgetVisitorFiles(photo.storageKey, photo.imageVersion, kept);
+}
+
+/** A scan's cleaned model for visitors, made here rather than in a visitor's request, one at a time under the lock. */
+async function makeScanCopy(job: VisitorCopyJob, signal?: AbortSignal): Promise<void> {
+  const scan = await db.photo.findUnique({ where: { id: job.photoId }, select: { id: true, kind: true, storageKey: true, originalPath: true, scanFormat: true, status: true } });
+  if (!scan || scan.kind !== "SCAN" || scan.status !== "READY") return;
+  await withHeavyLock(() => publicScanCopy(scan), signal);
 }

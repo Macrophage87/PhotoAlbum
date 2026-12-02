@@ -15,11 +15,13 @@ vi.mock("@/lib/jobs/shutdown", () => ({ workerStopping: () => stopping.now, mark
 const during = vi.hoisted(() => ({ render: null as null | (() => Promise<void>) }));
 vi.mock("@/lib/images/renditions", async (orig) => {
   const real = (await orig()) as typeof import("@/lib/images/renditions");
-  return { ...real, makeRenditions: async (...args: Parameters<typeof real.makeRenditions>) => {
+  const slow = async (...args: Parameters<typeof real.makeRenditions>) => {
     const out = await real.makeRenditions(...args);
     await during.render?.();
     return out;
-  } };
+  };
+  // The job calls the second; in a test the pictures are small, so it is the same thing.
+  return { ...real, makeRenditions: slow, makeRenditionsSafely: slow };
 });
 
 import { processPhoto } from "@/lib/jobs/handlers/process-photo";
@@ -52,11 +54,11 @@ describe("a process-photo run whose job was aborted", () => {
     expect(await db.photo.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "FAILED", error: "Processing took too long and was stopped." });
   });
 
-  it("is left in PROCESSING for its retry when the worker is shutting down", async () => {
+  it("is put back to waiting for its retry when the worker is shutting down, so a restart is not counted as a crash", async () => {
     const id = await stage();
     stopping.now = true;
     await expect(processPhoto({ photoId: id, mode: "renditions" }, aborted())).rejects.toThrow();
-    expect((await db.photo.findUniqueOrThrow({ where: { id } })).status).toBe("PROCESSING");
+    expect((await db.photo.findUniqueOrThrow({ where: { id } })).status).toBe("PENDING");
   });
 
   it("does not write FAILED over a retry that already finished the item", async () => {

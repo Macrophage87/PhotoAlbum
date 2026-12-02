@@ -45,22 +45,34 @@ const updateSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
-/** Retitle, change the date, or point the item at a different YouTube video (which refreshes the poster). */
-export async function updateExternalVideo(photoId: string, fd: FormData): Promise<void> {
+export type VideoEditState =
+  | { status: "idle" }
+  | { status: "saved" }
+  // What was typed comes back with the message, so the form is not emptied.
+  | { status: "error"; message: string; typed: { title: string; url: string; date: string } };
+
+/**
+ * Retitle, change the date, or point the item at a different YouTube video (which refreshes the poster). A mistake
+ * is answered as state for the form to show: a thrown message never reaches the member in a production build.
+ */
+export async function updateExternalVideo(photoId: string, _prev: VideoEditState, fd: FormData): Promise<VideoEditState> {
   const user = await requireUserOrThrow();
   const photo = await db.photo.findUnique({ where: { id: photoId }, include: { trip: { select: { timezone: true } } } });
   if (!photo || photo.kind !== "EXTERNAL_VIDEO") throw new Error("Not an embedded video");
   if (!canEditMedia(user, photo)) throw new Error(NOT_YOURS);
-  const v = updateSchema.parse({ title: fd.get("title"), url: fd.get("url"), date: fd.get("date") });
+  const typed = { title: String(fd.get("title") ?? ""), url: String(fd.get("url") ?? ""), date: String(fd.get("date") ?? "") };
+  const parsed = updateSchema.safeParse(typed);
+  if (!parsed.success) return { status: "error", message: "Fill in the title, the link and the date.", typed };
+  const v = parsed.data;
   const id = parseYouTubeUrl(v.url);
-  if (!id) throw new Error("That does not look like a YouTube link.");
+  if (!id) return { status: "error", message: "That does not look like a YouTube link. Copy the link from YouTube's Share button and paste it here.", typed };
   const { takenAt, tzOffsetMin } = instantFor(v.date, photo.trip?.timezone ?? null);
   const data: Parameters<typeof db.photo.update>[0]["data"] = { title: v.title, titleByHelper: false, takenAt, tzOffsetMin, takenAtSource: "MANUAL" };
   if (id !== photo.externalId) {
     const meta = await oembed(id);
     const poster = await fetchThumbnail(id);
     await storage().putBuffer(photo.originalPath, poster);
-    Object.assign(data, { externalId: id, externalUrl: canonicalUrl(id), externalStatus: "AVAILABLE", externalCheckedAt: new Date(), durationS: await fetchDuration(id), status: "PENDING", exif: { youtubeAuthor: meta.authorName } });
+    Object.assign(data, { externalId: id, externalUrl: canonicalUrl(id), externalStatus: "AVAILABLE", externalCheckedAt: new Date(), durationS: await fetchDuration(id), status: "PENDING", exif: { youtubeAuthor: meta.authorName, youtubeTitle: meta.title } });
     await db.photo.update({ where: { id: photoId }, data });
     await enqueue(QUEUES.processPhoto, { photoId, tripId: photo.tripId, mode: "renditions" });
   } else {
@@ -69,4 +81,5 @@ export async function updateExternalVideo(photoId: string, fd: FormData): Promis
   if (v.title !== photo.title) await refreshTextEmbedding(photoId);
   revalidatePath(`/photos/${photoId}`);
   revalidatePath("/", "layout");
+  return { status: "saved" };
 }

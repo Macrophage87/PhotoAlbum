@@ -1,6 +1,7 @@
 package com.cieply.album
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -203,23 +204,141 @@ class UploadQueueTest {
     }
 
     @Test
-    fun `a file that keeps breaking off is counted, across a restart, until it is tried afresh`() {
+    fun `a file that keeps breaking off is counted, across a restart, and goes behind the others until it is tried afresh`() {
         val file = File(folder.root, "queue.json")
         val queue = UploadQueue.on(file)
         queue.add(listOf(item(1), item(2)))
         val first = queue.claimNext()!!
         assertEquals(1, queue.stumbled(first.id))
-        assertEquals(ItemState.WAITING, queue.state.value.items[0].state)
-        queue.claimNext()
+        // To the back: the one behind it goes next rather than waiting on its luck.
+        assertEquals(listOf("id2", "id1"), queue.state.value.items.map { it.id })
+        assertEquals(ItemState.WAITING, queue.state.value.items[1].state)
+        assertEquals("id2", queue.claimNext()!!.id)
         assertEquals(2, queue.stumbled(first.id))
         val reopened = UploadQueue.on(file)
-        reopened.claimNext()
         assertEquals(3, reopened.stumbled(first.id))
-        // Set aside, the one behind it goes; tried again by the member, the count starts over.
         reopened.finish(first.id, ItemState.FAILED, "Broke off")
-        assertEquals("id2", reopened.claimNext()!!.id)
+        // Tried again by the member, the count starts over.
         assertEquals(1, reopened.retryFailed())
-        assertEquals(0, reopened.state.value.items[0].stumbles)
+        assertEquals(0, reopened.state.value.items.first { it.id == "id1" }.stumbles)
         assertEquals(0, reopened.stumbled("nobody"))
+    }
+
+    @Test
+    fun `one Android stops part way goes to the back without counting against it, and says what helps after a few times`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1).copy(video = true), item(2), item(3)))
+        val video = queue.claimNext()!!
+        assertEquals(1, queue.cutOff(video.id))
+        assertEquals(listOf("id2", "id3", "id1"), queue.state.value.items.map { it.id })
+        assertEquals("id2", queue.claimNext()!!.id)
+        assertNull(queue.state.value.items.first { it.id == "id1" }.note)
+        queue.cutOff(video.id)
+        assertEquals(UploadRules.CUTOFFS_BEFORE_NOTE, queue.cutOff(video.id))
+        val after = queue.state.value.items.first { it.id == "id1" }
+        assertEquals(ItemState.WAITING, after.state)
+        assertEquals(0, after.stumbles)
+        assertEquals(UploadRules.CUT_OFF_NOTE, after.note)
+        // Once the album has it, the note that Android kept stopping it is over with; any other note stays.
+        queue.finish(queue.claimNext()!!.id, ItemState.SENT, photoId = "p3")
+        queue.finish(queue.claimNext()!!.id, ItemState.SENT, photoId = "p1")
+        assertNull(queue.state.value.items.first { it.id == "id1" }.note)
+    }
+
+    @Test
+    fun `a note other than being stopped part way stays once the file is in the album`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1).copy(tripId = "t1", tripTitle = "Italy")))
+        val first = queue.claimNext()!!
+        assertTrue(queue.refile(first.id, "trip-missing"))
+        queue.finish(queue.claimNext()!!.id, ItemState.SENT, photoId = "p1")
+        assertTrue(queue.state.value.items.single().note!!.contains("Italy"))
+    }
+
+    @Test
+    fun `waiting lines can be stopped and failed ones cleared, but not one being sent`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1), item(2), item(3), item(4)))
+        val sending = queue.claimNext()!!
+        queue.finish(queue.claimNext()!!.id, ItemState.FAILED, "Wrong kind of file")
+        assertEquals(0, queue.drop(setOf(sending.id)))
+        assertEquals(1, queue.drop(setOf("id3")))
+        assertEquals(1, queue.dropFailed())
+        assertEquals(1, queue.dropWaiting())
+        assertEquals(listOf(sending.id), queue.state.value.items.map { it.id })
+    }
+
+    @Test
+    fun `a trip deleted meanwhile is taken off, once, and the file waits to go by its date`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1).copy(tripId = "t1", tripTitle = "Cornwall", outingId = "o1", outingTitle = "Walk", collectionId = "c1", collectionTitle = "Best")))
+        val one = queue.claimNext()!!
+        assertTrue(queue.refile(one.id, "trip-missing"))
+        val after = queue.state.value.items.single()
+        assertEquals(ItemState.WAITING, after.state)
+        assertNull(after.tripId)
+        assertNull(after.outingId)
+        assertEquals("c1", after.collectionId)
+        assertTrue(after.note!!.contains("Cornwall"))
+        // Nothing left of that kind to take off: not tried the same way again.
+        assertFalse(queue.refile(one.id, "trip-missing"))
+        assertFalse(queue.refile(one.id, "something else"))
+    }
+
+    @Test
+    fun `what the album says later is written on the lines, and the tick goes when it could not read one or it was taken out`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1), item(2), item(3), item(4)))
+        for (n in 1..4) queue.finish(queue.claimNext()!!.id, ItemState.SENT, photoId = "p$n", albumStatus = "PENDING")
+        assertEquals(4, queue.state.value.sent.size)
+        queue.noteAlbum(
+            mapOf(
+                "p1" to AlbumState("p1", "READY", null, false, "Cornwall", "cornwall", "t1"),
+                "p2" to AlbumState("p2", "FAILED", "Not an image", false, null, null),
+                "p3" to AlbumState("p3", "READY", null, true, null, null),
+                "p4" to AlbumState("p4", "PROCESSING", null, false, null, null),
+            ),
+            setOf("p1", "p2", "p3", "p4"),
+        )
+        val byId = queue.state.value.items.associateBy { it.photoId }
+        assertTrue(byId["p1"]!!.settled)
+        assertEquals("Cornwall", byId["p1"]!!.placedIn)
+        assertEquals(ItemState.FAILED, byId["p2"]!!.state)
+        assertTrue(byId["p2"]!!.message!!.contains("Not an image"))
+        // Taken out of the album: forgotten, so it can be chosen again.
+        assertNull(byId["p3"])
+        assertFalse(byId["p4"]!!.settled)
+        assertEquals(setOf(item(1).key, item(4).key), queue.state.value.sent)
+        // Chosen again by the member, a file the album still has can be ticked off by hand too.
+        queue.forgetSent(item(1).key)
+        assertEquals(setOf(item(4).key), queue.state.value.sent)
+        // The new fields are kept across a restart.
+        assertEquals(queue.state.value, QueueJson.read(QueueJson.write(queue.state.value)))
+    }
+
+    @Test
+    fun `a photo the album folded into the same picture it had stays in the album, under that photo, with its own words`() {
+        val queue = UploadQueue.on(File(folder.root, "queue.json"))
+        queue.add(listOf(item(1), item(2)))
+        for (n in 1..2) queue.finish(queue.claimNext()!!.id, ItemState.SENT, photoId = "p$n", albumStatus = "PENDING")
+        // While it is on its way and being read, nothing says it was matched.
+        assertTrue(queue.state.value.items.all { it.merged == null })
+        queue.noteAlbum(
+            mapOf(
+                "p1" to AlbumState("p1", "READY", null, false, null, null, mergedInto = "old", mergedDetails = listOf("date", "place", "original")),
+                "p2" to AlbumState("p2", "READY", null, false, null, null, mergedInto = "old", mergedDetails = emptyList()),
+            ),
+            setOf("p1", "p2"),
+        )
+        val lines = queue.state.value.items.associateBy { it.name }
+        val first = lines[item(1).name]!!
+        assertEquals("old", first.photoId)
+        assertEquals("Added its date and place.", first.merged)
+        assertTrue(first.settled)
+        assertEquals(ItemState.SENT, first.state)
+        assertEquals("It already had its date and place.", lines[item(2).name]!!.merged)
+        // The phone's own tick: both files are in the album, so neither is offered as new again.
+        assertEquals(setOf(item(1).key, item(2).key), queue.state.value.sent)
+        assertEquals(queue.state.value, QueueJson.read(QueueJson.write(queue.state.value)))
     }
 }

@@ -1,5 +1,9 @@
 # syntax=docker/dockerfile:1
-FROM node:22-bookworm-slim AS base
+# The base is pinned by digest, so a deploy builds on exactly the image the last reviewed change saw, not whatever the
+# tag points at that minute; Dependabot proposes a new digest as a pull request (.github/dependabot.yml), which CI
+# builds and tests like any other change. The Debian packages below (ffmpeg, tini) still come from the mirror at build
+# time: see docs/DEPLOY.md, "What a deploy builds".
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 RUN corepack enable
 
@@ -52,5 +56,8 @@ VOLUME ["/data/photos"]
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+# Last, so a new commit never invalidates the cached layers above. `docker image inspect` shows it.
+ARG GIT_SHA=unknown
+LABEL org.opencontainers.image.revision=$GIT_SHA
 ENTRYPOINT ["tini", "--"]
 CMD ["./scripts/entrypoint.sh"]

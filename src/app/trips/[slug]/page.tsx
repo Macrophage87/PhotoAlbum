@@ -10,6 +10,10 @@ import { SelectionProvider } from "@/components/photos/selection";
 import { peopleInPhotos } from "@/lib/people/in-photos";
 import { timelineOrderFor } from "@/lib/timeline/order-choice";
 import { OrderToggle } from "@/components/timeline/OrderToggle";
+import { dayWindow } from "@/lib/timeline/day-window";
+import { mismatchesForTrip } from "@/lib/trips/mismatch-facts";
+import { sayOnTrip } from "@/lib/trips/mismatch";
+import { WrongTripNotes } from "@/components/trips/WrongTripNotes";
 
 /**
  * What a trip opens on: the days it was, in order.
@@ -21,7 +25,7 @@ import { OrderToggle } from "@/components/timeline/OrderToggle";
 export default async function TripTimelinePage({ params, searchParams }: PageProps<"/trips/[slug]">) {
   const { slug } = await params;
   const sp = await searchParams;
-  const { trip, editable } = await loadViewableTrip(slug);
+  const { trip, editable, owns } = await loadViewableTrip(slug);
   // Who uploaded what is members-only, so an anonymous visitor never sees the member list nor narrows by it.
   const filter = parseGalleryFilter(sp, { member: editable, inTrip: true });
   // A trip reads from its first morning unless this person has asked for the latest day first.
@@ -32,8 +36,20 @@ export default async function TripTimelinePage({ params, searchParams }: PagePro
     editable ? db.user.findMany({ where: { photos: { some: { tripId: trip.id } } }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }) : Promise.resolve([]),
     editable ? peopleInPhotos({ tripId: trip.id }) : Promise.resolve([]),
   ]);
+  // A day that looks like another trip's is asked about only to whoever arranges this trip: never to a visitor, and
+  // not to a member who could not move it anyway.
+  const wrongTrip = owns ? (await mismatchesForTrip(trip.id)).map((s) => ({ key: s.key, text: sayOnTrip(s), likely: s.likely && { id: s.likely.id, title: s.likely.title } })) : [];
+  // A very big trip is shown a stretch of days at a time (see `dayWindow`); any other is whole, as before.
+  const stretch = dayWindow(groups, order, sp.from);
+  const stretchHref = (from: string) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(sp)) if (k !== "from") for (const one of Array.isArray(v) ? v : v === undefined ? [] : [v]) q.append(k, one);
+    q.set("from", from);
+    return `/trips/${slug}?${q.toString()}`;
+  };
   const timeline = (
     <div className="space-y-4">
+      {owns && <WrongTripNotes slug={slug} notes={wrongTrip} />}
       {editable && (
         <div className="flex flex-wrap items-center gap-2">
           <ButtonLink href={`/upload?trip=${trip.slug}`} size="sm">Upload photos</ButtonLink>
@@ -55,7 +71,16 @@ export default async function TripTimelinePage({ params, searchParams }: PagePro
       {active && matched === 0 ? (
         <p className="text-muted text-sm" data-testid="no-matches">Nothing here matches that. Try fewer words, or clear the search.</p>
       ) : (
-        <Timeline groups={groups} tripSlug={slug} timezone={trip.timezone} member={editable} order={order} />
+        <>
+          {stretch.days !== stretch.last - stretch.first + 1 && (
+            <div className="flex flex-wrap items-center gap-3" data-testid="day-stretch">
+              <p className="text-sm">Showing days {stretch.first} to {stretch.last} of {stretch.days}.</p>
+              {stretch.previous && <ButtonLink href={stretchHref(stretch.previous)} size="sm" variant="secondary">{order === "newest" ? "Show later days" : "Show earlier days"}</ButtonLink>}
+            </div>
+          )}
+          <Timeline groups={stretch.groups} tripSlug={slug} timezone={trip.timezone} member={editable} order={order} />
+          {stretch.next && <ButtonLink href={stretchHref(stretch.next)} variant="secondary">{order === "newest" ? "Show earlier days" : "Show the next days"}</ButtonLink>}
+        </>
       )}
     </div>
   );

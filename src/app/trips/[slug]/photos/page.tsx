@@ -14,6 +14,9 @@ import { dateColumnToDay } from "@/lib/time/local-day";
 import { peopleInPhotos } from "@/lib/people/in-photos";
 import { photoSortChoice, SORT_COOKIES } from "@/lib/sort-choice";
 import { SortToggle } from "@/components/ui/SortToggle";
+import { placesForViewer } from "@/lib/privacy/places";
+
+export const metadata = { title: "Photos" };
 
 export default async function TripPhotosPage({ params, searchParams }: PageProps<"/trips/[slug]/photos">) {
   const { slug } = await params;
@@ -29,7 +32,8 @@ export default async function TripPhotosPage({ params, searchParams }: PageProps
     editable ? db.user.findMany({ where: { photos: { some: { tripId: trip.id } } }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }) : Promise.resolve([]),
     editable ? peopleInPhotos({ tripId: trip.id }) : Promise.resolve([]),
   ]);
-  const photos = page.photos;
+  // Anybody outside the family is not told where a photograph inside a private place was taken (lib/privacy).
+  const photos = await placesForViewer(page.photos, editable);
   const favourites = await photoFavourites(photos.map((p) => p.id), await getViewer());
   const query = [filterQuery(filter), `order=${sort}`].filter(Boolean).join("&");
   // Paging keeps the narrowing and the order: the next page of a search is the next page of that same search.

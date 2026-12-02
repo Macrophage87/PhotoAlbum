@@ -42,6 +42,10 @@ export const photoCardSelect = {
   externalStatus: true,
   /** Only to choose which full-size file to link to; the instructions themselves are never rendered on a card. */
   edits: true,
+  /** Only for alt text (see `altFor`), read through `readableDescription`: members-only words stay with members. */
+  annotation: true,
+  annotationMembersOnly: true,
+  context: true,
 } satisfies Prisma.PhotoSelect;
 
 export type PhotoCard = Prisma.PhotoGetPayload<{ select: typeof photoCardSelect }>;

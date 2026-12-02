@@ -3,6 +3,8 @@ import { getViewer } from "@/lib/auth/viewer";
 import { loadViewableTrip } from "@/lib/trips/access";
 import { FavouritesView, parseWho } from "@/components/favourites/FavouritesView";
 
+export const metadata = { title: "Favorites" };
+
 /** This trip's favourites. Members only: somebody holding a share link has no favourites to show. */
 export default async function TripFavouritesPage({ params, searchParams }: PageProps<"/trips/[slug]/favorites">) {
   const { slug } = await params;

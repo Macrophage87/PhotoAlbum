@@ -4,6 +4,8 @@ import { familyMembers } from "@/lib/people/members";
 import { ActivityForm } from "@/components/activities/ActivityForm";
 import { createActivity } from "../actions";
 
+export const metadata = { title: "New activity" };
+
 export default async function NewActivityPage({ params }: PageProps<"/trips/[slug]/activities/new">) {
   const { slug } = await params;
   const { trip } = await requireTripOwnerPage(slug, `/trips/${slug}/activities/new`);

@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { Prisma } from "@/generated/prisma/client";
 import type { PersonKind } from "@/generated/prisma/enums";
 import { NOT_TRASHED } from "@/lib/photos/trash";
 
@@ -42,4 +43,31 @@ export async function idsWithPerson(personId: string): Promise<string[]> {
     db.animalDetection.findMany({ where: { personId, status: "CONFIRMED" }, select: { photoId: true } }),
   ]);
   return [...new Set([...faces, ...animals].map((r) => r.photoId))];
+}
+
+/**
+ * The same question as `idsWithPerson`, asked inside the query instead: a photograph is kept when one of its faces is
+ * confirmed as the person, or one of its animals as the pet. Grandma on ten thousand photographs is then one EXISTS
+ * per page rather than ten thousand ids sent each time (and past the driver's limit, a page that fails). One clause
+ * per name, so two names means the photographs they are both on.
+ */
+export function personsWhere(personIds: readonly string[]): Prisma.PhotoWhereInput {
+  if (!personIds.length) return {};
+  return {
+    AND: personIds.map((personId) => ({
+      OR: [{ faces: { some: { personId, status: "CONFIRMED" as const } } }, { animals: { some: { personId, status: "CONFIRMED" as const } } }],
+    })),
+  };
+}
+
+/** `personsWhere` for a raw query over photographs as `p`. */
+export function personsSql(personIds: readonly string[]): Prisma.Sql {
+  if (!personIds.length) return Prisma.sql`TRUE`;
+  return Prisma.join(
+    personIds.map(
+      (personId) => Prisma.sql`(EXISTS (SELECT 1 FROM "Face" pf WHERE pf."photoId" = p.id AND pf."personId" = ${personId} AND pf.status = 'CONFIRMED')
+        OR EXISTS (SELECT 1 FROM "AnimalDetection" pa WHERE pa."photoId" = p.id AND pa."personId" = ${personId} AND pa.status = 'CONFIRMED'))`,
+    ),
+    " AND ",
+  );
 }

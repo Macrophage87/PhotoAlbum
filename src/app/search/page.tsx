@@ -1,6 +1,6 @@
 import type { MediaKind } from "@/generated/prisma/enums";
 import { getViewer } from "@/lib/auth/viewer";
-import { hitWhen, normalizeQuery, searchFacets, searchMedia } from "@/lib/search/query";
+import { hasSearchFilter, hitWhen, normalizeQuery, searchFacets, searchMediaWithStatus } from "@/lib/search/query";
 import { photoUrl } from "@/lib/photos/urls";
 import { outsiderAlt, uploaderLabel } from "@/components/photos/toGrid";
 import { AppShell, Container } from "@/components/layout/AppShell";
@@ -32,10 +32,12 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
   const kind: MediaKind | undefined = kindRaw === "PHOTO" || kindRaw === "VIDEO" || kindRaw === "EXTERNAL_VIDEO" ? (kindRaw as MediaKind) : undefined;
   const year = Number(str(sp.year));
   const params = { q, tripId: str(sp.trip), collectionId: str(sp.collection), uploaderId: member ? str(sp.uploader) : undefined, personIds: member ? list(sp.person) : [], year: isPhotoYear(year) ? year : undefined, kind };
-  const [facets, hits] = await Promise.all([
+  const [facets, { hits, partial }] = await Promise.all([
     searchFacets(viewer),
-    q ? searchMedia(viewer, params) : Promise.resolve([]),
+    q || hasSearchFilter(params, member) ? searchMediaWithStatus(viewer, params) : Promise.resolve({ hits: [], partial: false }),
   ]);
+  // Something was asked for: words, or only a choice under "More ways to narrow".
+  const asked = Boolean(q) || hasSearchFilter(params, member);
   // Only the ones the query already names: the boxes search for the rest.
   const currentTrip = facets.trips.find((t) => t.id === params.tripId) ?? null;
   const currentCollection = facets.collections.find((c) => c.id === params.collectionId) ?? null;
@@ -142,11 +144,20 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
             </div>
           </details>
         </form>
-        {q && (
-          <p className="text-sm text-muted" role="status">
-            {results.length === 0 ? `Nothing matches “${q}”.` : `${results.length} result${results.length === 1 ? "" : "s"} for “${q}”.`}
-          </p>
-        )}
+        {/* Always there, so a screen reader hears the answer to each search. */}
+        <p className="text-sm text-muted" role="status">
+          {!asked
+            ? ""
+            : q
+              ? results.length === 0
+                ? `Nothing matches “${q}”. Try fewer words, or another word for the same thing.`
+                : `${results.length} result${results.length === 1 ? "" : "s"} for “${q}”.`
+              : results.length === 0
+                ? "Nothing matches those choices. Try fewer of them."
+                : `${results.length} result${results.length === 1 ? "" : "s"}, newest first.`}
+          {/* The part that finds photos by what is in them did not answer in time: only the words were matched. */}
+          {asked && partial && " Some photos may be missing because the album is busy. Try again in a minute."}
+        </p>
         {results.length > 0 && (member ? (
           <SelectionProvider>
             <SearchResults results={results} member={member} />
@@ -154,7 +165,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
         ) : (
           <SearchResults results={results} member={member} />
         ))}
-        {!q && <p className="text-sm text-muted">Search captions, notes, titles, trips and collections. Try a place, a food or a year{member ? ", or a family member\u2019s name" : ""}.</p>}
+        {!asked && <p className="text-sm text-muted">Search captions, notes, titles, trips and collections. Try a place, a food or a year{member ? ", or a family member\u2019s name" : ""}.</p>}
       </Container>
     </AppShell>
   );

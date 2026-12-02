@@ -12,6 +12,8 @@ import { OptOutToggle } from "@/components/annotation/OptOutToggle";
 import { visibilityWarnings } from "@/lib/visibility/settings";
 import Link from "next/link";
 
+export const metadata = { title: "Settings" };
+
 const VISIBILITY = [
   { value: "PRIVATE", label: "Private", help: "Only signed-in family members can see this collection." },
   { value: "LINK", label: "Anyone with the link", help: "A secret link lets relatives without accounts view every photo in this collection, wherever it came from." },

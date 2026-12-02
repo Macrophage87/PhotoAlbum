@@ -3,7 +3,13 @@ package com.cieply.album.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,13 +19,31 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.cieply.album.AlbumApi
+import com.cieply.album.FillInCandidate
+import com.cieply.album.FillInContent
+import com.cieply.album.FillInRules
+import com.cieply.album.FillInTally
+import com.cieply.album.FillStage
+import com.cieply.album.MissingDetails
+import com.cieply.album.PhoneShot
+import com.cieply.album.AlbumAdmin
+import com.cieply.album.Contact
+import com.cieply.album.HelpScreen
+import com.cieply.album.Kept
 import com.cieply.album.AlbumItem
 import com.cieply.album.AlbumTheme
 import com.cieply.album.BrowseScreen
+import com.cieply.album.CommentsDialog
+import com.cieply.album.NewOutingDialog
+import com.cieply.album.NewTripDialog
+import com.cieply.album.OutingKind
+import com.cieply.album.Trip
 import com.cieply.album.ExploreKind
 import com.cieply.album.ExploreScreen
 import com.cieply.album.HomeScreen
@@ -31,10 +55,14 @@ import com.cieply.album.TabFrame
 import com.cieply.album.MoreScreen
 import com.cieply.album.PeopleScreen
 import com.cieply.album.PlaceScreen
+import com.cieply.album.RemoteScreen
 import com.cieply.album.SetupScreen
 import com.cieply.album.Show
+import com.cieply.album.ShowPlayer
 import com.cieply.album.ShowsScreen
+import com.cieply.album.TvMapPanel
 import com.cieply.album.TokenStore
+import com.cieply.album.UpdateScreen
 import com.cieply.album.Viewer
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.After
@@ -72,6 +100,8 @@ class ScreenshotsTest {
         api = AlbumApi(album.url, "pretend")
         AlbumApi.current = "pretend"
         AlbumApi.signedOut.value = false
+        // Lists kept from one screen for the next (Navigation.kt) are not carried from one test to the next.
+        Kept.clear()
         // The app's spinners never stop turning, so the clock is moved by hand.
         rule.mainClock.autoAdvance = false
     }
@@ -91,6 +121,27 @@ class ScreenshotsTest {
         }
         settle()
     }
+
+    /**
+     * A dialog with a box to type in. On the build machine (not on a phone) Compose never reports such a window as
+     * settled, whatever is in the box and whether or not it has the keyboard: a plain dialog holding a plain box does
+     * the same. So the dialog is put up without waiting for that report, given time to draw, and photographed; what a
+     * screen reader is told cannot be read here, because reading it waits for the same report.
+     */
+    private fun showDialog(fontScale: Float = 1f, content: @Composable () -> Unit) {
+        neverSettles = true
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                    AlbumTheme(dark = false) { Surface(Modifier.fillMaxSize()) { content() } }
+                }
+            }
+        }
+        settle()
+    }
+
+    private var neverSettles = false
 
     /** Lets the pretend album answer and the screen draw what it said. */
     private fun settle() {
@@ -114,8 +165,10 @@ class ScreenshotsTest {
         BitmapFactory.decodeFile(png.path)?.let { bitmap ->
             File(folder, "$name.jpg").outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
         }
-        val roots = rule.onAllNodes(isRoot())
-        val said = (0 until roots.fetchSemanticsNodes().size).joinToString("\n----\n") { roots[it].printToString(maxDepth = Int.MAX_VALUE) }
+        val said = if (neverSettles) "(A dialog with a box to type in: what a screen reader is told cannot be read on the build machine.)" else {
+            val roots = rule.onAllNodes(isRoot())
+            (0 until roots.fetchSemanticsNodes().size).joinToString("\n----\n") { roots[it].printToString(maxDepth = Int.MAX_VALUE) }
+        }
         File(folder, "$name.txt").writeText(said)
     }
 
@@ -279,6 +332,45 @@ class ScreenshotsTest {
     }
 
     @Test
+    fun photoHugeText() {
+        show(fontScale = 2f) { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("photo-huge-text")
+    }
+
+    @Test
+    fun photoBigger() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        rule.onNodeWithContentDescription("Make the photo bigger").performClick()
+        settle()
+        capture("photo-bigger")
+    }
+
+    @Test
+    fun photoFullScreen() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        rule.onNodeWithContentDescription("Full screen", substring = true).performClick()
+        settle()
+        capture("photo-full-screen")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun photoLandscapeFullScreen() {
+        show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
+        rule.onNodeWithContentDescription("Full screen", substring = true).performClick()
+        settle()
+        capture("landscape-photo-full-screen")
+    }
+
+    /** A photo the album will not give: what is said instead of a black page, with Try again. */
+    @Test
+    fun photoNotFetched() {
+        val missing = photos.mapIndexed { i, p -> if (i == 3) p.copy(thumb = "/gone/3/thumb.jpg", medium = "/gone/3/medium.jpg") else p }
+        show { Viewer(api, album.url, missing, 3, "Cape Cod, summer 2026", onClose = {}) }
+        capture("photo-not-fetched")
+    }
+
+    @Test
     @Config(qualifiers = "w840dp-h1200dp-xhdpi")
     fun photoTablet() {
         show { Viewer(api, album.url, photos, 3, "Cape Cod, summer 2026", onClose = {}) }
@@ -293,13 +385,13 @@ class ScreenshotsTest {
 
     @Test
     fun settings() {
-        show { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
+        show { MoreScreen(api, onBack = {}, onSignOut = {}) }
         capture("settings")
     }
 
     @Test
     fun settingsDark() {
-        show(dark = true) { MoreScreen(api, onBack = {}, onPick = { _, _ -> }, onSignOut = {}) }
+        show(dark = true) { MoreScreen(api, onBack = {}, onSignOut = {}) }
         capture("settings-dark")
     }
 
@@ -309,9 +401,221 @@ class ScreenshotsTest {
         capture("tv-shows")
     }
 
+    // The TV remote for a trip. With no Google Play services here it says this phone cannot cast; the rest of it
+    // (the photo up next, the three buttons, the settings, the days and the photos) is what a phone with them shows.
+    @Test
+    fun remote() {
+        show { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote")
+    }
+
+    @Test
+    fun remoteLargeText() {
+        show(fontScale = 1.5f) { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote-large-text")
+    }
+
+    @Test
+    fun remoteHugeText() {
+        show(fontScale = 2f) { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote-huge-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun remoteSmallPhone() {
+        show { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("tv-remote-small-phone")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun remoteLandscape() {
+        show { RemoteScreen(api, album.url, capeCod, onBack = {}) }
+        capture("landscape-tv-remote")
+    }
+
+    // What a map screen shows above the map while a TV is connected that can show maps, in each of its four states.
+    @Test
+    fun tvMapPanel() {
+        show { TvMapStates() }
+        capture("tv-map-panel")
+    }
+
+    @Test
+    fun tvMapPanelLargeText() {
+        show(fontScale = 2f) { TvMapStates() }
+        capture("tv-map-panel-huge-text")
+    }
+
+    @Composable
+    private fun TvMapStates() {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            for (state in ShowPlayer.TvMap.entries) TvMapPanel("Living Room TV", state, onShow = {}, onBack = {})
+        }
+    }
+
+    @Test
+    fun updateTheApp() {
+        show { UpdateScreen() }
+        capture("update-the-app")
+    }
+
+    private val fillInFound = FillStage.Found(
+        listOf(
+            FillInCandidate(MissingDetails("p1", 4032, 3024, "PXL_20250812_133000.jpg", 2_000_000, true, true, null), PhoneShot("content://media/1", "PXL_20250812_133000.jpg", 4032, 3024, 3_100_000, null), true),
+            FillInCandidate(MissingDetails("p2", 4032, 3024, "image.jpg", 1_500_000, true, true, null), PhoneShot("content://media/2", "PXL_20250813_101500.jpg", 3024, 4032, 2_900_000, null), false),
+        ),
+        missing = 23,
+    )
+
+    @Test
+    fun fillInMissingDetails() {
+        show { FillInContent(fillInFound, notice = null, wifiOnly = true, placesAllowed = true, onBack = {}, onLook = {}, onSend = {}, onStop = {}) }
+        capture("fill-in-found")
+    }
+
+    @Test
+    fun fillInSending() {
+        show { FillInContent(FillStage.Sending(9, 14, FillInTally(filled = 6, filledBoth = 6, notSame = 2)), notice = null, wifiOnly = true, placesAllowed = true, onBack = {}, onLook = {}, onSend = {}, onStop = {}) }
+        capture("fill-in-sending")
+    }
+
+    @Test
+    fun fillInDone() {
+        show { FillInContent(FillStage.Done(FillInRules.report(FillInTally(filled = 14, filledBoth = 14, notSame = 3), stopped = false)), notice = null, wifiOnly = true, placesAllowed = true, onBack = {}, onLook = {}, onSend = {}, onStop = {}) }
+        capture("fill-in-done")
+    }
+
+    @Test
+    fun fillInLargeText() {
+        show(fontScale = 2f) { FillInContent(fillInFound, notice = "This phone is set to add photos on Wi-Fi only. Connect to Wi-Fi, then try again.", wifiOnly = true, placesAllowed = false, onBack = {}, onLook = {}, onSend = {}, onStop = {}) }
+        capture("fill-in-large-text")
+    }
+
     @Test
     fun signIn() {
+
         show { SetupScreen(TokenStore(rule.activity), handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
         capture("sign-in")
+    }
+
+    // Large font and tablet cases for the screens the large-text and tablet fixes touched.
+
+    private val capeCodTrip = Trip("t0", "Cape Cod, summer 2026", "2026-08-08", "2026-08-21", "America/New_York")
+    private val nineKinds = listOf("WALK" to "Walk", "HIKE" to "Hike", "RIDE" to "Ride", "RUN" to "Run", "SWIM" to "Swim", "BOAT" to "Boat", "MEAL" to "Meal", "VISIT" to "Visit", "OTHER" to "Other").map { OutingKind(it.first, it.second) }
+
+    @Test
+    fun tripLargeText() {
+        show(fontScale = 1.5f) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("trip-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun tripWideTablet() {
+        show { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        capture("tablet-wide-trip")
+    }
+
+    @Test
+    fun tripShare() {
+        show { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        tap("Share")
+        capture("trip-share")
+    }
+
+    @Test
+    fun tripShareHugeText() {
+        show(fontScale = 2f) { PlaceScreen(api, album.url, capeCod, onBack = {}, onTv = {}, onAdd = {}) }
+        tap("Share")
+        capture("trip-share-huge-text")
+    }
+
+    @Test
+    fun newActivityHugeText() {
+        showDialog(fontScale = 2f) { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
+        capture("new-activity-huge-text")
+    }
+
+    @Test
+    fun newActivity() {
+        showDialog { NewOutingDialog(api, capeCodTrip, nineKinds, null, onMade = {}, onClose = {}) }
+        capture("new-activity")
+    }
+
+    @Test
+    fun newTripHugeText() {
+        showDialog(fontScale = 2f) { NewTripDialog(api, null, onMade = {}, onClose = {}) }
+        capture("new-trip-huge-text")
+    }
+
+    @Test
+    fun timelineLookingHugeText() {
+        show(fontScale = 2f) { ExploreScreen(api, album.url, ExploreKind.TIMELINE, onBack = {}, words = "beach") }
+        capture("timeline-looking-huge-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun timelineWideTablet() {
+        show { Photos() }
+        capture("tablet-wide-timeline")
+    }
+
+    @Test
+    fun commentsLargeText() {
+        show(fontScale = 1.5f) { CommentsDialog(api, photos[0], onClose = {}) }
+        capture("comments-large-text")
+    }
+
+    @Test
+    fun peopleLargeText() {
+        show(fontScale = 1.5f) { PeopleScreen(api, album.url, onBack = {}) }
+        capture("people-large-text")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h1200dp-xhdpi")
+    fun peopleTablet() {
+        show { PeopleScreen(api, album.url, onBack = {}) }
+        capture("tablet-people")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun browseWideTablet() {
+        show { Trips() }
+        capture("tablet-wide-browse")
+    }
+
+    @Test
+    fun signInWaitingForTheEmail() {
+        val store = TokenStore(rule.activity)
+        store.savePending(TokenStore.Pending(album.url, "pretend-secret", System.currentTimeMillis()))
+        try {
+            show { SetupScreen(store, handedBack = null, onHandled = {}, onSignedIn = { _, _ -> }) }
+            capture("sign-in-waiting")
+        } finally {
+            store.clearPending()
+        }
+    }
+
+    @Test
+    fun help() {
+        AlbumAdmin.who.value = Contact("Stephen Smith", "stephen@example.com")
+        try {
+            show { HelpScreen(api, album.url, onBack = {}) }
+            capture("help")
+        } finally {
+            AlbumAdmin.who.value = null
+        }
+    }
+
+    @Test
+    fun helpDarkAndLargeText() {
+        show(fontScale = 1.6f, dark = true) { HelpScreen(api, album.url, onBack = {}) }
+        capture("help-dark-large")
+        AlbumAdmin.who.value = null
     }
 }

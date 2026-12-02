@@ -48,6 +48,11 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
             Only admins can open that page. Ask an admin of the album if you need something there.
           </p>
         )}
+        {sp.notice === "signed-out" && !member && (
+          <p className="mb-6 rounded-theme border border-border bg-surface-alt p-3" role="status" data-testid="signed-out">
+            You are signed out on this phone or computer. To get back in, press Sign in and we will email you a link.
+          </p>
+        )}
         {/* Only on the front page itself: a search or a later page is somebody looking for something else. */}
         {!q && page === 1 && <OnThisDay />}
         <div className="flex items-end justify-between gap-4 mb-6">
@@ -55,10 +60,25 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
             <h1 className="font-display text-3xl font-semibold">Trips</h1>
             <p className="text-muted mt-1">{q ? `${tripCount} trip${tripCount === 1 ? "" : "s"} matching “${q}”.` : member ? "Everywhere we've been together." : "Public trips from our family album."}</p>
           </div>
-          {member && <ButtonLink href="/trips/new">New trip</ButtonLink>}
+          {member && (
+            <div className="flex flex-wrap justify-end gap-2">
+              {/* What most people came to do first; a new trip is the rarer job. */}
+              <ButtonLink href="/upload">Add photos</ButtonLink>
+              <ButtonLink href="/trips/new" variant="secondary">New trip</ButtonLink>
+            </div>
+          )}
         </div>
         <div className="mb-6 space-y-3">
           <ContainerSearch initial={q ?? ""} />
+          {q && (
+            // This box only matches the names of trips and collections: a photo word belongs in the photo search.
+            <p data-testid="search-photos-instead">
+              {tripCount === 0 ? "No trip is called that. " : "Looking for a photo? "}
+              <Link href={`/search?q=${encodeURIComponent(q)}`} className="text-primary underline underline-offset-2">
+                Search the photos for “{q}”
+              </Link>
+            </p>
+          )}
           {tripCount > 1 && (
             <SortToggle
               value={sort}
@@ -70,7 +90,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
           )}
         </div>
         {trips.length === 0 ? (
-          <p className="text-muted">{member ? "No trips yet. Create the first one." : "Nothing public yet. Family members can sign in to see everything."}</p>
+          <p className="text-muted">{q ? `No trip has “${q}” in its name.` : member ? "No trips yet. Create the first one." : "Nothing public yet. Family members can sign in to see everything."}</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {trips.map((t, i) => (

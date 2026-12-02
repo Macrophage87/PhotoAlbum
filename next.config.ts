@@ -39,7 +39,7 @@ const nextConfig: NextConfig = {
       {
         // Everything but member-uploaded media (below). Next applies these before a route runs, and a route cannot
         // replace a header already set here, so the two policies must be split by path rather than overridden.
-        source: "/((?!api/photos/).*)",
+        source: "/((?!api/(?:photos|music)(?:/|$)).*)",
         headers: [
           // Frame-related directives only for everything the proxy does not cover (API routes, static files);
           // pages get the full nonce-based policy from src/proxy.ts. Browsers enforce the intersection of both.
@@ -54,6 +54,31 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
         ],
       },
+      {
+        // Member-uploaded songs, the same: the route's own copy of this policy would otherwise be dropped for the
+        // catch-all one above.
+        source: "/api/music/:path*",
+        headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'; object-src 'none'; base-uri 'self'" }],
+      },
+      {
+        // A secret link's pages: kept off every search engine by a header any crawler that reaches one reads (robots.txt
+        // lets them in to read it, see src/app/robots.ts), and opening one tells no other site even which album it was
+        // on. Last, so it wins over the album-wide Referrer-Policy above (the last match sets a header).
+        source: "/share/:path*",
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
+      {
+        // An invitation's link signs somebody in; the visitor's note form is nobody's to list either.
+        source: "/invite/:path*",
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
+      { source: "/note", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] },
     ];
   },
 };

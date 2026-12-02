@@ -24,6 +24,33 @@ export async function reconcileStalePhotos(now = new Date()): Promise<number> {
   return res.count;
 }
 
+/** When the worker last started, or why it could not; the health check and the Admin page read it. */
+export const workerState: { startedAt: Date | null; lastError: string | null; attempts: number } = { startedAt: null, lastError: null, attempts: 0 };
+
+/**
+ * `startWorker`, tried again with a growing wait (30 s, 1 min, 2 min … up to 10 min) until it succeeds, rather than
+ * logging once and leaving every upload at "Processing" until somebody restarts the server. Handlers a failed try
+ * had already registered are taken off first, so none ever runs twice.
+ */
+export async function startWorkerWithRetry(opts: { wait?: (ms: number) => Promise<void> } = {}): Promise<void> {
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.()));
+  for (let delay = 30_000; ; delay = Math.min(delay * 2, 600_000)) {
+    workerState.attempts++;
+    try {
+      await startWorker();
+      workerState.startedAt = new Date();
+      workerState.lastError = null;
+      return;
+    } catch (err) {
+      workerState.lastError = err instanceof Error ? err.message : String(err);
+      console.error(`[worker] failed to start (try ${workerState.attempts}); trying again in ${delay / 1000} s`, err);
+      const boss = await getBoss().catch(() => null);
+      if (boss) for (const name of Object.values(QUEUES)) await boss.offWork(name).catch(() => undefined);
+      await wait(delay);
+    }
+  }
+}
+
 /** Registers every handler. Handlers are imported lazily so the web bundle stays light. */
 export async function startWorker(): Promise<void> {
   const boss = await getBoss();
@@ -65,11 +92,14 @@ export async function startWorker(): Promise<void> {
   const { purgeVisitorNotes } = await import("@/lib/notes/notes");
   const { mailVisitorNote } = await import("@/lib/notes/mail");
   const { purgeExpiredMagicLinks } = await import("@/lib/auth/magic-link");
+  const { purgeOldCodeFailures } = await import("@/lib/auth/sign-in-code-check");
   const { sweepStrandedUploads } = await import("@/lib/media/stranded");
   const { sweepOrphanFiles } = await import("@/lib/storage/sweep");
 
-  await boss.work(QUEUES.processPhoto, { batchSize: 1, localConcurrency: 2, pollingIntervalSeconds: 2 }, async ([job]) =>
-    processPhoto(job.data as never, job.signal),
+  // Two at a time; a picture past LARGE_PICTURE_PIXELS takes the heavy lock while it is rendered, so only one of those
+  // is ever in memory. One that died with the worker twice is not given a third go (see processPhoto).
+  await boss.work(QUEUES.processPhoto, { batchSize: 1, localConcurrency: 2, pollingIntervalSeconds: 2, includeMetadata: true }, async ([job]) =>
+    processPhoto(job.data as never, job.signal, { finalAttempt: job.retryCount >= job.retryLimit && job.retryCount > 0 }),
   );
   await boss.work(QUEUES.importTrack, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 2 }, async ([job]) =>
     importTrack(job.data as never, job.signal),
@@ -138,7 +168,10 @@ export async function startWorker(): Promise<void> {
     const r = await sendWeeklyDigests();
     console.log(`[digest] ${r.sent} weekly email(s) sent, ${r.nothingNew} with nothing new, ${r.failed} failed`);
   });
-  await boss.work(QUEUES.purgeMagicLinks, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async () => void (await purgeExpiredMagicLinks({ db })));
+  await boss.work(QUEUES.purgeMagicLinks, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async () => {
+    await purgeExpiredMagicLinks({ db });
+    await purgeOldCodeFailures({ db });
+  });
   await boss.work(QUEUES.sweepStrandedUploads, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async () => void (await sweepStrandedUploads()));
   const { revokeQueuedConnection } = await import("@/lib/google/account");
   await boss.work(QUEUES.revokeGoogle, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async ([job]) => revokeQueuedConnection(job.data as never));
@@ -163,6 +196,9 @@ export async function startWorker(): Promise<void> {
   // Option 2 storage (STORAGE_DRIVER=tiered): originals to S3, and the disk's copies freed. Does nothing otherwise.
   const { offloadOriginals } = await import("@/lib/storage/offload");
   await boss.work(QUEUES.offloadOriginals, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60, heartbeatRefreshSeconds: HEAVY_HEARTBEAT_REFRESH_SECONDS }, async () => void (await offloadOriginals()));
+  // The pixel fingerprint for photographs from before the album kept one (src/lib/media/pixel-hash.ts), a few at a time.
+  const { pixelHashSweep } = await import("./handlers/pixel-hash-sweep");
+  await boss.work(QUEUES.pixelHashSweep, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 60 }, async ([job]) => void (await pixelHashSweep(job.signal)));
   // Schedules (idempotent): weekly video re-check, the annotation quiet-period sweep, batch polling, raw-response purge,
   // and the stale-photo reconciliation.
   await boss.schedule(QUEUES.checkExternalVideos, "0 4 * * 1", {}, { retryLimit: 1 });
@@ -189,6 +225,7 @@ export async function startWorker(): Promise<void> {
   // folders with no row are only counted, for an admin to move to the quarantine.
   await boss.schedule(QUEUES.sweepOrphanFiles, "25 * * * *", {}, { retryLimit: 0 });
   await boss.schedule(QUEUES.offloadOriginals, "35 * * * *", {}, { retryLimit: 0 });
+  await boss.schedule(QUEUES.pixelHashSweep, "3-59/10 * * * *", {}, { retryLimit: 0 });
   console.log("[worker] pg-boss handlers registered");
   // Before anything sweeps the storage root: which album it belongs to (see src/lib/storage/identity.ts).
   await (await import("@/lib/storage/identity")).ensureInstallIdentity().catch((err) => console.error("[worker] could not check the storage's install marker", err));

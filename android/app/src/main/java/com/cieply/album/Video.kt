@@ -1,6 +1,11 @@
 package com.cieply.album
 
+import android.content.Context
 import android.content.Intent
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.semantics.Role
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -89,7 +94,10 @@ internal fun ClipPlayer(api: AlbumApi, item: AlbumItem, active: Boolean, modifie
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Rust),
-            ) { Text("▶  Play on YouTube") }
+            ) {
+                ButtonIcon(AlbumIcons.Play)
+                Text("Play on YouTube")
+            }
             // A clip the album is still making ready to play.
             else -> Text(
                 "This video is not ready to play yet. Try again later, or open it on the website.",
@@ -120,6 +128,18 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
     var length by remember { mutableLongStateOf(0L) }
     // Where the seek bar is being dragged to, until it is let go.
     var seeking by remember { mutableStateOf<Float?>(null) }
+    // The buttons and the seek bar step aside a few seconds into playing, so the clip has the whole page; a tap
+    // brings them back. Not for anyone using TalkBack, who could not find them again by touch.
+    var controls by remember { mutableStateOf(true) }
+    var touched by remember { mutableIntStateOf(0) }
+    val talking = remember { (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled == true }
+    val dragging = seeking != null
+    LaunchedEffect(playing, touched, dragging) {
+        controls = true
+        if (!playing || dragging || talking) return@LaunchedEffect
+        delay(4_000)
+        controls = false
+    }
 
     DisposableEffect(api, path) {
         // Every request for the clip, and each range of it the player asks for as it plays, carries the sign-in.
@@ -179,7 +199,13 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        Column(
+        if (!controls) {
+            Box(
+                Modifier.fillMaxSize().clickable(onClickLabel = "show the video's buttons", role = Role.Button) { touched++ }
+                    .semantics { contentDescription = "Video playing. Show its Pause button" },
+            )
+        }
+        if (controls) Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -190,6 +216,7 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
                 Button(
                     modifier = Modifier,
                     onClick = {
+                        touched++
                         player?.let { p ->
                             when {
                                 playing -> p.pause()
@@ -211,7 +238,10 @@ private fun PlayingClip(api: AlbumApi, path: String, modifier: Modifier = Modifi
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Rust),
-                ) { Text(if (playing) "❚❚  Pause" else if (state == Player.STATE_ENDED) "▶  Play again" else "▶  Play") }
+                ) {
+                    ButtonIcon(if (playing) AlbumIcons.Pause else AlbumIcons.Play)
+                    Text(if (playing) "Pause" else if (state == Player.STATE_ENDED) "Play again" else "Play")
+                }
                 Text("${Clips.clock(shown)} / ${Clips.clock(length)}", color = Color.White)
             }
             Slider(

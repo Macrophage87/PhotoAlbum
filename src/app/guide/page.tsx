@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { AppShell, Container } from "@/components/layout/AppShell";
 import { getViewer } from "@/lib/auth/viewer";
 import { Card } from "@/components/ui";
+import { GetTheApp } from "@/components/pwa/GetTheApp";
 import guide from "@/lib/guide/content.json";
 import { inlineRuns, type Guide, type GuideBlock } from "@/lib/guide/types";
 
@@ -120,6 +121,9 @@ export default async function GuidePage() {
               {section.blocks.map((block, i) => <Block key={i} block={block} />)}
             </section>
           ))}
+          {/* The guide's "The phone app" section says what the app is; this says how to get it, and offers the
+              home-screen icon where this browser can add one. */}
+          <GetTheApp member={viewer.kind === "user"} />
         </div>
       </Container>
     </AppShell>

@@ -384,7 +384,7 @@ private fun SendRoute(api: AlbumApi, s: Recorder.Status, capped: Boolean, onDone
             val found = outings
             outingsProblem?.let { said -> TryAgain(said) { outingsAgain++ } }
             if (trip != null && found != null && !found.canAdd) {
-                Problem("Only whoever made this trip, or an admin, can add a route to it. Choose another trip, or make a new one.")
+                Problem("Only whoever made this trip, or ${AlbumAdmin.called("an admin")}, can add a route to it. Choose another trip, or make a new one.")
             }
             Hint("It becomes an activity on the trip, over the hours it was recorded.")
             OutlinedTextField(
@@ -495,7 +495,7 @@ private fun TripChooser(api: AlbumApi, span: Pair<Long, Long>?, chosen: Trip?, o
                     val (addable, closed) = list.partition { it.canAddRoute }
                     items(addable, key = { it.id }) { t -> Line(t.title, Helpers.tripDays(t.startDate, t.endDate), chosen?.id == t.id) { onChoose(t) } }
                     if (closed.isNotEmpty()) {
-                        item { Text("Only whoever made this trip, or an admin, can add a route.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)) }
+                        item { Text("Only whoever made this trip, or ${AlbumAdmin.called("an admin")}, can add a route.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)) }
                         items(closed, key = { it.id }) { t -> ClosedLine(t.title, Helpers.tripDays(t.startDate, t.endDate)) }
                     }
                 } else if (said != null) {
