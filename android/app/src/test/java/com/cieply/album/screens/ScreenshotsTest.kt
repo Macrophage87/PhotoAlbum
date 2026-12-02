@@ -187,7 +187,6 @@ class ScreenshotsTest {
     @Composable
     private fun More() = MenuScreen(waiting = null, onExplore = {}, onPeople = {}, onMap = {}, onUpload = {}, onQueue = {}, onRecord = {}, onOutings = {}, onSlideshow = {}, onSettings = {}, frame = { TabFrame(Tab.MORE, {}, it) })
 
-    private val capeCodTrip = com.cieply.album.Trip("t0", "Cape Cod, summer 2026", "2026-08-08", "2026-08-21", "America/New_York")
 
     /** "Show only some photos" from a trip's "Add from this phone": the trip's days offered and chosen. */
     @Test
