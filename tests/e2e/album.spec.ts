@@ -20,9 +20,16 @@ const fixture = (n: string) => path.join(__dirname, "../fixtures", n);
  * pixel does, and changes nothing anything else here looks at (the mock ML sidecar sees the same picture in it).
  */
 async function newPicture(name: string): Promise<Buffer> {
-  const dot = { r: Math.floor(Math.random() * 256), g: Math.floor(Math.random() * 256), b: Math.floor(Math.random() * 256) };
+  // Eight 8x8 blocks along the top edge, each its own random grey. One changed pixel is not enough: JPEG rounds a
+  // lone pixel away about once in 200 pictures, and the album then rightly treats two such pictures as the same one.
+  // A whole block survives. The stand-in for the model that recognises faces (mocks.mjs) does not look at this strip.
+  const strip = Buffer.alloc(64 * 8 * 3);
+  for (let block = 0; block < 8; block++) {
+    const grey = Math.floor(Math.random() * 256);
+    for (let y = 0; y < 8; y++) strip.fill(grey, (y * 64 + block * 8) * 3, (y * 64 + block * 8 + 8) * 3);
+  }
   return sharp(fixture(name))
-    .composite([{ input: { create: { width: 1, height: 1, channels: 3, background: dot } }, left: Math.floor(Math.random() * 64), top: Math.floor(Math.random() * 64) }])
+    .composite([{ input: strip, raw: { width: 64, height: 8, channels: 3 }, left: 0, top: 0 }])
     .keepMetadata()
     .jpeg({ quality: 95 })
     .toBuffer();
