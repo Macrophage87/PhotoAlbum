@@ -120,11 +120,11 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
     // Casting the slideshow to a television, with the route list drawn by the app itself.
     implementation("com.google.android.gms:play-services-cast-framework:22.0.0")
-    implementation("androidx.mediarouter:mediarouter:1.7.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("androidx.mediarouter:mediarouter:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // Playing the family's clips inside the app, streamed from the album with the phone's sign-in.
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
@@ -135,8 +135,8 @@ dependencies {
     testImplementation("org.json:json:20240303")
     // Drawing the screens to pictures on the build machine, against a pretend album (see src/test/.../screens).
     testImplementation("org.robolectric:robolectric:4.18.1")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.80.0")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.80.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
