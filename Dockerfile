@@ -3,7 +3,7 @@
 # tag points at that minute; Dependabot proposes a new digest as a pull request (.github/dependabot.yml), which CI
 # builds and tests like any other change. The Debian packages below (ffmpeg, tini) still come from the mirror at build
 # time: see docs/DEPLOY.md, "What a deploy builds".
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS base
+FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 RUN corepack enable
 
