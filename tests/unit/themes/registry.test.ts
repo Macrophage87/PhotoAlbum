@@ -7,7 +7,7 @@ describe("theme registry", () => {
   it("ships the seven built-in themes with unique keys", () => {
     const keys = listThemes().map((t) => t.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(expect.arrayContaining(["default", "lighthouse", "highlands", "swamp", "desert", "alpine", "kennel"]));
+    expect(keys).toEqual(expect.arrayContaining(["default", "lighthouse", "highlands", "swamp", "desert", "alpine", "kennel", "christmas"]));
   });
   it("every theme is complete", () => {
     for (const t of listThemes()) {
