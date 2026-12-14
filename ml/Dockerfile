@@ -3,7 +3,7 @@
 # insightface ships as a source distribution with a Cython extension, so the wheels are built in a stage that has a compiler
 # and only the finished virtualenv is copied into the slim runtime image.
 # Both stages pinned by digest (Dependabot proposes updates), so a rebuild uses the Python the last change was tested with.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS build
 ENV PIP_NO_CACHE_DIR=1
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
 RUN python -m venv /opt/venv
@@ -11,7 +11,7 @@ ENV PATH=/opt/venv/bin:$PATH
 COPY requirements.txt requirements-models.txt ./
 RUN pip install -r requirements.txt && pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-models.txt
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 ML_MODEL_DIR=/models HF_HOME=/models/hf PATH=/opt/venv/bin:$PATH
 WORKDIR /srv
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
