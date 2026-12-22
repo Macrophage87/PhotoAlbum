@@ -331,7 +331,10 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             collectionId = item.collectionId,
         )
         // Not "ready" yet: the album reads it next, and the queue screen asks how that went (UploadCheck, in UploadScreens.kt).
-        return Outcome(if (result.duplicate) ItemState.ALREADY else ItemState.SENT, null, result.photoId, "PENDING")
+        // One from Google Photos that had its place when it was chosen, and lost it since: said, never silent.
+        val placeLost = item.picked && item.note == null && !item.video && !CloudPick.hasPlace(context, original)
+        val said = if (placeLost) GOOGLE_PHOTOS_NO_PLACE else null
+        return Outcome(if (result.duplicate) ItemState.ALREADY else ItemState.SENT, said, result.photoId, "PENDING")
     }
 
     companion object {

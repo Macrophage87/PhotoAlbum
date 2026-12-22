@@ -112,6 +112,14 @@ object CloudPick {
         }
     }
 
+    /** Whether a photo, read through this address, still has the place it was taken. Blocking. */
+    fun hasPlace(context: Context, uri: Uri): Boolean = try {
+        Media.open(context, uri).use { ExifInterface(it).latLong != null }
+    } catch (e: Exception) {
+        // Not known, so nothing is claimed about it.
+        true
+    }
+
     /** Looks over one chosen file: its name, size, when it was taken and where. Null when it cannot be read. Blocking. */
     fun look(context: Context, uri: Uri): Picked? {
         val resolver = context.contentResolver
@@ -175,8 +183,14 @@ object CloudPick {
 @Composable
 internal fun FromGooglePhotosPage(api: AlbumApi, uris: List<Uri>, filing: Filing, onFiling: (Filing) -> Unit, onBack: () -> Unit, onQueued: (Filing) -> Unit) {
     val context = LocalContext.current
-    BackHandler(onBack = onBack)
     val queue by UploadQueue.get(context).state.collectAsState()
+    // Leaving without adding lets go of what was chosen, except what an earlier choice still has waiting to go.
+    val leave: () -> Unit = {
+        val kept = queue.items.map { it.uri }.toSet()
+        uris.filter { it.toString() !in kept }.forEach { CloudPick.letGo(context, it) }
+        onBack()
+    }
+    BackHandler(onBack = leave)
     var looked by remember { mutableIntStateOf(0) }
     val found by produceState<List<Picked>?>(initialValue = null, uris) {
         value = withContext(Dispatchers.IO) {
@@ -196,7 +210,7 @@ internal fun FromGooglePhotosPage(api: AlbumApi, uris: List<Uri>, filing: Filing
     }
     again?.let { item -> AddAgainDialog(onAgain = { UploadQueue.get(context).forgetSent(item.key) }, onDismiss = { again = null }) }
 
-    Page("From Google Photos", onBack) {
+    Page("From Google Photos", leave) {
         Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val list = found
             if (list == null) {
@@ -215,9 +229,10 @@ internal fun FromGooglePhotosPage(api: AlbumApi, uris: List<Uri>, filing: Filing
                         (if (placeless == list.size) {
                             if (placeless == 1) "This one came without the place it was taken." else "These came without the place they were taken."
                         } else {
-                            (if (placeless == 1) "1 of these came" else "$placeless of these came") + " without the place it was taken, marked \"No place\"."
+                            (if (placeless == 1) "1 of these came" else "$placeless of these came") + " without a place, marked \"No place\"."
                         }) +
-                            " It will still be added, and the album puts it on a trip by its date. To keep places, choose again and say yes when the picker asks about location.",
+                            (if (placeless == 1) " It will still be added, and the album files it by its date." else " They will still be added, and the album files them by their dates.") +
+                            " To keep places, choose again and say yes when the picker asks about location.",
                     )
                 }
                 if (list.isNotEmpty() && fresh.isEmpty()) Said("The album already has all of these. If one was taken out of the album since, tap it to add it again.")
@@ -256,6 +271,7 @@ internal fun FromGooglePhotosPage(api: AlbumApi, uris: List<Uri>, filing: Filing
                 onClick = {
                     when {
                         found == null -> notice = "Still getting them from Google Photos. Wait a moment, then tap this again."
+                        shown.isEmpty() -> notice = "None of these could be read. Go back and choose them again."
                         fresh.isEmpty() -> notice = "There is nothing new to add: the album already has these."
                         else -> {
                             UploadQueue.get(context).add(fresh.map { queueItem(it.item, filing).copy(picked = true, note = if (it.place == null) GOOGLE_PHOTOS_NO_PLACE else null) })
