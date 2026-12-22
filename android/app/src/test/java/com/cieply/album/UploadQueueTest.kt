@@ -31,6 +31,18 @@ class UploadQueueTest {
     }
 
     @Test
+    fun `one chosen from Google Photos is kept as such, with its note, and an older queue reads as not`() {
+        val picked = item(1).copy(uri = "content://media/picker/0/com.android.providers.media.photopicker/media/1", picked = true, note = GOOGLE_PHOTOS_NO_PLACE)
+        val read = QueueJson.read(QueueJson.write(QueueFile(listOf(picked, item(2)), emptySet())))
+        assertTrue(read.items[0].picked)
+        assertEquals(GOOGLE_PHOTOS_NO_PLACE, read.items[0].note)
+        assertFalse(read.items[1].picked)
+        val older = QueueJson.write(QueueFile(listOf(item(3)), emptySet())).replace(",\"picked\":false", "")
+        assertFalse(older.contains("picked"))
+        assertFalse(QueueJson.read(older).items.single().picked)
+    }
+
+    @Test
     fun `one that was mid-flight when the app stopped waits again`() {
         val read = QueueJson.read(QueueJson.write(QueueFile(listOf(item(1, ItemState.SENDING)), emptySet())))
         assertEquals(ItemState.WAITING, read.items.single().state)

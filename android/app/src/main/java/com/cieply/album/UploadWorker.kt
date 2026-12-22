@@ -117,6 +117,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 }
                 val outcome = send(api, item, limits!!)
                 queue.finish(item.id, outcome.state, outcome.message, outcome.photoId, outcome.albumStatus)
+                // The album has it: the hold on a photo chosen in the picker is let go, as Android allows only so many.
+                if (item.picked && (outcome.state == ItemState.SENT || outcome.state == ItemState.ALREADY)) CloudPick.letGo(applicationContext, Uri.parse(item.uri))
                 sentOne = true
             } catch (e: AlbumException) {
                 when {
@@ -229,17 +231,25 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     private fun send(api: AlbumApi, item: QueueItem, limits: Limits): Outcome {
         val context = applicationContext
         val uri = Uri.parse(item.uri)
-        if (!Media.mediaLocationGranted(context)) {
-            throw Refused("Not added: Android is not letting the app read the location inside photos, so the album would get it without its place. Allow it in the app's permissions, then add it again.")
-        }
-        // The file as it is on disk. Without this Android hands over a copy with the location blanked out.
-        val original = MediaStore.setRequireOriginal(uri)
-        try {
-            context.contentResolver.openInputStream(original)?.close() ?: throw Refused("The phone could not open this file. It may have been deleted.")
-        } catch (e: java.io.FileNotFoundException) {
-            throw Refused("The phone could not open this file. It may have been deleted.")
-        } catch (e: UnsupportedOperationException) {
-            throw Refused("Not added: Android would not hand over the original, so its location would be lost.")
+        val original = if (item.picked) {
+            // Chosen in Android's photo picker: its place is whatever the member let the picker hand over. The
+            // original is asked for first (it keeps the place on phones that allow it) and the picker's own copy
+            // read otherwise; for a photo kept only in Google Photos that copy is fetched from the cloud.
+            CloudPick.readable(context, uri) ?: throw Refused("The phone could not open this file. It may have been deleted, or Android no longer lets the app read it. Choose it again from Google Photos.")
+        } else {
+            if (!Media.mediaLocationGranted(context)) {
+                throw Refused("Not added: Android is not letting the app read the location inside photos, so the album would get it without its place. Allow it in the app's permissions, then add it again.")
+            }
+            // The file as it is on disk. Without this Android hands over a copy with the location blanked out.
+            val required = MediaStore.setRequireOriginal(uri)
+            try {
+                context.contentResolver.openInputStream(required)?.close() ?: throw Refused("The phone could not open this file. It may have been deleted.")
+            } catch (e: java.io.FileNotFoundException) {
+                throw Refused("The phone could not open this file. It may have been deleted.")
+            } catch (e: UnsupportedOperationException) {
+                throw Refused("Not added: Android would not hand over the original, so its location would be lost.")
+            }
+            required
         }
 
         // The file as it is now, not as it was when it was queued: one edited since is another size, and the album is
