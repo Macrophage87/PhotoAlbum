@@ -73,6 +73,11 @@ data class QueueItem(
      * that one instead of keeping a second copy: what it added, as shown. Still in the album, so still sent.
      */
     val merged: String? = null,
+    /**
+     * Chosen with Android's photo picker ("From Google Photos"): read through the picker's own address, which may be
+     * a photo kept only in the cloud. Its place is what the member let the picker hand over, so it is sent as it is.
+     */
+    val picked: Boolean = false,
 )
 
 /** Whether the album has finished reading this one, so its line can say where it went. */
@@ -114,7 +119,8 @@ object QueueJson {
                     .put("placedIn", item.placedIn ?: JSONObject.NULL)
                     .put("placedSlug", item.placedSlug ?: JSONObject.NULL)
                     .put("placedTripId", item.placedTripId ?: JSONObject.NULL)
-                    .put("merged", item.merged ?: JSONObject.NULL),
+                    .put("merged", item.merged ?: JSONObject.NULL)
+                    .put("picked", item.picked),
             )
         }
         return JSONObject().put("items", items).put("sent", JSONArray(file.sent.sorted())).toString()
@@ -163,6 +169,7 @@ object QueueJson {
                     placedSlug = if (o.isNull("placedSlug")) null else o.getString("placedSlug"),
                     placedTripId = if (o.isNull("placedTripId")) null else o.getString("placedTripId"),
                     merged = if (o.isNull("merged")) null else o.getString("merged"),
+                    picked = o.optBoolean("picked", false),
                 ),
             )
         }

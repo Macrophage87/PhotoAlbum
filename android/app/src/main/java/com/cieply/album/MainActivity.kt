@@ -1147,7 +1147,7 @@ internal fun BottomPanel(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-private fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+internal fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
 
 /**
  * The library by day, to choose what goes to the album. Added from this phone already: ticked, and chosen again only
@@ -1245,6 +1245,14 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
     val days = remember(shown) { (shown ?: emptyList()).groupBy { dayOf(it.takenMs) }.toList() }
     val busy = remember(queue) { queue.items.filter { it.state == ItemState.WAITING || it.state == ItemState.SENDING }.map { it.key }.toSet() }
 
+    // Chosen in Android's photo picker, Google Photos included, to look over before they go (GooglePhotos.kt).
+    var fromCloud by remember { mutableStateOf<List<Uri>?>(null) }
+    val cloudPicker = rememberLauncherForActivityResult(CloudPick.Contract()) { uris -> if (uris.isNotEmpty()) fromCloud = uris }
+    fromCloud?.let { uris ->
+        FromGooglePhotosPage(api, uris, filing, onFiling = { filing = it }, onBack = { fromCloud = null }, onQueued = { where -> fromCloud = null; onQueued(where) })
+        return
+    }
+
     if (filtering) {
         PickFilterPage(api, filter, filing.trip, onApply = { filter = it; filtering = false }, onBack = { filtering = false })
         return
@@ -1268,6 +1276,13 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { permissions.launch(Media.wantedPermissions()) }) { Text("Choose which photos") }
                 }
                 else -> Unit
+            }
+            // Google Photos, also what is kept only in the cloud: through Android's own picker, which needs no
+            // permission of its own, so it is offered whatever Android allows the app.
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { cloudPicker.launch(CloudPick.request) }) {
+                Icon(AlbumIcons.Photo, contentDescription = null, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Choose from Google Photos")
             }
             if (all != null && all.isNotEmpty()) FilterRow(filter, onChange = { filtering = true }, onClear = { filter = PickFilters.NONE })
             if (lookingForPlaces) Progress("Looking for where they were taken: ${placesLooked} of ${onDays?.size ?: 0}…")
@@ -1349,7 +1364,7 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
                         Hint(
                             (if (all.size >= Media.LIBRARY_LIMIT) "These are the newest ${all.size} photos and videos on this phone. "
                             else "That is everything this phone has: ${all.size} photos and videos. ") +
-                                "Missing one? A photo kept only in the cloud is not on the phone itself: open your Gallery or Photos app, choose it, tap Share, then Family Album.",
+                                "Missing one? A photo kept only in Google Photos is not on the phone itself: tap \"Choose from Google Photos\" at the top.",
                             Modifier.padding(vertical = 16.dp),
                         )
                     }
@@ -1382,7 +1397,7 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
 }
 
 /** The hour a photo was taken, as the phone shows times ("3:04 PM"), for a screen reader to tell photos apart. */
-private fun timeOf(ms: Long): String =
+internal fun timeOf(ms: Long): String =
     Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalTime().format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
 
 /** A day's heading in a grid of photos, with the button that chooses or lets go of the whole day when there is one. */
@@ -1395,7 +1410,7 @@ internal fun DayRow(day: String, action: String? = null, onAction: () -> Unit = 
 }
 
 /** One of this phone's files, to be added where the member said. */
-private fun queueItem(it: GridItem, filing: Filing) = QueueItem(
+internal fun queueItem(it: GridItem, filing: Filing) = QueueItem(
     id = UUID.randomUUID().toString(),
     uri = it.uri.toString(),
     video = it.video,
@@ -1460,7 +1475,7 @@ private fun IncomingScreen(api: AlbumApi, uris: List<Uri>, onBack: () -> Unit, o
             if (others > 0) {
                 Problem(
                     (if (others == 1) "One of these is" else "$others of these are") +
-                        " not on this phone as a photo or video of its own (it may be in the cloud, or a copy from a message), so it would reach the album without its place. Add it from the phone's Gallery, or download it to the phone first.",
+                        " not on this phone as a photo or video of its own (it may be in the cloud, or a copy from a message), so it is not added from here. To add one kept in Google Photos, tap Add, then \"Choose from Google Photos\".",
                 )
             }
             if (found != null && shown.isNotEmpty() && fresh.isEmpty()) Said("The album already has all of these. If one was taken out of the album since, tap it to add it again.")
