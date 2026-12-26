@@ -199,6 +199,12 @@ object ArrangeJson {
     fun photosRequest(kind: String, slug: String, photoIds: List<String>): String =
         JSONObject().put("kind", kind).put("slug", slug).put("photoIds", JSONArray(photoIds)).toString()
 
+    fun addRequest(target: AddTarget, photoIds: List<String>): String {
+        val o = JSONObject().put("kind", target.kind).put("photoIds", JSONArray(photoIds))
+        if (target.slug != null && target.kind != "activity") o.put("slug", target.slug) else o.put("id", target.id)
+        return o.toString()
+    }
+
     fun orderRequest(slug: String, itemIds: List<String>): String = JSONObject().put("slug", slug).put("itemIds", JSONArray(itemIds)).toString()
 
     fun byDateRequest(slug: String): String = JSONObject().put("slug", slug).put("byDate", true).toString()
@@ -313,18 +319,66 @@ internal fun AlbumApi.saveOrder(slug: String, itemIds: List<String>): SavedOrder
 
 internal fun AlbumApi.orderByDate(slug: String): SavedOrder = arrangeRead("order") { ArrangeJson.order(postJson("/api/v1/album/arrange/order", ArrangeJson.byDateRequest(slug))) }
 
-/** A page of what in the album could be added here: `words` to search by, `loose` for only what nothing has claimed. */
-internal fun AlbumApi.candidates(kind: String, slug: String, words: String, loose: Boolean, cursor: String?): ItemPage = arrangeRead("photos") {
-    val q = StringBuilder("/api/v1/album/arrange/add?kind=$kind&slug=${arrangeEnc(slug)}")
+/**
+ * Where "Add from the album" puts what is chosen: a trip, one of its activities, or a collection. The album knows a
+ * trip or a collection by its `slug` or its `id`, and an activity only by its `id`; `tripId` is the trip it is on
+ * (a trip's own id for a trip), so an activity can offer the photos already on its trip first.
+ */
+internal data class AddTarget(val kind: String, val id: String, val title: String, val slug: String? = null, val tripId: String? = null) {
+    /** "the trip Coast", for saying where they went. */
+    val where: String get() = when (kind) {
+        "trip" -> "the trip $title"
+        "activity" -> "the activity $title"
+        else -> "the collection $title"
+    }
+
+    /** How the album is told which place this is, in a query string or a request. */
+    fun query(): String = "kind=$kind&" + if (slug != null && kind != "activity") "slug=${arrangeEnc(slug)}" else "id=${arrangeEnc(id)}"
+
+    companion object {
+        fun of(show: Show) = AddTarget(show.kind, show.id, show.title, slug = show.slug, tripId = if (show.kind == "trip") show.id else null)
+
+        /**
+         * The one place the add page is putting photos, or null when it is nowhere yet, or a trip and a collection at
+         * once: that is for photos from the phone, and choosing from the album is for one place at a time.
+         */
+        fun of(filing: Filing): AddTarget? {
+            val trip = filing.trip
+            val outing = filing.outing
+            val collection = filing.collection
+            return when {
+                collection != null && (trip != null || outing != null) -> null
+                outing != null -> AddTarget("activity", outing.id, outing.title, tripId = trip?.id)
+                trip != null -> AddTarget("trip", trip.id, trip.title, tripId = trip.id)
+                collection != null -> AddTarget("collection", collection.id, collection.title)
+                else -> null
+            }
+        }
+    }
+}
+
+/**
+ * A page of what in the album could be added here: `words` to search by, `loose` for only what nothing has claimed,
+ * `onTrip` for only what is on that trip already.
+ */
+internal fun AlbumApi.candidates(target: AddTarget, words: String, loose: Boolean, onTrip: String?, cursor: String?): ItemPage = arrangeRead("photos") {
+    val q = StringBuilder("/api/v1/album/arrange/add?${target.query()}")
     if (words.isNotBlank()) q.append("&q=${arrangeEnc(words.trim())}")
-    if (loose) q.append("&loose=1")
+    if (loose) q.append("&loose=1") else if (onTrip != null) q.append("&trip=${arrangeEnc(onTrip)}")
     if (cursor != null) q.append("&cursor=${arrangeEnc(cursor)}")
     AlbumJson.items(getJson(q.toString()))
 }
 
 /** What adding these would show to more people than see them now; empty when nothing. */
-internal fun AlbumApi.widening(kind: String, slug: String, photoIds: List<String>): List<String> = arrangeRead("answer") {
-    photoIds.chunked(500).flatMap { ArrangeJson.warnings(postJson("/api/v1/album/arrange/widening", ArrangeJson.photosRequest(kind, slug, it))) }.distinct()
+internal fun AlbumApi.widening(target: AddTarget, photoIds: List<String>): List<String> = arrangeRead("answer") {
+    photoIds.chunked(500).flatMap { ArrangeJson.warnings(postJson("/api/v1/album/arrange/widening", ArrangeJson.addRequest(target, it))) }.distinct()
+}
+
+/** Puts photos already in the album there. */
+internal fun AlbumApi.putThere(target: AddTarget, photoIds: List<String>): Filed = when (target.kind) {
+    "trip" -> file(photoIds, target.id, null, null)
+    "activity" -> file(photoIds, null, target.id, null)
+    else -> file(photoIds, null, null, target.id)
 }
 
 /** Asks the album something off the main thread. What goes wrong is said through `say`, and the answer is then null. */
@@ -412,7 +466,7 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
             onClose = { open = false },
         )
     }
-    if (adding) AddFromAlbumDialog(api, show, onAdded = onChanged, onClose = { adding = false })
+    if (adding) AddFromAlbumDialog(api, AddTarget.of(show), onAdded = onChanged, onClose = { adding = false })
     Line(settingsName, if (show.kind == "trip") "Title, dates, cover photo, delete." else "Title, cover photo, order, delete.") { if (now?.canChange == true) open = true else explaining = true }
     Line("Add from the album", "Put photos that are already in the album here as well.") { adding = true }
 }
@@ -954,21 +1008,26 @@ private fun TakeOutScreen(api: AlbumApi, a: PlaceSettings, onDone: (String) -> U
 }
 
 /**
- * Putting photographs already in the album on this trip or in this collection, as the website's "add" page does:
- * search the whole album, or ask for the ones nothing has claimed. Only a member's own photos (anything, for an
+ * Putting photographs already in the album on a trip, on one of its activities, or in a collection, as the website's
+ * "add" pages do: search the whole album, or ask for the ones nothing has claimed. An activity starts with the photos
+ * already on its own trip, the ones most likely wanted, and the whole album is a tap away. Only a member's own photos (anything, for an
  * admin) can be put here; the others are shown but cannot be chosen. Anything that would be seen by more people
  * than see it now is said first.
  */
 @Composable
-private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, onClose: () -> Unit) {
+internal fun AddFromAlbumDialog(api: AlbumApi, target: AddTarget, onAdded: () -> Unit, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var words by remember { mutableStateOf("") }
     var loose by remember { mutableStateOf(false) }
+    // Only an activity is offered its trip's own photos: a trip's are already on it, and a collection is on no trip.
+    val tripOfIt = target.tripId?.takeIf { target.kind == "activity" }
+    var fromTrip by remember { mutableStateOf(tripOfIt != null) }
     var asked by remember { mutableIntStateOf(0) }
     // What the list on screen was searched with: "Show more" asks for more of that same search, whatever has been
     // typed in the box since.
     var searchedWords by remember { mutableStateOf("") }
     var searchedLoose by remember { mutableStateOf(false) }
+    var searchedTrip by remember { mutableStateOf<String?>(null) }
     var items by remember { mutableStateOf<List<AlbumItem>?>(null) }
     var next by remember { mutableStateOf<String?>(null) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
@@ -976,16 +1035,17 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
     var said by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var warnings by remember { mutableStateOf<List<String>?>(null) }
-    val isTrip = show.kind == "trip"
     LaunchedEffect(asked) {
         items = null
         next = null
         val forWords = words
-        val forLoose = loose
-        val got = arrangeAsk({ problem = it }) { api.candidates(show.kind, show.slug, forWords, forLoose, null) }
+        val forTrip = tripOfIt?.takeIf { fromTrip }
+        val forLoose = loose && forTrip == null
+        val got = arrangeAsk({ problem = it }) { api.candidates(target, forWords, forLoose, forTrip, null) }
         if (got != null) {
             searchedWords = forWords
             searchedLoose = forLoose
+            searchedTrip = forTrip
             items = got.items
             next = got.next
         }
@@ -993,9 +1053,9 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
 
     /** Puts what was chosen here. Called while already marked busy. */
     suspend fun addNow(ids: List<String>) {
-        val done = arrangeAsk({ problem = it }) { api.file(ids, if (isTrip) show.id else null, null, if (isTrip) null else show.id) }
+        val done = arrangeAsk({ problem = it }) { api.putThere(target, ids) }
         if (done != null) {
-            said = Helpers.filedLine(done, if (isTrip) "the trip ${show.title}" else "the collection ${show.title}")
+            said = Helpers.filedLine(done, target.where)
             chosen = emptySet()
             onAdded()
             asked++
@@ -1039,9 +1099,21 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Hint("Photos already in the album. Anything already here is not shown. Only photos you added can be put here, unless you are an admin.")
+                        if (tripOfIt != null) {
+                            // Two plain choices side by side: the trip's own photos, or anything in the album.
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ChoiceChip("From this trip", fromTrip, Modifier.weight(1f)) { if (!busy && !fromTrip) { fromTrip = true; chosen = emptySet(); asked++ } }
+                                ChoiceChip("From the whole album", !fromTrip, Modifier.weight(1f)) { if (!busy && fromTrip) { fromTrip = false; chosen = emptySet(); asked++ } }
+                            }
+                        }
+                        Hint(
+                            if (tripOfIt != null && fromTrip) "Photos already on this trip. Anything already on this activity is not shown. Only photos you added can be put here, unless you are an admin."
+                            else "Photos already in the album. Anything already here is not shown. Only photos you added can be put here, unless you are an admin.",
+                        )
                         OutlinedTextField(value = words, onValueChange = { words = it }, label = { Text("Words, a place, or a file name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Line("Only photos on no trip and in no collection", if (loose) "Yes" else "No", chosen = loose) { if (!busy) { loose = !loose; chosen = emptySet(); asked++ } }
+                        if (!(tripOfIt != null && fromTrip)) {
+                            Line("Only photos on no trip and in no collection", if (loose) "Yes" else "No", chosen = loose) { if (!busy) { loose = !loose; chosen = emptySet(); asked++ } }
+                        }
                         val wrong = problem
                         OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && (items != null || wrong != null), onClick = { chosen = emptySet(); asked++ }) { Text("Search") }
                         said?.let { Said(it) }
@@ -1081,8 +1153,9 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
                             val search = asked
                             val forWords = searchedWords
                             val forLoose = searchedLoose
+                            val forTrip = searchedTrip
                             scope.launchBusy({ busy }, { busy = it }) {
-                                val got = arrangeAsk({ problem = it }) { api.candidates(show.kind, show.slug, forWords, forLoose, more) }
+                                val got = arrangeAsk({ problem = it }) { api.candidates(target, forWords, forLoose, forTrip, more) }
                                 // A new search begun meanwhile has its own list: this page is not put into it.
                                 if (got != null && search == asked) {
                                     val have = (items ?: emptyList()).map { it.id }.toSet()
@@ -1100,7 +1173,7 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
                 onClick = {
                     val ids = chosen.toList()
                     scope.launchBusy({ busy }, { busy = it }) {
-                        val lines = arrangeAsk({ problem = it }) { api.widening(show.kind, show.slug, ids) }
+                        val lines = arrangeAsk({ problem = it }) { api.widening(target, ids) }
                         if (lines != null) {
                             if (lines.isEmpty()) addNow(ids) else warnings = lines
                         }
@@ -1111,7 +1184,8 @@ private fun AddFromAlbumDialog(api: AlbumApi, show: Show, onAdded: () -> Unit, o
                     when {
                         busy -> "Working…"
                         chosen.isEmpty() -> "Choose photos"
-                        isTrip -> "Put ${chosen.size} on the trip"
+                        target.kind == "trip" -> "Put ${chosen.size} on the trip"
+                        target.kind == "activity" -> "Put ${chosen.size} on the activity"
                         else -> "Add ${chosen.size} to the collection"
                     },
                 )
