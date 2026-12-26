@@ -199,7 +199,7 @@ object ArrangeJson {
     fun photosRequest(kind: String, slug: String, photoIds: List<String>): String =
         JSONObject().put("kind", kind).put("slug", slug).put("photoIds", JSONArray(photoIds)).toString()
 
-    fun addRequest(target: AddTarget, photoIds: List<String>): String {
+    internal fun addRequest(target: AddTarget, photoIds: List<String>): String {
         val o = JSONObject().put("kind", target.kind).put("photoIds", JSONArray(photoIds))
         if (target.slug != null && target.kind != "activity") o.put("slug", target.slug) else o.put("id", target.id)
         return o.toString()
