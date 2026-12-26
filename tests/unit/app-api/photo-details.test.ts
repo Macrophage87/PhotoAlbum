@@ -95,6 +95,42 @@ describe("one photo from the app", () => {
     expect((await POST(req("/api/v1/album/photos/nothing", token, { caption: "x" }), ctx("nothing"))).status).toBe(404);
   });
 
+  it("lets the uploader write notes and change the helper's description, as the website's forms do", async () => {
+    // Before the helper has described it there are only the notes to write.
+    const before = (await (await GET(req(`/api/v1/album/photos/${photoId}`, token), ctx(photoId))).json()).photo;
+    expect(before).toMatchObject({ notes: null, helperDescription: null, canEditDescription: false });
+    const noted = await (await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch", notes: "  Grandma's 80th at the dock  " }), ctx(photoId))).json();
+    expect(noted.photo).toMatchObject({ notes: "Grandma's 80th at the dock", description: "Grandma's 80th at the dock", helperDescription: null });
+    const row = await db.photo.findUniqueOrThrow({ where: { id: photoId } });
+    expect(row.context).toBe("Grandma's 80th at the dock");
+    // New notes ask the helper to describe it again.
+    expect(row.contextUpdatedAt).not.toBeNull();
+    const refused = await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch", description: "Something" }), ctx(photoId));
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toMatch(/notes/);
+
+    // Notes left out stay as they are.
+    await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch" }), ctx(photoId));
+    expect((await db.photo.findUniqueOrThrow({ where: { id: photoId } })).context).toBe("Grandma's 80th at the dock");
+
+    // Once it has, its description is the member's to change; the rest of the helper's text is kept.
+    await db.photo.update({ where: { id: photoId }, data: { annotation: { title: "Dock lunch", caption: "Lunch on the dock", description: "People eat lunch.", tags: ["lunch"], place: "Menemsha", activity: "eating", objects: ["boat"], visibleText: null, season: "summer", mood: "happy", searchSummary: "lunch dock" }, annotationSource: "MACHINE" } });
+    expect((await (await GET(req(`/api/v1/album/photos/${photoId}`, otherToken), ctx(photoId))).json()).photo).toMatchObject({ helperDescription: "People eat lunch.", canEditDescription: false });
+    const theirs = await POST(req(`/api/v1/album/photos/${photoId}`, otherToken, { caption: "Lunch", description: "Mine" }), ctx(photoId));
+    expect(theirs.status).toBe(403);
+    const changed = await (await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch", notes: "Grandma's 80th at the dock", description: " The family eats lunch on the dock. " }), ctx(photoId))).json();
+    expect(changed.photo).toMatchObject({ helperDescription: "The family eats lunch on the dock.", canEditDescription: true });
+    const edited = await db.photo.findUniqueOrThrow({ where: { id: photoId } });
+    expect(edited.annotationSource).toBe("EDITED");
+    expect(edited.annotation).toMatchObject({ description: "The family eats lunch on the dock.", caption: "Lunch on the dock", place: "Menemsha", activity: "eating", mood: "happy", tags: ["lunch"] });
+
+    // The same description sent back unchanged is no edit.
+    await db.photo.update({ where: { id: photoId }, data: { annotationSource: "MACHINE" } });
+    await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch", description: "The family eats lunch on the dock." }), ctx(photoId));
+    expect((await db.photo.findUniqueOrThrow({ where: { id: photoId } })).annotationSource).toBe("MACHINE");
+    expect((await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Lunch", notes: "x".repeat(4001) }), ctx(photoId))).status).toBe(400);
+  });
+
   it("leaves an embedded video's title to its link, as the website does", async () => {
     await db.photo.update({ where: { id: photoId }, data: { kind: "EXTERNAL_VIDEO", title: "Regatta" } });
     await POST(req(`/api/v1/album/photos/${photoId}`, token, { caption: "Race day", title: "Changed" }), ctx(photoId));
