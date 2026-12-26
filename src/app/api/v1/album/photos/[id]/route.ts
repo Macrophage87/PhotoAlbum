@@ -19,7 +19,7 @@ export async function POST(request: Request, { params }: RouteContext<"/api/v1/a
   if (viewer.kind !== "user") return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await params;
   const parsed = wordsSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return Response.json({ error: "That caption could not be read. A caption is at most 1000 letters, a title 120." }, { status: 400 });
+  if (!parsed.success) return Response.json({ error: "Those words could not be read. A caption is at most 1000 letters, a title 120, notes 4000 and a description 2000." }, { status: 400 });
   try {
     await saveWords(viewer.user, id, parsed.data);
   } catch (err) {

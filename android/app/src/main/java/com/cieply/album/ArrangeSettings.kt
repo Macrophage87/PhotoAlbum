@@ -459,7 +459,11 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
             onSaved = { a ->
                 arrangement = a
                 val again = Arranging.showFor(show, a)
-                if (again != show) onReopen(again)
+                if (again != show) {
+                    // The trips list kept from before says the same, so going back to it does not show the old words.
+                    Kept.shows = Kept.shows?.map { if (it.kind == show.kind && it.slug == show.slug) again else it }
+                    onReopen(again)
+                }
             },
             onChanged = onChanged,
             onDeleted = { open = false; onGone() },
@@ -467,7 +471,7 @@ internal fun ArrangeButtons(api: AlbumApi, show: Show, onReopen: (Show) -> Unit,
         )
     }
     if (adding) AddFromAlbumDialog(api, AddTarget.of(show), onAdded = onChanged, onClose = { adding = false })
-    Line(settingsName, if (show.kind == "trip") "Title, dates, cover photo, delete." else "Title, cover photo, order, delete.") { if (now?.canChange == true) open = true else explaining = true }
+    Line(settingsName, if (show.kind == "trip") "Title, description, dates, cover photo, delete." else "Title, description, cover photo, order, delete.") { if (now?.canChange == true) open = true else explaining = true }
     Line("Add from the album", "Put photos that are already in the album here as well.") { adding = true }
 }
 

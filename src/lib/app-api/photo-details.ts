@@ -12,6 +12,8 @@ import { formatBytes, formatTakenAt } from "@/lib/time/format";
 import { trashSchema, TRASH_REASONS } from "@/lib/photos/trash";
 import { refreshTextEmbedding } from "@/lib/jobs/handlers/embed-photo";
 import type { Renditions } from "@/lib/images/renditions";
+import type { StoredAnnotation } from "@/lib/annotation/schema";
+import { saveHelperEdit } from "@/lib/annotation/edit";
 
 /**
  * One item as the app's photo viewer describes it to a member: what the website's lightbox panel and the item's
@@ -74,7 +76,12 @@ export type AppPhotoDetails = {
    */
   suggestedTitle: string | null;
   caption: string | null;
+  /** What the website shows under "Description": the helper's text, else the notes. Kept for older copies of the app. */
   description: string | null;
+  /** The notes (who, where, what was happening) a member wrote, as the website's form has them. */
+  notes: string | null;
+  /** The helper's description alone, null until it has written one. */
+  helperDescription: string | null;
   /** "Wed, Aug 12, 2025 · 3:04 PM" on the clock where it was taken, and where that date came from. */
   taken: string | null;
   takenFrom: string | null;
@@ -92,6 +99,8 @@ export type AppPhotoDetails = {
   /** The uploader's and an admin's: the caption, and the title too where the website's form has one. */
   canEdit: boolean;
   canEditTitle: boolean;
+  /** Whether the helper's description may be changed here: by whoever may change the caption, once there is one. */
+  canEditDescription: boolean;
   /** Any member may move an item to the trash, as on the website; nothing is deleted and an admin can put it back. */
   canTrash: boolean;
   trashed: boolean;
@@ -108,6 +117,12 @@ const detailsSelect = {
 } as const;
 
 /** The item for one member, or null when there is no such item. */
+/** The helper's description in its stored text, or null when it has written none. */
+function helperDescriptionOf(annotation: unknown): string | null {
+  const text = (annotation as { description?: unknown } | null)?.description;
+  return typeof text === "string" && text.trim() ? text.trim() : null;
+}
+
 export async function photoDetails(user: ViewerUser, id: string): Promise<AppPhotoDetails | null> {
   const photo = await db.photo.findUnique({ where: { id }, select: detailsSelect });
   if (!photo) return null;
@@ -126,6 +141,8 @@ export async function photoDetails(user: ViewerUser, id: string): Promise<AppPho
     suggestedTitle: ownTitle ? null : photo.membersTitle?.trim() || null,
     caption: photo.caption?.trim() || null,
     description: readableDescription(photo, true),
+    notes: photo.context?.trim() || null,
+    helperDescription: helperDescriptionOf(photo.annotation),
     // On the trip's clock where the item has no offset of its own, as the item's page reads it.
     taken: photo.takenAt ? formatTakenAt(photo.takenAt, photo.tzOffsetMin, photo.trip?.timezone) : null,
     takenFrom: photo.takenAt ? dateSourceLabel(photo.takenAtSource, photo.dateSetBy ? uploaderLabel(photo.dateSetBy.name, photo.dateSetBy.email) : null) : null,
@@ -145,6 +162,7 @@ export async function photoDetails(user: ViewerUser, id: string): Promise<AppPho
     canEdit: editable,
     // An embedded video's title is edited with its link on the website, so the caption is all the app offers there.
     canEditTitle: editable && photo.kind !== "EXTERNAL_VIDEO",
+    canEditDescription: editable && photo.annotation != null,
     canTrash: !photo.trashedAt,
     trashed: Boolean(photo.trashedAt),
     save: photo.trashedAt ? null : saveable(photo),
@@ -156,26 +174,40 @@ export async function photoDetails(user: ViewerUser, id: string): Promise<AppPho
 export const wordsSchema = z.object({
   title: z.string().trim().max(120).optional().transform((v) => (v === undefined ? undefined : v || null)),
   caption: z.string().trim().max(1000).transform((v) => v || null),
+  /** The notes (who, where, what was happening). Left out, they stay as they are; empty clears them. */
+  notes: z.string().trim().max(4000).optional().transform((v) => (v === undefined ? undefined : v || null)),
+  /** The helper's description, changed by hand. Left out, it stays as it is; only an item the helper has described has one. */
+  description: z.string().trim().max(2000).optional(),
 });
 
 /**
- * A member's caption (and title) for an item, saved as the website's form saves them: only by its uploader or an
+ * A member's caption (and title, notes and the helper's description) for an item, saved as the website's form saves them: only by its uploader or an
  * admin; a title typed here is the member's own (`titleByHelper` false), one left as it was keeps whoever wrote it
  * (and the helper's members-only title sent back unchanged is not taken as the item's own);
  * and a change to either is re-embedded so search follows. A member's own words are theirs to show, as on the
  * website, so no name check holds them back.
  */
 export async function saveWords(user: ViewerUser, id: string, words: z.infer<typeof wordsSchema>): Promise<void> {
-  const photo = await db.photo.findUnique({ where: { id }, select: { uploaderId: true, kind: true, title: true, membersTitle: true, caption: true, tripId: true } });
+  const photo = await db.photo.findUnique({ where: { id }, select: { uploaderId: true, kind: true, title: true, membersTitle: true, caption: true, context: true, annotation: true, tripId: true } });
   if (!photo) throw new PhotoActionError("Not found", 404);
   if (!canEditMedia(user, photo)) throw new PhotoActionError(NOT_YOURS, 403);
+  const stored = photo.annotation as Partial<StoredAnnotation> | null;
+  const description = words.description !== undefined && words.description !== (stored?.description ?? "").trim() ? words.description : undefined;
+  if (description !== undefined && !stored) throw new PhotoActionError("The helper has not described this yet, so there is no description to change. Write what you know in the notes instead.", 400);
   // The helper's members-only title coming back word for word, on an item with no title of its own, is a form that
   // was filled in with it and saved untouched (older copies of the app did that). Storing it would make a title
   // written from names and notes the item's public one, so it is read as "no change".
   const echoed = !photo.title?.trim() && !!words.title && !!photo.membersTitle?.trim() && words.title === photo.membersTitle.trim();
   const title = words.title !== undefined && photo.kind !== "EXTERNAL_VIDEO" && !echoed ? words.title : photo.title;
-  await db.photo.update({ where: { id }, data: { title, ...(title !== photo.title ? { titleByHelper: title ? false : null } : {}), caption: words.caption } });
-  if (title !== photo.title || words.caption !== photo.caption) await refreshTextEmbedding(id);
+  // Notes left out stay as they are. New notes are a reason for the helper to describe it again, as on the website.
+  const context = words.notes === undefined ? photo.context : words.notes;
+  await db.photo.update({ where: { id }, data: { title, ...(title !== photo.title ? { titleByHelper: title ? false : null } : {}), caption: words.caption, context, ...(context !== photo.context ? { contextUpdatedAt: new Date(), annotationError: null } : {}) } });
+  if (title !== photo.title || words.caption !== photo.caption || context !== photo.context) await refreshTextEmbedding(id);
+  // The helper's description is changed as its card on the item page changes it, everything else it holds kept, and
+  // judged with the notes just saved.
+  if (description !== undefined && stored) {
+    await saveHelperEdit(id, { description, place: stored.place ?? null, activity: stored.activity ?? null, visibleText: stored.visibleText ?? null, mood: stored.mood ?? null });
+  }
   revalidatePath(`/photos/${id}`);
   if (photo.tripId) revalidatePath(`/trips`, "layout");
 }

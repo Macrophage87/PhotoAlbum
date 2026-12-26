@@ -102,7 +102,10 @@ data class Sharing(
 )
 
 /** One page of a trip's or a collection's items, and what to ask the next page with (null at the end). */
-data class ItemPage(val items: List<AlbumItem>, val next: String?)
+data class ItemPage(val items: List<AlbumItem>, val next: String?, val about: PlaceAbout? = null)
+
+/** A trip's or a collection's own words as the album holds them now, sent with a page of its items. */
+data class PlaceAbout(val title: String?, val description: String?)
 
 /** How a filing went: how many are now where they were put, and how many are somebody else's and were left. */
 /**
@@ -308,6 +311,9 @@ object AlbumJson {
                 )
             },
             if (root.isNull("next")) null else root.get("next").toString(),
+            // A trip's or a collection's page says what it is now, so words changed since its card was fetched (on
+            // the website, or on another phone) are what the page shows.
+            (root.optJSONObject("trip") ?: root.optJSONObject("collection"))?.let { PlaceAbout(text(it, "title"), text(it, "description")) },
         )
     }
 
