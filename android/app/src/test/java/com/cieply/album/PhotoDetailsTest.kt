@@ -52,6 +52,31 @@ class PhotoDetailsTest {
     }
 
     @Test
+    fun `notes and the helper's description are read apart, and nothing is assumed of an older album`() {
+        val p = PhotoJson.answer("""{"photo":{"id":"p3","notes":"Grandma's 80th","helperDescription":"A family at lunch.","canEditDescription":true}}""").photo
+        assertEquals("Grandma's 80th", p.notes)
+        assertEquals("A family at lunch.", p.helperDescription)
+        assertTrue(p.canEditDescription)
+        val old = PhotoJson.answer(body).photo
+        assertNull(old.notes)
+        assertNull(old.helperDescription)
+        assertFalse(old.canEditDescription)
+        assertEquals("A boat", old.description)
+    }
+
+    @Test
+    fun `notes and a description are sent only when given`() {
+        val plain = JSONObject(PhotoJson.wordsRequest("Lunch", null))
+        assertFalse(plain.has("notes"))
+        assertFalse(plain.has("description"))
+        val all = JSONObject(PhotoJson.wordsRequest("Lunch", null, " Grandma's 80th ", " A family at lunch. "))
+        assertEquals("Grandma's 80th", all.getString("notes"))
+        assertEquals("A family at lunch.", all.getString("description"))
+        // Emptied notes are sent, so the album clears them.
+        assertEquals("", JSONObject(PhotoJson.wordsRequest("Lunch", null, "  ")).getString("notes"))
+    }
+
+    @Test
     fun `the heart and the place are said in words`() {
         assertEquals("Nobody has marked it yet.", PhotoJson.heartLine(Heart(false, 0)))
         assertEquals("Marked by you.", PhotoJson.heartLine(Heart(true, 1)))

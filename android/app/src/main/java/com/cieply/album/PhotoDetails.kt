@@ -49,8 +49,8 @@ import androidx.compose.foundation.layout.size
 /*
  * One photo's details in the app's viewer, as the website's photo page and lightbox panel show them to a member:
  * when and where it was taken, who added it, the camera, the trip, activity and collections it is in, and its size.
- * And what a member can do to it there: mark it as a favorite, change its caption (and title) when it is theirs or
- * they are an admin, keep the full-size file on this phone, and move it to the trash with a reason.
+ * And what a member can do to it there: mark it as a favorite, change its caption, title, notes and description when it
+ * is theirs or they are an admin, keep the full-size file on this phone, and move it to the trash with a reason.
  */
 
 /** One of the website's reasons for moving something to the trash, in its words. */
@@ -92,6 +92,12 @@ data class PhotoDetails(
     val page: String,
     /** The helper's title for members, when the photo has none of its own: shown as a hint, never saved as its title. */
     val suggestedTitle: String? = null,
+    /** The notes a member wrote (who, where, what was happening), as on the website's form. */
+    val notes: String? = null,
+    /** The helper's description alone; null until it has written one. */
+    val helperDescription: String? = null,
+    /** Whether the helper's description may be changed here (it can be once the helper has written one). */
+    val canEditDescription: Boolean = false,
 )
 
 data class PhotoAnswer(val photo: PhotoDetails, val reasons: List<TrashReason>)
@@ -143,6 +149,9 @@ object PhotoJson {
                 save = save,
                 page = p.optString("page"),
                 suggestedTitle = text(p, "suggestedTitle"),
+                notes = text(p, "notes"),
+                helperDescription = text(p, "helperDescription"),
+                canEditDescription = p.optBoolean("canEditDescription", false),
             ),
             (0 until reasons.length()).map {
                 val r = reasons.getJSONObject(it)
@@ -153,10 +162,15 @@ object PhotoJson {
 
     fun favourite(body: String): Heart = heart(JSONObject(body).optJSONObject("favourite"))
 
-    /** The caption, and the title only where it may be changed: left out, the album keeps the title as it is. */
-    fun wordsRequest(caption: String, title: String?): String {
+    /**
+     * The caption, and the title, notes and description only where they are sent: left out, the album keeps each as it
+     * is. The description goes only where the helper has written one to change.
+     */
+    fun wordsRequest(caption: String, title: String?, notes: String? = null, description: String? = null): String {
         val o = JSONObject().put("caption", caption.trim())
         if (title != null) o.put("title", title.trim())
+        if (notes != null) o.put("notes", notes.trim())
+        if (description != null) o.put("description", description.trim())
         return o.toString()
     }
 
@@ -165,6 +179,15 @@ object PhotoJson {
     /** The place in words: its name, else its pin. */
     fun placeLine(place: PhotoPlace): String? =
         place.name ?: if (place.lat != null && place.lng != null) String.format(java.util.Locale.US, "%.5f, %.5f", place.lat, place.lng) else null
+
+    /** The button that opens the words to change. */
+    fun wordsButton(canEditTitle: Boolean): String =
+        if (canEditTitle) "Change the caption, title or description" else "Change the caption or description"
+
+    /** What is said under the Notes box: what notes are for, and where the description comes from until there is one. */
+    fun notesHint(describedYet: Boolean): String =
+        "Notes help search and are shown wherever the photo is." +
+            if (describedYet) "" else " The album's helper writes the description from the photo and these notes, a little while after they are saved."
 
     /** What is said under the Title box: what a title is for, and the helper's suggestion when the photo has no title. */
     fun titleHint(suggested: String?): String =
@@ -191,7 +214,8 @@ private fun photoPath(id: String) = "/api/v1/album/photos/${java.net.URLEncoder.
 
 fun AlbumApi.photoDetails(id: String): PhotoAnswer = readPhoto { PhotoJson.answer(getJson(photoPath(id))) }
 
-fun AlbumApi.saveWords(id: String, caption: String, title: String?): PhotoAnswer = readPhoto { PhotoJson.answer(postJson(photoPath(id), PhotoJson.wordsRequest(caption, title))) }
+fun AlbumApi.saveWords(id: String, caption: String, title: String?, notes: String?, description: String?): PhotoAnswer =
+    readPhoto { PhotoJson.answer(postJson(photoPath(id), PhotoJson.wordsRequest(caption, title, notes, description))) }
 
 // A heart or the trash changes the album-wide pages: their kept lists go (Kept.forgetPhotos).
 fun AlbumApi.setFavourite(id: String, on: Boolean): Heart = readPhoto { PhotoJson.favourite(postJson("${photoPath(id)}/favourite", JSONObject().put("on", on).toString())) }.also { Kept.forgetPhotos() }
@@ -269,6 +293,8 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
     var mode by rememberSaveable(item.id) { mutableStateOf(DetailsMode.LOOK) }
     var caption by rememberSaveable(item.id) { mutableStateOf("") }
     var title by rememberSaveable(item.id) { mutableStateOf("") }
+    var notes by rememberSaveable(item.id) { mutableStateOf("") }
+    var describedAs by rememberSaveable(item.id) { mutableStateOf("") }
     var reason by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
     var note by rememberSaveable(item.id) { mutableStateOf("") }
 
@@ -314,7 +340,7 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
             }
         },
         properties = DialogProperties(dismissOnClickOutside = mode == DetailsMode.LOOK && !busy),
-        title = { Text(if (mode == DetailsMode.WORDS) "Change the caption" else if (mode == DetailsMode.TRASH) "Move to trash" else "Details") },
+        title = { Text(if (mode == DetailsMode.WORDS) "Change the words" else if (mode == DetailsMode.TRASH) "Move to trash" else "Details") },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (shown == null) {
@@ -369,14 +395,23 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                             Fact("Added by", photo.uploadedBy)
                             Fact("Camera", listOfNotNull(photo.camera, photo.lens).joinToString(" · ").ifEmpty { null }, photo.exposure)
                             Fact("Size", photo.size, photo.fileName)
-                            Fact("Description", photo.description)
+                            // The helper's description and the family's notes, each under its own name as on the website;
+                            // an album too old to say which is which sends only the one line.
+                            if (photo.helperDescription != null || photo.notes != null) {
+                                Fact("Description", photo.helperDescription)
+                                Fact("Notes", photo.notes)
+                            } else {
+                                Fact("Description", photo.description)
+                            }
                             if (photo.canEdit && !photo.trashed) {
                                 OutlinedButton(enabled = !busy, onClick = {
                                     caption = photo.caption ?: ""
                                     // Only the photo's own title goes in the box: what is in the box is what is saved.
                                     title = photo.title ?: ""
+                                    notes = photo.notes ?: ""
+                                    describedAs = photo.helperDescription ?: ""
                                     mode = DetailsMode.WORDS
-                                }) { Text(if (photo.canEditTitle) "Change the caption or title" else "Change the caption") }
+                                }) { Text(PhotoJson.wordsButton(photo.canEditTitle)) }
                             } else if (!photo.canEdit) {
                                 Hint("Only the family member who added this, or ${AlbumAdmin.called("an admin")}, can change its words.")
                             }
@@ -421,10 +456,26 @@ internal fun PhotoDetailsDialog(api: AlbumApi, item: AlbumItem, onChanged: (Phot
                                 Hint(PhotoJson.titleHint(suggested))
                             }
                             OutlinedTextField(value = caption, onValueChange = { caption = it.take(1000) }, label = { Text("Caption") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(
+                                value = notes,
+                                onValueChange = { notes = it.take(4000) },
+                                label = { Text("Notes (who, where, what was happening)") },
+                                placeholder = { Text("Grandma Jo's 80th at the lake house") },
+                                minLines = 3,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Hint(PhotoJson.notesHint(photo.canEditDescription))
+                            if (photo.canEditDescription) {
+                                OutlinedTextField(value = describedAs, onValueChange = { describedAs = it.take(2000) }, label = { Text("Description") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                                Hint("Written by the album's helper. Change it to put it right; the helper will not write over your words.")
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
                                     val newTitle = if (photo.canEditTitle) title else null
-                                    act({ api.saveWords(photo.id, caption, newTitle) }) { next ->
+                                    // Sent only when it was there to change, and changed, so an untouched box is never an edit.
+                                    val newDescription = if (photo.canEditDescription && describedAs.trim() != (photo.helperDescription ?: "")) describedAs else null
+                                    val newNotes = notes
+                                    act({ api.saveWords(photo.id, caption, newTitle, newNotes, newDescription) }) { next ->
                                         answer = next
                                         onChanged(next.photo)
                                         mode = DetailsMode.LOOK

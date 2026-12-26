@@ -13,14 +13,14 @@ import { QUEUES } from "@/lib/jobs/queues";
 import { annotationGates } from "@/lib/annotation/eligibility";
 import { estimateCost, TOKENS_PER_PLACE, type Estimate } from "@/lib/annotation/pricing";
 import { BACKFILL_CAP, backfillCandidates, backfillExclusions, taskOf, type BackfillScope, type BackfillTask } from "@/lib/jobs/handlers/annotation-batch";
-import { annotationSchema, toStored, type StoredAnnotation } from "@/lib/annotation/schema";
+import type { StoredAnnotation } from "@/lib/annotation/schema";
 import { anthropic } from "@/lib/annotation/client";
-import { helperText, judgeHelperText, knownNames, knownNamesLook, mentionsAnyName, pastHelperTitles, sameTitle, titleIsHelpers, unknownTitleAside, warnStuckTitle } from "@/lib/annotation/members-only";
-import { enqueueEmbedding, refreshTextEmbedding } from "@/lib/jobs/handlers/embed-photo";
+import { knownNames, mentionsAnyName, pastHelperTitles, sameTitle, titleIsHelpers, unknownTitleAside, warnStuckTitle } from "@/lib/annotation/members-only";
+import { enqueueEmbedding } from "@/lib/jobs/handlers/embed-photo";
 import { NAME_NOT_TO_BE_SHOWN, withoutWithdrawnNames } from "@/lib/people/forget";
 import { dbNow } from "@/lib/people/names-changed";
-import { nameCheckForPhoto } from "@/lib/people/name-check";
 import { noteRelaxedRelease } from "@/lib/annotation/relaxed-release";
+import { helperEditSchema, saveHelperEdit } from "@/lib/annotation/edit";
 
 /** The admin's half of the two gates. Recorded with who and when so the decision is auditable. */
 export async function setAnnotationOptIn(on: boolean): Promise<void> {
@@ -78,20 +78,15 @@ export async function reannotate(photoId: string, replace = false): Promise<void
   revalidatePath(`/photos/${photoId}`);
 }
 
-const editSchema = annotationSchema.omit({ estimatedYear: true }).partial();
-
 /** A member's edit of the helper's text; from then on re-annotation never overwrites it. */
 export async function updateAnnotation(photoId: string, fd: FormData): Promise<void> {
   const user = await requireUserOrThrow();
   const owner = await db.photo.findUnique({ where: { id: photoId }, select: { uploaderId: true } });
   if (!owner) return;
   if (!canEditMedia(user, owner)) throw new Error(NOT_YOURS);
-  const photo = await db.photo.findUnique({ where: { id: photoId }, select: { annotation: true, annotationMembersOnly: true, annotationTitleOnly: true, annotationTitleWords: true, annotationTitleFrom: true, annotationSharedAt: true, context: true } });
-  if (!photo) return;
-  const current = (photo.annotation ?? {}) as Partial<StoredAnnotation>;
   const list = (v: FormDataEntryValue | null) => String(v ?? "").split(",").map((t) => t.trim()).filter(Boolean);
   const text = (v: FormDataEntryValue | null) => String(v ?? "").trim() || null;
-  const next = editSchema.parse({
+  const next = helperEditSchema.parse({
     caption: String(fd.get("caption") ?? "").trim(),
     description: String(fd.get("description") ?? "").trim(),
     tags: list(fd.get("tags")),
@@ -101,40 +96,7 @@ export async function updateAnnotation(photoId: string, fd: FormData): Promise<v
     visibleText: text(fd.get("visibleText")),
     mood: text(fd.get("mood")),
   });
-  const merged = toStored({
-    title: current.title ?? "",
-    caption: next.caption ?? current.caption ?? "",
-    description: next.description ?? current.description ?? "",
-    tags: next.tags ?? current.tags ?? [],
-    place: next.place ?? null,
-    activity: next.activity ?? null,
-    objects: next.objects ?? current.objects ?? [],
-    visibleText: next.visibleText ?? null,
-    season: current.season ?? "unknown",
-    mood: next.mood ?? null,
-    searchSummary: current.searchSummary ?? "",
-    estimatedYear: null,
-    estimatedPlace: null,
-  });
-  // An edit can add a name as easily as take one out, and never makes members-only text public again; that takes
-  // "show it to everyone". Text somebody has shown to everyone is theirs, and is held again only if it now names
-  // somebody.
-  const judged = photo.annotationSharedAt
-    ? { membersOnly: (await knownNamesLook(await nameCheckForPhoto(photoId)))({ texts: [merged.title, merged.caption, merged.description, merged.place], lists: [merged.searchSummary, ...merged.tags], said: helperText(merged) }), titleOnly: false }
-    : await judgeHelperText(photoId, merged, photo.context);
-  const membersOnly = photo.annotationMembersOnly || judged.membersOnly;
-  // Held only for a private title's word before, and nothing stronger now: publishing that trip still lifts it.
-  const hard = judged.membersOnly && !judged.titleOnly;
-  const titleOnly = photo.annotationMembersOnly ? photo.annotationTitleOnly && !hard : judged.titleOnly;
-  await db.photo.update({ where: { id: photoId }, data: { annotation: merged, annotationSource: "EDITED", annotationMembersOnly: membersOnly, annotationTitleOnly: membersOnly && titleOnly,
-      // A title-word flag remembers every word and container that ever caused it, so lifting it asks about all of them.
-      annotationTitleWords: membersOnly && titleOnly ? [...new Set([...photo.annotationTitleWords, ...(judged.titleWords ?? [])])] : [],
-      annotationTitleFrom: membersOnly && titleOnly ? [...new Set([...photo.annotationTitleFrom, ...(judged.titleFrom ?? [])])] : [],
-      ...(membersOnly ? { annotationSharedAt: null } : {}) } });
-  // Shown only because a relaxed excuse lets it be, or edited so it needs none: marked or cleared (relaxed-release.ts).
-  await noteRelaxedRelease(photoId);
-  // The caption and description are part of what the item is searched by.
-  await refreshTextEmbedding(photoId);
+  if (!(await saveHelperEdit(photoId, next))) return;
   revalidatePath(`/photos/${photoId}`);
 }
 

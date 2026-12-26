@@ -65,4 +65,14 @@ class ViewerTest {
         assertEquals("/f1", page.items[0].full)
         assertNull(page.items[1].full)
     }
+
+    @Test
+    fun `a trip's page says its words as the album holds them now`() {
+        val trip = AlbumJson.items("""{"trip":{"slug":"coast","title":"Coast","description":"Sea air."},"items":[],"next":null}""")
+        assertEquals(PlaceAbout("Coast", "Sea air."), trip.about)
+        // A description cleared on the website is read as none, not as the card's old one.
+        val cleared = AlbumJson.items("""{"collection":{"slug":"best","title":"Best","description":null},"items":[],"next":2}""")
+        assertEquals(PlaceAbout("Best", null), cleared.about)
+        assertNull(AlbumJson.items("""{"items":[],"next":null}""").about)
+    }
 }
