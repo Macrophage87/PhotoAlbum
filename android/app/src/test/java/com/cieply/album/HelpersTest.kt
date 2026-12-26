@@ -294,6 +294,7 @@ class HelpersTest {
         assertEquals("3 are now in Acadia.", Helpers.filedLine(Filed(3, 0), "Acadia"))
         assertEquals("1 is now in Acadia. 2 were added by someone else, so only they or an admin can move them.", Helpers.filedLine(Filed(1, 2), "Acadia"))
         assertEquals("Nothing was moved. 1 was added by someone else, so only they or an admin can move it.", Helpers.filedLine(Filed(0, 1), "Acadia"))
+        assertEquals("1 is now in Acadia. 2 were added by someone else and more people would see them there, so they stayed where they were. Only whoever added them can choose that.", Helpers.filedLine(Filed(1, 0, 2), "Acadia"))
     }
 
     @Test

@@ -211,6 +211,12 @@ describe("arranging from the app", () => {
     await db.trip.update({ where: { id: tripId }, data: { visibility: "PUBLIC" } });
     const loose = (await photo({})).id;
     expect((await (await widening(req("/x", token, { kind: "activity", id: activityId, photoIds: [loose] }))).json()).warnings.length).toBeGreaterThan(0);
+    // An admin may not choose somebody else's where more people would see it than do now: Sam's is on no trip.
+    const forAdmin = await (await candidates(req(`/x?kind=activity&id=${activityId}`, adminToken))).json();
+    expect(forAdmin.items.find((i: { id: string }) => i.id === theirs).mine).toBe(false);
+    await db.trip.update({ where: { id: tripId }, data: { visibility: "PRIVATE" } });
+    const narrow = await (await candidates(req(`/x?kind=activity&id=${activityId}`, adminToken))).json();
+    expect(narrow.items.find((i: { id: string }) => i.id === theirs).mine).toBe(true);
     await db.trip.update({ where: { id: tripId }, data: { deletingAt: new Date() } });
     expect((await candidates(req(`/x?kind=activity&id=${activityId}`, token))).status).toBe(404);
   });

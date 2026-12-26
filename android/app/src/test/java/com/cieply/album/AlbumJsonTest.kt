@@ -194,6 +194,7 @@ class AlbumJsonTest {
         assertEquals("t1", onlyTrip.getString("tripId"))
         assertEquals(true, onlyTrip.isNull("activityId") && onlyTrip.isNull("collectionId"))
         assertEquals(Filed(3, 1), AlbumJson.filed("""{"filed":3,"notYours":1}"""))
+        assertEquals(Filed(0, 0, 2), AlbumJson.filed("""{"filed":0,"notYours":0,"wider":2}"""))
     }
 
     @Test

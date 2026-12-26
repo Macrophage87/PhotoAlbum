@@ -186,7 +186,12 @@ object Helpers {
             1 -> "1 was added by someone else, so only they or ${AlbumAdmin.called("an admin")} can move it."
             else -> "${filed.notYours} were added by someone else, so only they or ${AlbumAdmin.called("an admin")} can move them."
         }
-        return listOfNotNull(put, left).joinToString(" ")
+        val kept = when (filed.wider) {
+            0 -> null
+            1 -> "1 was added by someone else and more people would see it there, so it stayed where it was. Only whoever added it can choose that."
+            else -> "${filed.wider} were added by someone else and more people would see them there, so they stayed where they were. Only whoever added them can choose that."
+        }
+        return listOfNotNull(put, left, kept).joinToString(" ")
     }
 
     /** The names of where a filing puts things, for [filedLine]. */

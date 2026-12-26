@@ -11,6 +11,9 @@ import { editableTrip, type EditableTrip } from "@/lib/arrange/trip";
 import { localDayInZone, photoDay } from "@/lib/time/local-day";
 import { describeWhat, shiftDay } from "./mismatch";
 import { forgetWrongTripSummary } from "./mismatch-summary";
+import { othersMayGoTo } from "@/lib/visibility/narrow";
+
+export { othersMayGoTo };
 
 /**
  * Putting right a day (or an activity) filed on the wrong trip, in one step, and taking that back; or saying it
@@ -103,22 +106,6 @@ export async function previewMismatchMove(user: Editor, slug: string, key: strin
   lines.push(...leftBehind(p, target));
   if (target && p.going.length) lines.push(...(await wideningOntoTrip(p.going.map((g) => g.id), target.id)));
   return lines;
-}
-
-const WIDTH = { PRIVATE: 0, LINK: 1, PUBLIC: 2 } as const;
-
-/**
- * Whether somebody else's photographs may be moved from `source` to `target`: only to somewhere seen no more widely.
- * No trip is the narrowest of all (on no trip a photograph is members-only, but for a public collection it is in,
- * which the move does not change; see visibleMediaWhere), then a members-only trip, then a link-shared one, then a
- * public one. A public trip's photographs may go to another public trip (the same everyone) or to a link-shared one;
- * a link-shared trip's never to a different link-shared trip, whose link goes to different people.
- */
-export function othersMayGoTo(source: { id: string; visibility: keyof typeof WIDTH }, target: { id: string; visibility: keyof typeof WIDTH } | null): boolean {
-  if (!target || target.visibility === "PRIVATE") return true;
-  const from = WIDTH[source.visibility], to = WIDTH[target.visibility];
-  if (to < from) return true;
-  return to === from && target.visibility === "PUBLIC";
 }
 
 function leftBehind(p: { staying: number; activitiesLeft: number; routesLeft: number }, target: Target): string[] {

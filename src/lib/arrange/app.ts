@@ -26,7 +26,15 @@ export const slugSchema = z.string().min(1).max(200);
 export const addKindSchema = z.enum(["trip", "collection", "activity"]);
 
 /** Where photos already in the album are being put from the app, as the picker and its warnings need it. */
-export type AddTarget = { kind: "trip" | "collection" | "activity"; id: string; tripId: string | null };
+export type AddTarget = {
+  kind: "trip" | "collection" | "activity";
+  id: string;
+  tripId: string | null;
+  /** Who sees what is put there: the trip's (an activity's trip's) or the collection's own setting. */
+  visibility: "PRIVATE" | "LINK" | "PUBLIC";
+  /** What `othersMayGoTo` measures against: the trip, or the collection. */
+  placeId: string;
+};
 
 /**
  * The trip, collection or activity named by `kind` and either its `slug` or its `id` (an activity has only an id),
@@ -41,15 +49,15 @@ export async function findAddTarget(kind: unknown, slug: unknown, id: unknown): 
   }
   const which = bySlug.success && k.data !== "activity" ? { slug: bySlug.data } : { id: byId.success ? byId.data : "" };
   if (k.data === "trip") {
-    const trip = await db.trip.findFirst({ where: { ...which, deletingAt: null }, select: { id: true } });
-    return trip ? { kind: "trip", id: trip.id, tripId: trip.id } : Response.json({ error: "Trip not found" }, { status: 404 });
+    const trip = await db.trip.findFirst({ where: { ...which, deletingAt: null }, select: { id: true, visibility: true } });
+    return trip ? { kind: "trip", id: trip.id, tripId: trip.id, visibility: trip.visibility, placeId: trip.id } : Response.json({ error: "Trip not found" }, { status: 404 });
   }
   if (k.data === "collection") {
-    const collection = await db.collection.findFirst({ where: which, select: { id: true } });
-    return collection ? { kind: "collection", id: collection.id, tripId: null } : Response.json({ error: "Collection not found" }, { status: 404 });
+    const collection = await db.collection.findFirst({ where: which, select: { id: true, visibility: true } });
+    return collection ? { kind: "collection", id: collection.id, tripId: null, visibility: collection.visibility, placeId: collection.id } : Response.json({ error: "Collection not found" }, { status: 404 });
   }
-  const activity = await db.activity.findFirst({ where: { id: byId.success ? byId.data : "", trip: { deletingAt: null } }, select: { id: true, tripId: true } });
-  return activity ? { kind: "activity", id: activity.id, tripId: activity.tripId } : Response.json({ error: "Activity not found" }, { status: 404 });
+  const activity = await db.activity.findFirst({ where: { id: byId.success ? byId.data : "", trip: { deletingAt: null } }, select: { id: true, tripId: true, trip: { select: { visibility: true } } } });
+  return activity ? { kind: "activity", id: activity.id, tripId: activity.tripId, visibility: activity.trip.visibility, placeId: activity.tripId } : Response.json({ error: "Activity not found" }, { status: 404 });
 }
 
 /** The member the phone's token belongs to, or the answer to give anybody else. */

@@ -5,6 +5,7 @@ import { enqueue } from "@/lib/jobs/boss";
 import { QUEUES } from "@/lib/jobs/queues";
 import { refileByClock } from "@/lib/activities/reassign";
 import { rejudgeLater } from "@/lib/annotation/rejudge";
+import { othersMayGoTo } from "@/lib/visibility/narrow";
 
 /** Where somebody was putting what they sent: a trip, one of its activities, a collection, or any of them. */
 export type FilingTarget = { tripId?: string | null; activityId?: string | null; collectionId?: string | null };
@@ -20,9 +21,14 @@ export type Filed = {
   movedFrom: string | null;
   /** It is somebody else's, and only they or an admin can move it; it was left where it was. */
   notYours: boolean;
+  /**
+   * It is somebody else's, and there it would be seen by more people than see it now, which only whoever added it
+   * may choose (see lib/visibility/narrow): an admin's move was not made, and it was left where it was.
+   */
+  wider: boolean;
 };
 
-const NOTHING: Filed = { trip: false, activity: false, collection: false, movedFrom: null, notYours: false };
+const NOTHING: Filed = { trip: false, activity: false, collection: false, movedFrom: null, notYours: false, wider: false };
 
 /**
  * A file the album already holds, sent again to a particular trip, activity or collection, is filed there rather
@@ -34,19 +40,26 @@ const NOTHING: Filed = { trip: false, activity: false, collection: false, movedF
  * onto the activity, into the collection (as well as any others it is in, since a collection is a label, not a place).
  *
  * The usual rule about whose photograph it is still holds: only whoever added it, or an admin, may move it. Anyone
- * else is told whose it is and it stays where it is — sending the same file again does not make it yours.
+ * else is told whose it is and it stays where it is — sending the same file again does not make it yours. And an
+ * admin moving somebody else's may only make it more private: a trip or collection that more people see is left
+ * for whoever added it to choose (`wider`).
  */
 export async function fileExisting(user: Pick<ViewerUser, "id" | "role">, photoId: string, target: FilingTarget): Promise<Filed> {
   const wantsTrip = Boolean(target.activityId || target.tripId);
   if (!wantsTrip && !target.collectionId) return NOTHING;
-  const photo = await db.photo.findUnique({ where: { id: photoId }, select: { id: true, uploaderId: true, tripId: true, activityId: true, trip: { select: { title: true } } } });
+  const photo = await db.photo.findUnique({ where: { id: photoId }, select: { id: true, uploaderId: true, tripId: true, activityId: true, trip: { select: { title: true, visibility: true } } } });
   if (!photo) return NOTHING;
   if (!isAdmin(user) && photo.uploaderId !== user.id) return { ...NOTHING, notYours: true };
   const out: Filed = { ...NOTHING };
+  // Where somebody else's photograph is seen now, and whether it may go to a place seen as widely as `to`.
+  const from = { id: photo.tripId ?? "", visibility: photo.trip?.visibility ?? ("PRIVATE" as const) };
+  const mayGo = (to: { id: string; visibility: "PRIVATE" | "LINK" | "PUBLIC" }) => photo.uploaderId === user.id || to.id === photo.tripId || othersMayGoTo(from, to);
 
   if (target.activityId) {
-    const activity = await db.activity.findUnique({ where: { id: target.activityId }, select: { id: true, tripId: true } });
-    if (activity) {
+    const activity = await db.activity.findUnique({ where: { id: target.activityId }, select: { id: true, tripId: true, trip: { select: { visibility: true } } } });
+    if (activity && !mayGo({ id: activity.tripId, visibility: activity.trip.visibility })) {
+      out.wider = true;
+    } else if (activity) {
       if (photo.activityId !== activity.id || photo.tripId !== activity.tripId) {
         await db.photo.update({ where: { id: photo.id }, data: { tripId: activity.tripId, activityId: activity.id, activitySetById: user.id } });
       }
@@ -60,8 +73,10 @@ export async function fileExisting(user: Pick<ViewerUser, "id" | "role">, photoI
       }
     }
   } else if (target.tripId) {
-    const trip = await db.trip.findUnique({ where: { id: target.tripId, deletingAt: null }, select: { id: true } });
-    if (trip) {
+    const trip = await db.trip.findUnique({ where: { id: target.tripId, deletingAt: null }, select: { id: true, visibility: true } });
+    if (trip && !mayGo(trip)) {
+      out.wider = true;
+    } else if (trip) {
       // Onto another trip, it comes off its old trip's activity too: an activity is a part of one trip.
       if (photo.tripId !== trip.id) {
         await db.photo.update({ where: { id: photo.id }, data: { tripId: trip.id, activityId: null, activitySetById: null } });
@@ -76,8 +91,10 @@ export async function fileExisting(user: Pick<ViewerUser, "id" | "role">, photoI
   }
 
   if (target.collectionId) {
-    const collection = await db.collection.findUnique({ where: { id: target.collectionId }, select: { id: true } });
-    if (collection) {
+    const collection = await db.collection.findUnique({ where: { id: target.collectionId }, select: { id: true, visibility: true } });
+    if (collection && !mayGo(collection)) {
+      out.wider = true;
+    } else if (collection) {
       const held = await db.collectionItem.findFirst({ where: { collectionId: collection.id, photoId: photo.id }, select: { photoId: true } });
       if (!held) {
         const last = await db.collectionItem.findFirst({ where: { collectionId: collection.id }, orderBy: { position: "desc" }, select: { position: true } });
