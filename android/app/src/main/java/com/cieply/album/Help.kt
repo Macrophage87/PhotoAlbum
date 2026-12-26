@@ -100,6 +100,7 @@ internal fun HelpScreen(api: AlbumApi, baseUrl: String, onBack: () -> Unit, me: 
             SectionTitle("Add photos and videos")
             Text("Tap Add, at the bottom of the screen or down its left side. Choose the photos and videos, say which trip they are from, and tap to add them. They go one by one, also with the app closed.")
             Text("A photo kept only in Google Photos, and no longer on the phone, is added with \"Choose from Google Photos\" at the top of that page. If the picker asks about location, say yes, so the album knows where each was taken.")
+            Text("To put photos that are already in the album on a trip, an activity or a collection, open it and tap Add photos, then \"Choose from the album\". On an activity that button is \"Choose from this trip or the album\": it starts with the photos already on the trip, and \"From the whole album\" looks further.")
 
             SectionTitle("Show photos on the TV")
             Text("Under More, choose \"Show on TV\", then the trip. The TV and this phone must be on the same Wi-Fi. This phone becomes the remote control.")

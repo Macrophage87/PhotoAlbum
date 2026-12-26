@@ -195,6 +195,32 @@ describe("arranging from the app", () => {
     expect((await candidates(req("/x?kind=trip&slug=nowhere", token))).status).toBe(404);
   });
 
+  it("offers an activity the photos from its own trip, or from the whole album, found by id", async () => {
+    const activityId = (await db.activity.create({ data: { tripId, title: "Walk", type: "HIKE", startTime: new Date("2025-08-11T08:00:00Z"), endTime: new Date("2025-08-11T10:00:00Z") } })).id;
+    await db.photo.update({ where: { id: early }, data: { activityId } });
+    const ids = async (path: string) => (await (await candidates(req(path, token))).json()).items.map((i: { id: string }) => i.id).sort();
+    // What is already on the activity is not offered; the trip's other photo and the rest of the album are.
+    expect(await ids(`/x?kind=activity&id=${activityId}`)).toEqual([mine, theirs].sort());
+    expect(await ids(`/x?kind=activity&id=${activityId}&trip=${tripId}`)).toEqual([mine]);
+    // A trip and a collection can be named by id too, as the app's add page knows them.
+    expect(await ids(`/x?kind=trip&id=${tripId}`)).toEqual([theirs]);
+    expect(await ids(`/x?kind=collection&id=${collectionId}`)).toEqual([]);
+    expect((await candidates(req("/x?kind=activity&slug=coast", token))).status).toBe(400);
+    expect((await candidates(req("/x?kind=activity&id=nowhere", token))).status).toBe(404);
+    // An activity is judged by its trip: putting a photo there shows it to whoever sees the trip.
+    await db.trip.update({ where: { id: tripId }, data: { visibility: "PUBLIC" } });
+    const loose = (await photo({})).id;
+    expect((await (await widening(req("/x", token, { kind: "activity", id: activityId, photoIds: [loose] }))).json()).warnings.length).toBeGreaterThan(0);
+    // An admin may not choose somebody else's where more people would see it than do now: Sam's is on no trip.
+    const forAdmin = await (await candidates(req(`/x?kind=activity&id=${activityId}`, adminToken))).json();
+    expect(forAdmin.items.find((i: { id: string }) => i.id === theirs).mine).toBe(false);
+    await db.trip.update({ where: { id: tripId }, data: { visibility: "PRIVATE" } });
+    const narrow = await (await candidates(req(`/x?kind=activity&id=${activityId}`, adminToken))).json();
+    expect(narrow.items.find((i: { id: string }) => i.id === theirs).mine).toBe(true);
+    await db.trip.update({ where: { id: tripId }, data: { deletingAt: new Date() } });
+    expect((await candidates(req(`/x?kind=activity&id=${activityId}`, token))).status).toBe(404);
+  });
+
   it("warns before photos are put somewhere more people can see", async () => {
     await db.collection.update({ where: { id: collectionId }, data: { visibility: "PUBLIC" } });
     const other = (await photo({})).id;

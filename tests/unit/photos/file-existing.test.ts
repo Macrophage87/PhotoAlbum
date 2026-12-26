@@ -84,4 +84,21 @@ describe("filing a photograph the album already has where it was sent", () => {
     expect(await fileExisting(owner, p.id, {})).toMatchObject({ trip: false, activity: false, collection: false });
     expect((await row(p.id)).tripId).toBe(acadia);
   });
+
+  it("lets an admin put somebody else's only where no more people see it, and leaves the rest where it is", async () => {
+    const admin = await db.user.create({ data: { email: "admin@example.com", role: "ADMIN" }, select: { id: true, role: true } });
+    await db.trip.update({ where: { id: skye }, data: { visibility: "PUBLIC" } });
+    const p = await photo(acadia, null, other.id);
+    // Members-only Acadia to public Skye, or onto its activity: more people would see it, so it stays.
+    expect(await fileExisting(admin, p.id, { tripId: skye })).toMatchObject({ trip: false, wider: true, notYours: false });
+    expect(await fileExisting(admin, p.id, { tripId: skye, activityId: walk })).toMatchObject({ activity: false, wider: true });
+    await db.collection.update({ where: { id: christmas }, data: { visibility: "LINK" } });
+    expect(await fileExisting(admin, p.id, { collectionId: christmas })).toMatchObject({ collection: false, wider: true });
+    expect(await row(p.id)).toMatchObject({ tripId: acadia, activityId: null, collections: [] });
+    // Narrower is fine: from public Skye down to members-only Acadia.
+    const q = await photo(skye, null, other.id);
+    expect(await fileExisting(admin, q.id, { tripId: acadia })).toMatchObject({ trip: true, wider: false });
+    // Whoever added it may show it more widely.
+    expect(await fileExisting(other, p.id, { tripId: skye })).toMatchObject({ trip: true, wider: false });
+  });
 });

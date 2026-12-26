@@ -108,7 +108,11 @@ data class ItemPage(val items: List<AlbumItem>, val next: String?, val about: Pl
 data class PlaceAbout(val title: String?, val description: String?)
 
 /** How a filing went: how many are now where they were put, and how many are somebody else's and were left. */
-data class Filed(val filed: Int, val notYours: Int)
+/**
+ * What putting photos already in the album somewhere did: how many went, how many were somebody else's, and how many
+ * of somebody else's an admin could not put there because more people would see them there (`wider`).
+ */
+data class Filed(val filed: Int, val notYours: Int, val wider: Int = 0)
 
 /** A YouTube link the album has taken. */
 data class AddedVideo(val photoId: String, val title: String)
@@ -339,7 +343,7 @@ object AlbumJson {
         return o.toString()
     }
 
-    fun filed(body: String): Filed = JSONObject(body).let { Filed(it.optInt("filed", 0), it.optInt("notYours", 0)) }
+    fun filed(body: String): Filed = JSONObject(body).let { Filed(it.optInt("filed", 0), it.optInt("notYours", 0), it.optInt("wider", 0)) }
 
     fun tripRequest(title: String, startDate: String, endDate: String, timezone: String): String =
         JSONObject().put("title", title.trim()).put("startDate", startDate).put("endDate", endDate).put("timezone", timezone).toString()
@@ -567,14 +571,16 @@ class AlbumApi(internal val baseUrl: String, private val token: String) {
     fun file(photoIds: List<String>, tripId: String?, outingId: String?, collectionId: String?): Filed = read("answer") {
         var filed = 0
         var notYours = 0
+        var wider = 0
         for (some in photoIds.chunked(200)) {
             val r = AlbumJson.filed(post("/api/v1/file", AlbumJson.fileRequest(some, tripId, outingId, collectionId)))
             filed += r.filed
             notYours += r.notYours
+            wider += r.wider
         }
         // Moved: the album-wide pages' kept lists no longer stand (Kept.forgetPhotos).
         Kept.forgetPhotos()
-        Filed(filed, notYours)
+        Filed(filed, notYours, wider)
     }
 
     /** Everything finished in one trip or one collection, a page at a time until there is no more. */

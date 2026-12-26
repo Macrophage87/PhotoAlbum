@@ -1257,6 +1257,14 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
         PickFilterPage(api, filter, filing.trip, onApply = { filter = it; filtering = false }, onBack = { filtering = false })
         return
     }
+    // Photos and videos already in the album, put here too: from an activity's own trip, or from anywhere in the
+    // album (ArrangeSettings.kt). Offered once there is one place to put them.
+    val inAlbum = AddTarget.of(filing)
+    var fromAlbum by remember { mutableStateOf(false) }
+    var fromAlbumSaid by remember { mutableStateOf<String?>(null) }
+    if (fromAlbum && inAlbum != null) {
+        AddFromAlbumDialog(api, inAlbum, onAdded = { fromAlbumSaid = "Added from the album to ${inAlbum.where}." }, onClose = { fromAlbum = false })
+    }
 
     Page("Choose what to add", back) {
         Column(Modifier.padding(horizontal = ScreenEdge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1284,6 +1292,14 @@ private fun PickScreen(api: AlbumApi, start: Filing, onBack: () -> Unit, onQueue
                 Spacer(Modifier.width(8.dp))
                 Text("Choose from Google Photos")
             }
+            if (inAlbum != null) {
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { fromAlbumSaid = null; fromAlbum = true }) {
+                    Icon(AlbumIcons.Albums, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (inAlbum.kind == "activity") "Choose from this trip or the album" else "Choose from the album")
+                }
+            }
+            fromAlbumSaid?.let { Said(it) }
             if (all != null && all.isNotEmpty()) FilterRow(filter, onChange = { filtering = true }, onClear = { filter = PickFilters.NONE })
             if (lookingForPlaces) Progress("Looking for where they were taken: ${placesLooked} of ${onDays?.size ?: 0}…")
             val shownIds = remember(shown) { shown?.map { it.uri.toString() }?.toSet() ?: emptySet() }

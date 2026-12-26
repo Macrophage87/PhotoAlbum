@@ -168,4 +168,27 @@ class ArrangeTest {
         // Nothing fetched yet: nothing to save.
         assertFalse(Arranging.orderChanged(emptyList(), null))
     }
+
+    @Test
+    fun `the add page chooses from the album for one place at a time, an activity with its trip`() {
+        val trip = Trip("t1", "Coast", "2025-08-10", "2025-08-16")
+        val walk = Outing("a1", "Cliff walk", "Walk", "2025-08-11T08:00", "2025-08-11T10:00")
+        val best = CollectionName("c1", "Best")
+        assertNull(AddTarget.of(Filing()))
+        assertNull(AddTarget.of(Filing(trip = trip, collection = best)))
+        assertEquals(AddTarget("trip", "t1", "Coast", tripId = "t1"), AddTarget.of(Filing(trip = trip)))
+        val onWalk = AddTarget.of(Filing(trip = trip, outing = walk))!!
+        assertEquals(AddTarget("activity", "a1", "Cliff walk", tripId = "t1"), onWalk)
+        assertEquals("the activity Cliff walk", onWalk.where)
+        assertEquals("kind=activity&id=a1", onWalk.query())
+        assertEquals("kind=collection&id=c1", AddTarget.of(Filing(collection = best))!!.query())
+        // Opened from a trip's own page, it is named by its address as before.
+        val show = Show("trip", "coast walk", "Coast", "", 3, id = "t1")
+        assertEquals("kind=trip&slug=coast+walk", AddTarget.of(show).query())
+        val body = JSONObject(ArrangeJson.addRequest(onWalk, listOf("p1", "p2")))
+        assertEquals("activity", body.getString("kind"))
+        assertEquals("a1", body.getString("id"))
+        assertFalse(body.has("slug"))
+        assertEquals(2, body.getJSONArray("photoIds").length())
+    }
 }

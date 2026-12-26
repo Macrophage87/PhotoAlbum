@@ -123,15 +123,15 @@ describe("arranging the album from the app", () => {
       return { status: res.status, body: await res.json() };
     };
 
-    expect(await send({ photoIds: [mine, theirs, mine], tripId })).toEqual({ status: 200, body: { filed: 1, notYours: 1 } });
+    expect(await send({ photoIds: [mine, theirs, mine], tripId })).toEqual({ status: 200, body: { filed: 1, notYours: 1, wider: 0 } });
     expect((await db.photo.findUniqueOrThrow({ where: { id: mine } })).tripId).toBe(tripId);
     expect((await db.photo.findUniqueOrThrow({ where: { id: theirs } })).tripId).toBeNull();
 
-    expect(await send({ photoIds: [mineToo], activityId })).toEqual({ status: 200, body: { filed: 1, notYours: 0 } });
+    expect(await send({ photoIds: [mineToo], activityId })).toEqual({ status: 200, body: { filed: 1, notYours: 0, wider: 0 } });
     expect(await db.photo.findUniqueOrThrow({ where: { id: mineToo } })).toMatchObject({ tripId, activityId, activitySetById: userId });
 
-    expect(await send({ photoIds: [mine, mineToo, theirs], collectionId })).toEqual({ status: 200, body: { filed: 2, notYours: 1 } });
-    expect(await send({ photoIds: [mine], collectionId })).toEqual({ status: 200, body: { filed: 1, notYours: 0 } });
+    expect(await send({ photoIds: [mine, mineToo, theirs], collectionId })).toEqual({ status: 200, body: { filed: 2, notYours: 1, wider: 0 } });
+    expect(await send({ photoIds: [mine], collectionId })).toEqual({ status: 200, body: { filed: 1, notYours: 0, wider: 0 } });
     expect((await db.collectionItem.findMany({ where: { collectionId }, orderBy: { position: "asc" } })).map((i) => i.photoId)).toEqual([mine, mineToo]);
     // Nothing of the trip is undone by the collection.
     expect((await db.photo.findUniqueOrThrow({ where: { id: mineToo } })).activityId).toBe(activityId);

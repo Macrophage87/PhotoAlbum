@@ -12,7 +12,8 @@ const schema = z.object({ photoIds: z.array(id).min(1).max(200), tripId: id.null
 /**
  * Puts photographs already in the album on a trip, on one of its activities, or in a collection, from the app: what
  * the website's "Add to…" does for a selection. The usual rule holds for each one: only whoever added it, or an
- * admin, may move it, and the rest are counted and left where they are.
+ * admin, may move it, and the rest are counted and left where they are (`notYours`). An admin may not put somebody
+ * else's where more people would see it; those are counted too (`wider`) and left where they are.
  */
 export async function POST(request: Request) {
   const viewer = await getApiViewer(request);
@@ -27,11 +28,13 @@ export async function POST(request: Request) {
 
   let filed = 0;
   let notYours = 0;
+  let wider = 0;
   for (const photoId of new Set(parsed.data.photoIds)) {
     const r = await fileExisting(viewer.user, photoId, { tripId, activityId, collectionId });
     if (r.notYours) notYours++;
+    else if (r.wider) wider++;
     else if (r.trip || r.activity || r.collection) filed++;
   }
   if (filed) revalidatePath("/", "layout");
-  return Response.json({ filed, notYours });
+  return Response.json({ filed, notYours, wider });
 }
