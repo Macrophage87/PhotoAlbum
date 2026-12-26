@@ -962,6 +962,11 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
 
     // Whether more pages of photos are still coming after those already shown.
     var loadingRest by remember { mutableStateOf(false) }
+    // Its words as the album gave them with the photos, which may be newer than the card it was opened from (a
+    // description written on the website, or opened from somewhere that does not carry one). Forgotten when the page
+    // is shown again as just saved, so what was saved shows straight away.
+    var told by remember(show) { mutableStateOf<PlaceAbout?>(null) }
+    val description = told.let { if (it != null) it.description else show.description }
     LaunchedEffect(api, show, again) {
         if (isTrip && show.id.isNotEmpty()) outings = asking({ }) { api.outings(show.id) } ?: outings
     }
@@ -980,6 +985,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                 val page = asking({ loadProblem = it }) { api.placePage(show.kind, show.slug, from) } ?: break
                 // The grid tells its tiles apart by id, so one the album gave twice is shown once.
                 for (item in page.items) if (seen.add(item.id)) got.add(item)
+                if (from == null) page.about?.let { told = it }
                 if (first) items = got.toList()
                 from = if (page.items.isEmpty()) null else page.next
                 if (from == null) {
@@ -1123,7 +1129,7 @@ internal fun PlaceScreen(api: AlbumApi, baseUrl: String, show: Show, onBack: () 
                     val total = if (loadingRest && show.items > all.size) show.items else all.size
                     val count = if (total == 1) "1 photo or video" else "$total photos and videos"
                     Hint(listOfNotNull(show.detail.takeIf { it.isNotEmpty() }, count.takeIf { items != null && all.isNotEmpty() }).joinToString(" · "))
-                    show.description?.let { words ->
+                    description?.let { words ->
                         // A long description shows its first lines, so the photos are not pushed far down; the rest is a tap away.
                         var whole by remember { mutableStateOf(false) }
                         var cut by remember { mutableStateOf(false) }
